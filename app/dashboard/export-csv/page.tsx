@@ -30,6 +30,7 @@ interface ExportSettings {
   minSeatFilterMode: 'row' | 'section';
   dominatedListingsEnabled: boolean;
   telechargeCsvEnabled: boolean;
+  atgCsvEnabled: boolean;
 }
 
 interface CsvStatus {
@@ -111,6 +112,7 @@ const ExportCsvPage: React.FC = () => {
     minSeatFilterMode: 'section',
     dominatedListingsEnabled: false,
     telechargeCsvEnabled: false,
+    atgCsvEnabled: false,
   });
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
   const [schedulerStatus, setSchedulerStatus] = useState<string>('Stopped');
@@ -257,6 +259,7 @@ const ExportCsvPage: React.FC = () => {
             minSeatFilterMode: dbSettings.minSeatFilterMode ?? 'section',
             dominatedListingsEnabled: dbSettings.dominatedListingsEnabled ?? false,
             telechargeCsvEnabled: dbSettings.telechargeCsvEnabled ?? false,
+            atgCsvEnabled: dbSettings.atgCsvEnabled ?? false,
           });
           setSchedulerStatus(dbSettings.isRunning ? 'Running' : 'Stopped');
           setPerformanceMetrics({
@@ -663,6 +666,7 @@ const ExportCsvPage: React.FC = () => {
           minSeatFilterMode: settings.minSeatFilterMode,
           dominatedListingsEnabled: settings.dominatedListingsEnabled,
           telechargeCsvEnabled: settings.telechargeCsvEnabled,
+          atgCsvEnabled: settings.atgCsvEnabled,
         })
       });
       
@@ -995,6 +999,31 @@ const ExportCsvPage: React.FC = () => {
                     : <>Off &mdash; Telecharge events keep scraping, but none of their inventory goes into the CSV.</>}
                 </p>
               </div>
+
+              {/* ATG Inventory */}
+              <div className="p-3 bg-teal-50/40 border border-teal-100 rounded-lg space-y-2">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-1.5">
+                    <Ticket className="w-3.5 h-3.5 text-teal-500" />
+                    <span className="text-xs font-semibold text-slate-700">ATG Inventory</span>
+                  </div>
+                  <button type="button" onClick={() => setSettings(prev => ({ ...prev, atgCsvEnabled: !prev.atgCsvEnabled }))}
+                    role="switch" aria-checked={settings.atgCsvEnabled} aria-label="Include ATG inventory in CSV"
+                    className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-teal-400 ${
+                      settings.atgCsvEnabled ? 'bg-teal-500' : 'bg-slate-300'
+                    }`}>
+                    <span className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform shadow-sm ${
+                      settings.atgCsvEnabled ? 'translate-x-6' : 'translate-x-1'
+                    }`} />
+                  </button>
+                </div>
+                <p className="text-[11px] text-teal-600/70">
+                  {settings.atgCsvEnabled
+                    ? <>ATG events and their seats are joined into the CSV with every other source.</>
+                    : <>Off &mdash; ATG events keep scraping, but none of their inventory goes into the CSV.</>}
+                </p>
+              </div>
+
 
               {/* Low Seat Auto-Stop */}
               {featureFlags.lowSeatAutoStop && (

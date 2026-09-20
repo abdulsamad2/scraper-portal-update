@@ -12,6 +12,7 @@ import PaginationControls from './PaginationControls';
 import TimeAgo from './TimeAgo';
 import { isEvenueEvent } from '@/lib/evenue';
 import { isTelechargeEvent, TELECHARGE_STATUS_LABELS } from '@/lib/telecharge';
+import { isAtgEvent, ATG_STATUS_LABELS } from '@/lib/atg';
 
 interface EventData {
   _id: string;
@@ -41,6 +42,8 @@ interface EventData {
   URL?: string;
   // Set on Telecharge rows by that scraper.
   telecharge?: { status?: string; lastError?: string | null };
+  // Set on ATG rows by that scraper.
+  atg?: { status?: string; lastError?: string | null };
 }
 
 /**
@@ -72,6 +75,26 @@ function SourceBadge({ event }: { event: EventData }) {
       </span>
     );
   }
+  if (isAtgEvent(event)) {
+    // Same as Telecharge: one performance, and the scraper's reason when it
+    // cannot match or scrape it.
+    const status = event.atg?.status || 'pending';
+    const problem = status === 'unresolved' || status === 'not_on_sale' || status === 'unsupported' || status === 'error';
+    return (
+      <span className="inline-flex items-center gap-1 shrink-0" title={event.atg?.lastError || ATG_STATUS_LABELS[status] || status}>
+        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold border shadow-[inset_0_0_0_1px_rgba(255,255,255,0.5)] bg-teal-100 text-teal-800 border-teal-300/80">
+          <span className="w-1.5 h-1.5 rounded-full bg-teal-500" aria-hidden="true" />
+          ATG
+        </span>
+        {problem && (
+          <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full text-[10px] font-semibold border bg-amber-50 text-amber-800 border-amber-300">
+            <AlertCircle size={10} aria-hidden="true" />
+            {ATG_STATUS_LABELS[status] || status}
+          </span>
+        )}
+      </span>
+    );
+  }
   if (!isEvenueEvent(event)) return null;
   return (
     <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold border shadow-[inset_0_0_0_1px_rgba(255,255,255,0.5)] bg-violet-100 text-violet-800 border-violet-300/80 shrink-0">
@@ -98,7 +121,7 @@ function TotalBadge({ value }: { value?: number }) {
  */
 function EventTitle({ event }: { event: EventData }) {
   if (event.Event_Name) return <>{event.Event_Name}</>;
-  if (isEvenueEvent(event) || isTelechargeEvent(event)) {
+  if (isEvenueEvent(event) || isTelechargeEvent(event) || isAtgEvent(event)) {
     return <span className="italic text-gray-500 font-normal">Awaiting first scrape…</span>;
   }
   return <span className="text-gray-400">—</span>;
@@ -393,8 +416,8 @@ export default async function EventsTableServerSide({ searchParams }: PageProps)
                     ? Date.now() - new Date(lastUpdated).getTime() < 4 * 60 * 1000
                     : false;
                   const isActive = !event.Skip_Scraping;
-                  // eVenue and Telecharge: primary box-office inventory at one markup.
-                  const isSinglePrice = isEvenueEvent(event) || isTelechargeEvent(event);
+                  // eVenue, Telecharge and ATG: primary box-office inventory at one markup.
+                  const isSinglePrice = isEvenueEvent(event) || isTelechargeEvent(event) || isAtgEvent(event);
                   const stdIncluded = event.includeStandardSeats !== false;
                   const resIncluded = event.includeResaleSeats !== false;
 
@@ -561,7 +584,7 @@ export default async function EventsTableServerSide({ searchParams }: PageProps)
                 ? Date.now() - new Date(lastUpdated).getTime() < 4 * 60 * 1000
                 : false;
               const isActive = !event.Skip_Scraping;
-              const isSinglePrice = isEvenueEvent(event) || isTelechargeEvent(event);
+              const isSinglePrice = isEvenueEvent(event) || isTelechargeEvent(event) || isAtgEvent(event);
               const stdIncluded = event.includeStandardSeats !== false;
               const resIncluded = event.includeResaleSeats !== false;
 

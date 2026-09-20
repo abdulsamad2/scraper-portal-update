@@ -290,6 +290,7 @@ interface SchedulerResponse {
     minSeatFilterMode: 'row' | 'section';
     dominatedListingsEnabled: boolean;
     telechargeCsvEnabled: boolean;
+    atgCsvEnabled: boolean;
   };
   metrics?: {
     totalRuns: number;
@@ -334,6 +335,7 @@ export async function GET(request: Request) {
         minSeatFilterMode: settings.minSeatFilterMode ?? 'section',
         dominatedListingsEnabled: settings.dominatedListingsEnabled ?? false,
         telechargeCsvEnabled: settings.telechargeCsvEnabled ?? false,
+        atgCsvEnabled: settings.atgCsvEnabled ?? false,
       }
     };
 
@@ -463,6 +465,7 @@ export async function POST(req: NextRequest) {
         minSeatFilterMode?: 'row' | 'section';
         dominatedListingsEnabled?: boolean;
         telechargeCsvEnabled?: boolean;
+        atgCsvEnabled?: boolean;
       } = {};
       if (intervalMinutes !== undefined) updates.scheduleRateMinutes = intervalMinutes;
       if (uploadToSync !== undefined) updates.uploadToSync = uploadToSync;
@@ -473,6 +476,7 @@ export async function POST(req: NextRequest) {
       if (body.minSeatFilterMode === 'row' || body.minSeatFilterMode === 'section') updates.minSeatFilterMode = body.minSeatFilterMode;
       if (typeof body.dominatedListingsEnabled === 'boolean') updates.dominatedListingsEnabled = body.dominatedListingsEnabled;
       if (typeof body.telechargeCsvEnabled === 'boolean') updates.telechargeCsvEnabled = body.telechargeCsvEnabled;
+      if (typeof body.atgCsvEnabled === 'boolean') updates.atgCsvEnabled = body.atgCsvEnabled;
 
       await updateSchedulerSettings(updates);
 

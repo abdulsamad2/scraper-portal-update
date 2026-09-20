@@ -5,6 +5,8 @@ import { useRouter } from 'next/navigation'
 import { EditEventForm } from '@/app/dashboard/list-event/NewScraper'
 import TelechargeEventForm from '@/app/dashboard/list-telecharge-event/TelechargeEventForm'
 import { isTelechargeEvent } from '@/lib/telecharge'
+import AtgEventForm from '@/app/dashboard/list-atg-event/AtgEventForm'
+import { isAtgEvent } from '@/lib/atg'
 
 interface EditEventWrapperProps {
   initialData: Record<string, unknown> | null
@@ -25,6 +27,18 @@ const EditEventWrapper: React.FC<EditEventWrapperProps> = ({ initialData }) => {
   if (isTelechargeEvent(initialData as { Source?: string; URL?: string } | null)) {
     return (
       <TelechargeEventForm
+        mode="edit"
+        onCancel={handleCancel}
+        onSuccess={handleSuccess}
+        initialData={initialData as never}
+      />
+    )
+  }
+
+  // An ATG performance too.
+  if (isAtgEvent(initialData as { Source?: string; URL?: string } | null)) {
+    return (
+      <AtgEventForm
         mode="edit"
         onCancel={handleCancel}
         onSuccess={handleSuccess}

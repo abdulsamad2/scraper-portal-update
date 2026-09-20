@@ -44,6 +44,8 @@ import { EvenueEvent } from '../models/evenueEventModel';
 import { EVENUE_GROUPS_COLLECTION } from '../lib/evenue';
 import { TelechargeEvent } from '../models/telechargeEventModel';
 import { TELECHARGE_GROUPS_COLLECTION } from '../lib/telecharge';
+import { AtgEvent } from '../models/atgEventModel';
+import { ATG_GROUPS_COLLECTION } from '../lib/atg';
 import { PipelineStage } from 'mongoose';
 import {
   partitionDominated,
@@ -58,7 +60,7 @@ import { calculateSplitConfiguration } from '@/lib/csvSplits';
 /**
  * ── Combining the three scrapers in one export ────────────────────────────────
  *
- * Ticketmaster, eVenue, tickets.com and Telecharge inventory live in separate collections,
+ * Ticketmaster, eVenue, tickets.com, Telecharge and ATG inventory live in separate collections,
  * one per scraper, so no scraper can pick up the others' events. The CSV is where
  * they come back together: all scrapers emit the same ConsecutiveGroup shape
  * and join on the same `mapping_id`, so all rows go through the identical
@@ -67,23 +69,33 @@ import { calculateSplitConfiguration } from '@/lib/csvSplits';
 
 const TICKETSCOM_GROUPS_COLLECTION = 'tc_consecutivegroups';
 
-/**
- * The global Telecharge switch (SchedulerSettings), off by default. Read once
- * per export and passed down, so one run never mixes both answers.
- */
-async function getTelechargeCsvEnabled(): Promise<boolean> {
-  const settings = await SchedulerSettings.findOne(
-    {},
-    { telechargeCsvEnabled: 1 }
-  ).lean() as { telechargeCsvEnabled?: boolean } | null;
-  return settings?.telechargeCsvEnabled === true;
+/** Sources that only reach the CSV when their global switch is on. */
+interface SwitchedSources {
+  telecharge: boolean;
+  atg: boolean;
 }
 
 /**
- * Append eVenue, tickets.com and — when the global switch is on — Telecharge
- * inventory to a ConsecutiveGroup pipeline, filtered the same way.
+ * The global Telecharge and ATG switches (SchedulerSettings), both off by
+ * default. Read once per export and passed down, so one run never mixes answers.
  */
-function unionAllInventorySources(match: Record<string, any>, includeTelecharge: boolean): PipelineStage[] {
+function switchedSourcesFrom(settings: { telechargeCsvEnabled?: boolean; atgCsvEnabled?: boolean } | null): SwitchedSources {
+  return { telecharge: settings?.telechargeCsvEnabled === true, atg: settings?.atgCsvEnabled === true };
+}
+
+async function getSwitchedSources(): Promise<SwitchedSources> {
+  const settings = await SchedulerSettings.findOne(
+    {},
+    { telechargeCsvEnabled: 1, atgCsvEnabled: 1 }
+  ).lean() as { telechargeCsvEnabled?: boolean; atgCsvEnabled?: boolean } | null;
+  return switchedSourcesFrom(settings);
+}
+
+/**
+ * Append eVenue, tickets.com and — when their global switches are on —
+ * Telecharge and ATG inventory to a ConsecutiveGroup pipeline, filtered the same way.
+ */
+function unionAllInventorySources(match: Record<string, any>, switched: SwitchedSources): PipelineStage[] {
   return [
     // The filter is pushed into the sub-pipeline so Mongo never materialises
     // the whole collection just to throw most of it away.
@@ -93,30 +105,36 @@ function unionAllInventorySources(match: Record<string, any>, includeTelecharge:
     {
       $unionWith: { coll: TICKETSCOM_GROUPS_COLLECTION, pipeline: [{ $match: match }] },
     } as PipelineStage,
-    ...(includeTelecharge
+    ...(switched.telecharge
       ? [{ $unionWith: { coll: TELECHARGE_GROUPS_COLLECTION, pipeline: [{ $match: match }] } } as PipelineStage]
+      : []),
+    ...(switched.atg
+      ? [{ $unionWith: { coll: ATG_GROUPS_COLLECTION, pipeline: [{ $match: match }] } } as PipelineStage]
       : []),
   ];
 }
 
 /**
  * Active events from every roster (Ticketmaster, eVenue, tickets.com, and
- * Telecharge when its global switch is on).
+ * Telecharge and ATG when their global switches are on).
  *
  * Rows the portal registered but the scraper has not reached yet have no
  * mapping_id and no inventory, so they are dropped here rather than joining
  * against nothing downstream.
  */
-async function findActiveEventsBothSources(activeEventQuery: Record<string, any>, includeTelecharge: boolean) {
-  const [tmEvents, evEvents, tcEvents, teleEvents] = await Promise.all([
+async function findActiveEventsBothSources(activeEventQuery: Record<string, any>, switched: SwitchedSources) {
+  const [tmEvents, evEvents, tcEvents, teleEvents, atgEvents] = await Promise.all([
     Event.find(activeEventQuery, { mapping_id: 1 }).read('primary').maxTimeMS(30000).lean(),
     EvenueEvent.find(activeEventQuery, { mapping_id: 1 }).maxTimeMS(30000).lean(),
     TcEvent.find(activeEventQuery, { mapping_id: 1 }).maxTimeMS(30000).lean(),
-    includeTelecharge
+    switched.telecharge
       ? TelechargeEvent.find(activeEventQuery, { mapping_id: 1 }).maxTimeMS(30000).lean()
       : Promise.resolve([]),
+    switched.atg
+      ? AtgEvent.find(activeEventQuery, { mapping_id: 1 }).maxTimeMS(30000).lean()
+      : Promise.resolve([]),
   ]);
-  return [...tmEvents, ...evEvents, ...tcEvents, ...teleEvents].filter((e: any) => e.mapping_id);
+  return [...tmEvents, ...evEvents, ...tcEvents, ...teleEvents, ...atgEvents].filter((e: any) => e.mapping_id);
 }
 
 /**
@@ -128,21 +146,24 @@ async function findActiveEventsBothSources(activeEventQuery: Record<string, any>
  * default to on, which is the same treatment a Ticketmaster event with unset
  * fields gets.
  */
-async function findEventDetailsBothSources(eventMappingIds: string[], includeTelecharge: boolean) {
+async function findEventDetailsBothSources(eventMappingIds: string[], switched: SwitchedSources) {
   const projection = {
     mapping_id: 1, URL: 1, standardMarkupAdjustment: 1, resaleMarkupAdjustment: 1,
     brokerMarkupAdjustment: 1, priceIncreasePercentage: 1,
     includeStandardSeats: 1, includeResaleSeats: 1,
   };
-  const [tmDocs, evDocs, tcDocs, teleDocs] = await Promise.all([
+  const [tmDocs, evDocs, tcDocs, teleDocs, atgDocs] = await Promise.all([
     Event.find({ mapping_id: { $in: eventMappingIds } }, projection).lean(),
     EvenueEvent.find({ mapping_id: { $in: eventMappingIds } }, projection).lean(),
     TcEvent.find({ mapping_id: { $in: eventMappingIds } }, projection).lean(),
-    includeTelecharge
+    switched.telecharge
       ? TelechargeEvent.find({ mapping_id: { $in: eventMappingIds } }, projection).lean()
       : Promise.resolve([]),
+    switched.atg
+      ? AtgEvent.find({ mapping_id: { $in: eventMappingIds } }, projection).lean()
+      : Promise.resolve([]),
   ]);
-  return [...tmDocs, ...evDocs, ...tcDocs, ...teleDocs];
+  return [...tmDocs, ...evDocs, ...tcDocs, ...teleDocs, ...atgDocs];
 }
 
 interface CsvRow {
@@ -720,7 +741,7 @@ export async function generateInventoryCsv(eventUpdateFilterMinutes: number = 0)
     try {
       let eventFilter = {};
       
-      const includeTelecharge = await getTelechargeCsvEnabled();
+      const switched = await getSwitchedSources();
 
       // Only include active events (Skip_Scraping: false)
       const activeEventQuery: Record<string, any> = { Skip_Scraping: false };
@@ -734,7 +755,7 @@ export async function generateInventoryCsv(eventUpdateFilterMinutes: number = 0)
         console.log('Including all active events (Skip_Scraping: false)');
       }
 
-      const activeEvents = await findActiveEventsBothSources(activeEventQuery, includeTelecharge);
+      const activeEvents = await findActiveEventsBothSources(activeEventQuery, switched);
 
       console.log(`Found ${activeEvents.length} active events matching filter criteria`);
 
@@ -753,7 +774,7 @@ export async function generateInventoryCsv(eventUpdateFilterMinutes: number = 0)
         url: string; stdAdj: number; resaleAdj: number; brokerAdj: number; defaultPct: number;
         includeStandard: boolean; includeResale: boolean;
       }>();
-      const eventDocs = await findEventDetailsBothSources(eventMappingIds, includeTelecharge);
+      const eventDocs = await findEventDetailsBothSources(eventMappingIds, switched);
       for (const ev of eventDocs) {
         eventDetailsMap.set(ev.mapping_id, {
           url: ev.URL || '',
@@ -794,7 +815,7 @@ export async function generateInventoryCsv(eventUpdateFilterMinutes: number = 0)
       // Step 1: Get all matching _ids quickly (no $lookup, very fast)
       const idPipeline: PipelineStage[] = [
         { $match: eventFilter },
-        ...unionAllInventorySources(eventFilter, includeTelecharge),
+        ...unionAllInventorySources(eventFilter, switched),
         { $sort: { _id: 1 as const } },
         { $project: { _id: 1 } },
       ];
@@ -832,7 +853,7 @@ export async function generateInventoryCsv(eventUpdateFilterMinutes: number = 0)
         const chunkDocs: ConsecutiveGroupDocument[] = await ConsecutiveGroup.aggregate(
           [
             { $match: { _id: { $in: chunkIds } } },
-            ...unionAllInventorySources({ _id: { $in: chunkIds } }, includeTelecharge),
+            ...unionAllInventorySources({ _id: { $in: chunkIds } }, switched),
             { $project: projection },
           ] as PipelineStage[],
           { allowDiskUse: true, maxTimeMS: 120000 }
@@ -1251,7 +1272,7 @@ export async function* generateInventoryCsvStream(
   const schedulerSettings = await SchedulerSettings.findOne({}).lean() as any;
   const minSeatFilter = schedulerSettings?.minSeatFilter ?? 0;
   const minSeatFilterMode = schedulerSettings?.minSeatFilterMode ?? 'section';
-  const includeTelecharge = schedulerSettings?.telechargeCsvEnabled === true;
+  const switched = switchedSourcesFrom(schedulerSettings);
 
   try {
     const activeEventQuery: Record<string, any> = { Skip_Scraping: false };
@@ -1260,7 +1281,7 @@ export async function* generateInventoryCsvStream(
       activeEventQuery.updatedAt = { $gte: cutoffTime };
     }
 
-    const activeEvents = await findActiveEventsBothSources(activeEventQuery, includeTelecharge);
+    const activeEvents = await findActiveEventsBothSources(activeEventQuery, switched);
 
     if (activeEvents.length === 0) {
       const msg = eventUpdateFilterMinutes > 0
@@ -1279,7 +1300,7 @@ export async function* generateInventoryCsvStream(
       url: string; stdAdj: number; resaleAdj: number; brokerAdj: number; defaultPct: number;
       includeStandard: boolean; includeResale: boolean;
     }>();
-    const eventDocs = await findEventDetailsBothSources(eventMappingIds, includeTelecharge);
+    const eventDocs = await findEventDetailsBothSources(eventMappingIds, switched);
     for (const ev of eventDocs) {
       eventDetailsMap.set(ev.mapping_id, {
         url: ev.URL || '',
@@ -1323,7 +1344,7 @@ export async function* generateInventoryCsvStream(
     const CHUNK_SIZE = 10000;
     const idPipeline: PipelineStage[] = [
       { $match: eventFilter },
-      ...unionAllInventorySources(eventFilter, includeTelecharge),
+      ...unionAllInventorySources(eventFilter, switched),
       // Ordering by event only matters when something is being held back; the
       // plain _id order is left alone otherwise.
       dominatedEvents.size > 0
@@ -1356,7 +1377,7 @@ export async function* generateInventoryCsvStream(
           { $match: eventFilter },
           // Section totals must span both scrapers, or the min-seat filter would
           // judge an eVenue section on a partial count.
-          ...unionAllInventorySources(eventFilter, includeTelecharge),
+          ...unionAllInventorySources(eventFilter, switched),
           {
             $group: {
               _id: { mappingId: '$mapping_id', section: '$inventory.section' },
@@ -1383,7 +1404,7 @@ export async function* generateInventoryCsvStream(
       const chunkDocs: ConsecutiveGroupDocument[] = await ConsecutiveGroup.aggregate(
         [
           { $match: { _id: { $in: chunkIds } } },
-          ...unionAllInventorySources({ _id: { $in: chunkIds } }, includeTelecharge),
+          ...unionAllInventorySources({ _id: { $in: chunkIds } }, switched),
           { $project: projection },
         ] as PipelineStage[],
         { allowDiskUse: true, maxTimeMS: 120000 }
@@ -1681,6 +1702,7 @@ export async function updateSchedulerSettings(updates: {
   minSeatFilterMode?: 'row' | 'section';
   dominatedListingsEnabled?: boolean;
   telechargeCsvEnabled?: boolean;
+  atgCsvEnabled?: boolean;
 }) {
   await dbConnect();
   try {

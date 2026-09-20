@@ -165,6 +165,7 @@ export default function InventoryClient({
                   <option value="ticketmaster">Ticketmaster</option>
                   <option value="evenue">eVenue</option>
                   <option value="telecharge">Telecharge</option>
+                  <option value="atg">ATG</option>
                 </select>
               </div>
 

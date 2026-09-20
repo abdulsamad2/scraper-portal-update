@@ -13,11 +13,13 @@ import PriceEditor from './PriceEditor';
 import CsvExportToggles from './CsvExportToggles';
 import { sourceForUrl } from '@/lib/evenue';
 import { isTelechargeEvent } from '@/lib/telecharge';
+import { isAtgEvent } from '@/lib/atg';
 
 /** Name of the site an event's URL points at, for the outbound links. */
 function sourceLabel(url?: string): string {
   const source = url ? sourceForUrl(url) : null;
   return source === 'telecharge' ? 'Telecharge'
+    : source === 'atg' ? 'ATG Tickets'
     : source === 'evenue' ? 'eVenue'
     : source === 'ticketscom' ? 'tickets.com'
     : 'Ticketmaster';
@@ -103,8 +105,8 @@ export default async function EventDetailsPage({ params }: EventDetailsProps) {
 
   const includeStandard = event.includeStandardSeats !== false;
   const includeResale = event.includeResaleSeats !== false;
-  // Telecharge sells box-office seats only: no resale or broker inventory to show.
-  const standardOnly = isTelechargeEvent(event);
+  // Telecharge and ATG sell box-office seats only: no resale or broker inventory to show.
+  const standardOnly = isTelechargeEvent(event) || isAtgEvent(event);
 
   return (
     <div className="space-y-5">

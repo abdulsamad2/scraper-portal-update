@@ -160,6 +160,12 @@ const DashboardLayout = ({ children }: { children: React.ReactNode }) => {
       flagKey: 'addEvent' as keyof FeatureFlags,
     },
     {
+      path: '/dashboard/list-atg-event',
+      label: 'Add ATG Event',
+      icon: <Ticket className="w-5 h-5" />,
+      flagKey: 'addEvent' as keyof FeatureFlags,
+    },
+    {
       path: '/dashboard/orders',
       label: 'Orders',
       icon: <ShoppingCart className="w-5 h-5" />,

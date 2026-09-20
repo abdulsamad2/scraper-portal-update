@@ -17,6 +17,7 @@
  */
 
 import { TELECHARGE_SOURCE, isTelechargeUrl } from './telecharge';
+import { ATG_SOURCE, isAtgUrl } from './atg';
 
 export const EVENUE_SOURCE = 'evenue';
 export const TICKETMASTER_SOURCE = 'ticketmaster';
@@ -95,7 +96,8 @@ export function isTicketsComUrl(url: string): boolean {
   try {
     const parsed = new URL(url);
     return (
-      /tickets\.com$/i.test(parsed.hostname) &&
+      // A whole domain label: us.atgtickets.com is ATG, not tickets.com.
+      /(^|\.)tickets\.com$/i.test(parsed.hostname) &&
       (parsed.pathname.includes('/events/') || parsed.pathname.includes('/tickets/'))
     );
   } catch {
@@ -104,11 +106,12 @@ export function isTicketsComUrl(url: string): boolean {
 }
 
 /** Which scraper owns this URL, or null if none does. */
-export function sourceForUrl(url: string): 'evenue' | 'ticketmaster' | 'ticketscom' | 'telecharge' | null {
+export function sourceForUrl(url: string): 'evenue' | 'ticketmaster' | 'ticketscom' | 'telecharge' | 'atg' | null {
   if (isEvenueUrl(url)) return EVENUE_SOURCE;
   if (isTicketmasterUrl(url)) return TICKETMASTER_SOURCE;
   if (isTicketsComUrl(url)) return 'ticketscom';
   if (isTelechargeUrl(url)) return TELECHARGE_SOURCE;
+  if (isAtgUrl(url)) return ATG_SOURCE;
   return null;
 }
 

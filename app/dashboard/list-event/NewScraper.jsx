@@ -9,6 +9,8 @@ import { detectSportFromVenue } from "@/lib/venueToSport";
 import { isEvenueUrl } from "@/lib/evenue";
 import { isTelechargeUrl } from "@/lib/telecharge";
 import TelechargeEventForm from "@/app/dashboard/list-telecharge-event/TelechargeEventForm";
+import { isAtgUrl } from "@/lib/atg";
+import AtgEventForm from "@/app/dashboard/list-atg-event/AtgEventForm";
 
 
 // Explicit mode variants instead of boolean isEdit prop
@@ -203,8 +205,8 @@ const EventFormContent = ({ mode, onCancel, onSuccess, initialData }) => {
         return;
       }
 
-      // Telecharge: storing the URL switches this page to the performance picker.
-      if (isTelechargeUrl(value)) {
+      // Telecharge and ATG: storing the URL switches this page to the performance picker.
+      if (isTelechargeUrl(value) || isAtgUrl(value)) {
         form.actions.updateField('URL', value);
         return;
       }
@@ -275,6 +277,19 @@ const EventFormContent = ({ mode, onCancel, onSuccess, initialData }) => {
         mode="create"
         initialUrl={String(form.data.URL.value)}
         onLeaveTelecharge={(url) => form.actions.updateField('URL', url)}
+        onCancel={onCancel}
+        onSuccess={() => onSuccess?.()}
+      />
+    );
+  }
+
+  // An ATG show gets the same kind of performance picker.
+  if (mode === 'create' && isAtgUrl(String(form.data.URL.value || ""))) {
+    return (
+      <AtgEventForm
+        mode="create"
+        initialUrl={String(form.data.URL.value)}
+        onLeaveAtg={(url) => form.actions.updateField('URL', url)}
         onCancel={onCancel}
         onSuccess={() => onSuccess?.()}
       />

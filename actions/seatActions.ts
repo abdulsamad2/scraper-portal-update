@@ -7,6 +7,7 @@ import { UpdateQuery } from 'mongoose';
 import { deleteInventoryBatchFromSync } from './csvActions';
 import { EVENUE_GROUPS_COLLECTION, EVENUE_SOURCE, TICKETMASTER_SOURCE } from '@/lib/evenue';
 import { TELECHARGE_GROUPS_COLLECTION, TELECHARGE_SOURCE } from '@/lib/telecharge';
+import { ATG_GROUPS_COLLECTION, ATG_SOURCE } from '@/lib/atg';
 
 /**
  * Creates a new consecutive seat group.
@@ -140,6 +141,7 @@ export async function getConsecutiveGroupsByEventId(eventId: string) {
       { $match: { eventId } },
       { $unionWith: { coll: EVENUE_GROUPS_COLLECTION, pipeline: [{ $match: { eventId } }] } },
       { $unionWith: { coll: TELECHARGE_GROUPS_COLLECTION, pipeline: [{ $match: { eventId } }] } },
+      { $unionWith: { coll: ATG_GROUPS_COLLECTION, pipeline: [{ $match: { eventId } }] } },
     ]);
     return JSON.parse(JSON.stringify(groups));
   } catch (error: unknown) {
@@ -156,7 +158,7 @@ interface FilterOptions {
   mapping?: string;
   section?: string;
   row?: string;
-  /** 'evenue' | 'telecharge' | 'ticketmaster' — which scraper produced the row. */
+  /** 'evenue' | 'telecharge' | 'atg' | 'ticketmaster' — which scraper produced the row. */
   source?: string;
 }
 
@@ -231,8 +233,10 @@ export async function getConsecutiveGroupsPaginated(
         conditions.push({ source: EVENUE_SOURCE });
       } else if (filters.source === TELECHARGE_SOURCE) {
         conditions.push({ source: TELECHARGE_SOURCE });
+      } else if (filters.source === ATG_SOURCE) {
+        conditions.push({ source: ATG_SOURCE });
       } else if (filters.source === TICKETMASTER_SOURCE) {
-        conditions.push({ source: { $nin: [EVENUE_SOURCE, TELECHARGE_SOURCE] } });
+        conditions.push({ source: { $nin: [EVENUE_SOURCE, TELECHARGE_SOURCE, ATG_SOURCE] } });
       }
     }
     
@@ -249,17 +253,21 @@ export async function getConsecutiveGroupsPaginated(
     const unionEvenue = {
       $unionWith: { coll: EVENUE_GROUPS_COLLECTION, pipeline: [{ $match: query }] },
     };
-    // Telecharge inventory is its own collection too, unioned the same way.
+    // Telecharge and ATG inventory are their own collections too, unioned the same way.
     const unionTelecharge = {
       $unionWith: { coll: TELECHARGE_GROUPS_COLLECTION, pipeline: [{ $match: query }] },
     };
+    const unionAtg = {
+      $unionWith: { coll: ATG_GROUPS_COLLECTION, pipeline: [{ $match: query }] },
+    };
 
     const [countAgg, qtyAgg] = await Promise.all([
-      ConsecutiveGroup.aggregate([matchStage, unionEvenue, unionTelecharge, { $count: 'n' }]),
+      ConsecutiveGroup.aggregate([matchStage, unionEvenue, unionTelecharge, unionAtg, { $count: 'n' }]),
       ConsecutiveGroup.aggregate([
         matchStage,
         unionEvenue,
         unionTelecharge,
+        unionAtg,
         { $group: { _id: null, seats: { $sum: '$inventory.quantity' } } },
       ]),
     ]);
@@ -273,6 +281,7 @@ export async function getConsecutiveGroupsPaginated(
       matchStage,
       unionEvenue,
       unionTelecharge,
+      unionAtg,
       { $sort: { _id: 1 } },
       { $skip: (page - 1) * limit },
       { $limit: limit },

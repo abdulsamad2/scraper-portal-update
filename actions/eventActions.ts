@@ -34,6 +34,16 @@ import {
   type TelechargeLookupResult,
 } from '@/lib/telecharge';
 import { lookupTelechargeShow, performanceMinute } from '@/lib/telechargeLookup';
+import { AtgEvent } from '@/models/atgEventModel';
+import {
+  ATG_EVENTS_COLLECTION,
+  ATG_GROUPS_COLLECTION,
+  ATG_SOURCE,
+  canonicalAtgUrl,
+  isAtgUrl,
+  type AtgLookupResult,
+} from '@/lib/atg';
+import { lookupAtgShow } from '@/lib/atgLookup';
 
 // Escape special regex characters to prevent ReDoS and injection
 function escapeRegex(str: string): string {
@@ -43,7 +53,8 @@ function escapeRegex(str: string): string {
 // Detect if URL is from tickets.com
 function isTicketsComUrl(url: string): boolean {
   if (!url) return false;
-  return /tickets\.com\/events\//i.test(url) || /tickets\.com\/tickets\//i.test(url);
+  // A whole domain label: us.atgtickets.com/events/... is ATG, not tickets.com.
+  return /(^|[/.])tickets\.com\/(events|tickets)\//i.test(url);
 }
 
 /**
@@ -80,18 +91,21 @@ const EVENUE_ADJUSTMENT_FIELDS = [
  */
 async function findEventAnywhere(eventId: string) {
   const tmEvent = await Event.findById(eventId).maxTimeMS(5000);
-  if (tmEvent) return { doc: tmEvent, isEvenue: false, isTc: false, isTelecharge: false };
+  if (tmEvent) return { doc: tmEvent, isEvenue: false, isTc: false, isTelecharge: false, isAtg: false };
 
   const tcEvent = await TcEvent.findById(eventId).maxTimeMS(5000);
-  if (tcEvent) return { doc: tcEvent, isEvenue: false, isTc: true, isTelecharge: false };
+  if (tcEvent) return { doc: tcEvent, isEvenue: false, isTc: true, isTelecharge: false, isAtg: false };
 
   const evEvent = await EvenueEvent.findById(eventId).maxTimeMS(5000);
-  if (evEvent) return { doc: evEvent, isEvenue: true, isTc: false, isTelecharge: false };
+  if (evEvent) return { doc: evEvent, isEvenue: true, isTc: false, isTelecharge: false, isAtg: false };
 
   const teleEvent = await TelechargeEvent.findById(eventId).maxTimeMS(5000);
-  if (teleEvent) return { doc: teleEvent, isEvenue: false, isTc: false, isTelecharge: true };
+  if (teleEvent) return { doc: teleEvent, isEvenue: false, isTc: false, isTelecharge: true, isAtg: false };
 
-  return { doc: null, isEvenue: false, isTc: false, isTelecharge: false };
+  const atgEvent = await AtgEvent.findById(eventId).maxTimeMS(5000);
+  if (atgEvent) return { doc: atgEvent, isEvenue: false, isTc: false, isTelecharge: false, isAtg: true };
+
+  return { doc: null, isEvenue: false, isTc: false, isTelecharge: false, isAtg: false };
 }
 
 /** The non-Ticketmaster event rosters, one per scraper, unioned onto `events`. */
@@ -99,6 +113,7 @@ const OTHER_EVENT_ROSTERS = () => [
   { $unionWith: { coll: 'tc_events' } },
   { $unionWith: { coll: EVENUE_EVENTS_COLLECTION } },
   { $unionWith: { coll: TELECHARGE_EVENTS_COLLECTION } },
+  { $unionWith: { coll: ATG_EVENTS_COLLECTION } },
 ];
 
 /**
@@ -113,6 +128,13 @@ export async function createEvent(eventData: Partial<Event>) {
   // eVenue events are registered by URL alone — see registerEvenueEvent.
   if (isEvenueUrl(url)) {
     return registerEvenueEvent(input);
+  }
+
+  // ATG performances have their own page and action. Checked before tickets.com:
+  // an ATG host (us.atgtickets.com) ends in "tickets.com".
+  if (isAtgUrl(url)) {
+    const result = await registerAtgPerformances({ ...(input as TelechargeEventInput), performances: [input as TelechargePerformanceInput] });
+    return 'error' in result ? result : result.created[0];
   }
 
   // tickets.com events are registered separately
@@ -421,6 +443,139 @@ export async function registerTelechargePerformances(input: TelechargeEventInput
   }
 }
 
+/** One performance on the Add ATG Event page — same shape as Telecharge's. */
+export type AtgPerformanceInput = TelechargePerformanceInput;
+export type AtgEventInput = TelechargeEventInput;
+
+/**
+ * Every upcoming performance of an ATG show, for the Add Event picker.
+ *
+ * Fetched by the running ATG scraper (see lib/atgLookup.ts), so an answer also
+ * proves the URL is a real show. Performances this show already has in the
+ * portal come back with `tracked: true`.
+ */
+export async function getAtgPerformances(url: string): Promise<AtgLookupResult> {
+  try {
+    const result = await lookupAtgShow(url);
+    if ('error' in result) return result;
+    const existing = await AtgEvent.find(
+      { URL: result.show.url, Event_DateTime: { $in: result.performances.map((p) => new Date(p.Event_DateTime)) } },
+      { Event_DateTime: 1 }
+    ).lean().maxTimeMS(5000);
+    const tracked = new Set(existing.map((e) => performanceMinute(e.Event_DateTime as Date)));
+    return {
+      show: result.show,
+      performances: result.performances.map((p) => ({ ...p, tracked: tracked.has(performanceMinute(p.Event_DateTime)) })),
+    };
+  } catch (error) {
+    console.error('Error loading ATG performances:', error);
+    return { error: (error as Error).message || 'Failed to load ATG performances' };
+  }
+}
+
+/**
+ * Register one or more performances of an ATG show into `atg_events`.
+ *
+ * The same contract as registerTelechargePerformances: each performance becomes
+ * its own row (show URL + date/time), every date/time is checked against the
+ * show's live calendar (fetched by the scraper) first, every performance needs
+ * its own mapping ID, and all rows are validated before any is written.
+ */
+export async function registerAtgPerformances(input: AtgEventInput) {
+  const url = canonicalAtgUrl(input.URL || '');
+  if (!url) {
+    return { error: 'Enter an ATG show URL, e.g. https://us.atgtickets.com/events/<show>/<venue>/' };
+  }
+
+  const rawMarkup = input.priceIncreasePercentage;
+  const markup = rawMarkup === undefined || rawMarkup === null || rawMarkup === '' ? 35 : Number(rawMarkup);
+  if (isNaN(markup) || markup < 0) {
+    return { error: 'Markup percentage must be a number, 0 or greater.' };
+  }
+  if (input.eventType != null && input.eventType !== '' && !isValidEventType(input.eventType)) {
+    return { error: `Invalid eventType. Must be one of: ${EVENT_TYPES.join(', ')}.` };
+  }
+
+  const performances = input.performances || [];
+  if (!performances.length) return { error: 'Add at least one performance date and time.' };
+
+  // The show's live calendar: proves the URL is a real show and that every
+  // date/time below is actually one of its performances.
+  let lookup: AtgLookupResult;
+  try {
+    lookup = await lookupAtgShow(url, { maxAgeMs: 15 * 60_000 });
+  } catch (error) {
+    console.error('Error looking up ATG show:', error);
+    return { error: (error as Error).message || 'Could not check the show on ATG' };
+  }
+  if ('error' in lookup) return { error: lookup.error };
+  const onCalendar = new Set(lookup.performances.map((p) => performanceMinute(p.Event_DateTime)));
+  const showName = lookup.show.title || undefined;
+  const venue = lookup.show.venue || undefined;
+
+  const rows: Record<string, unknown>[] = [];
+  const seenTimes = new Set<number>();
+  const seenMappings = new Set<string>();
+  for (const [i, perf] of performances.entries()) {
+    const when = wallClockDate(perf.Event_DateTime);
+    if (!when) return { error: `Performance ${i + 1}: pick a date and time.` };
+    const label = formatPerformance(when);
+    if (seenTimes.has(when.getTime())) return { error: `${label}: that date and time is listed twice.` };
+    seenTimes.add(when.getTime());
+    if (!onCalendar.has(performanceMinute(when))) {
+      return { error: `${label}: ${showName || 'this show'} has no performance at that date and time on ATG.` };
+    }
+
+    // Same default as the Ticketmaster form: the day before the performance.
+    const inHand = wallClockDate(perf.inHandDate) || new Date(Date.UTC(when.getUTCFullYear(), when.getUTCMonth(), when.getUTCDate() - 1));
+
+    const mappingId = String(perf.mapping_id || '').trim();
+    if (!mappingId) return { error: `${label}: enter a mapping ID.` };
+    if (seenMappings.has(mappingId)) return { error: `${label}: mapping ID ${mappingId} is used twice.` };
+    seenMappings.add(mappingId);
+
+    rows.push({
+      URL: url,
+      Event_DateTime: when,
+      inHandDate: inHand,
+      mapping_id: mappingId,
+      ...(String(input.Event_Name || '').trim() || showName ? { Event_Name: String(input.Event_Name || '').trim() || showName } : {}),
+      ...(venue ? { Venue: venue } : {}),
+      priceIncreasePercentage: markup,
+      Source: ATG_SOURCE,
+      Skip_Scraping: input.Skip_Scraping ?? false,
+      Zone: input.Zone || 'none',
+      atg: { status: 'pending' },
+      ...(input.eventType ? { eventType: input.eventType } : {}),
+      ...Object.fromEntries(
+        EVENUE_ADJUSTMENT_FIELDS.filter((f) => input[f] !== undefined && !isNaN(Number(input[f]))).map((f) => [f, Number(input[f])])
+      ),
+      ...(input.includeStandardSeats !== undefined ? { includeStandardSeats: Boolean(input.includeStandardSeats) } : {}),
+      ...(input.includeResaleSeats !== undefined ? { includeResaleSeats: Boolean(input.includeResaleSeats) } : {}),
+    });
+  }
+
+  await dbConnect();
+  try {
+    const clashes = await AtgEvent.find(
+      { URL: url, Event_DateTime: { $in: rows.map((r) => r.Event_DateTime) } },
+      { Event_DateTime: 1 }
+    ).lean().maxTimeMS(5000);
+    if (clashes.length) {
+      const times = clashes.map((c) => formatPerformance(c.Event_DateTime as Date));
+      return { error: `Already registered for this show: ${times.join(', ')}` };
+    }
+    const taken = await AtgEvent.findOne({ mapping_id: { $in: [...seenMappings] } }, { mapping_id: 1 }).lean().maxTimeMS(5000);
+    if (taken) return { error: `Mapping ID ${(taken as { mapping_id?: string }).mapping_id} is already used by another ATG performance.` };
+
+    const created = await AtgEvent.insertMany(rows, { ordered: true });
+    return { created: JSON.parse(JSON.stringify(created)) as Record<string, unknown>[] };
+  } catch (error: unknown) {
+    console.error('Error registering ATG performances:', error);
+    return { error: (error as Error).message || 'Failed to register ATG performances' };
+  }
+}
+
 /**
  * Retrieves a single event by its ID.
  * @param {string} eventId - The ID of the event to retrieve.
@@ -675,6 +830,7 @@ export async function getInventoryCountsByType(
     const result = await ConsecutiveGroup.aggregate([
       { $unionWith: { coll: EVENUE_GROUPS_COLLECTION } },
       { $unionWith: { coll: TELECHARGE_GROUPS_COLLECTION } },
+      { $unionWith: { coll: ATG_GROUPS_COLLECTION } },
       { $match: { mapping_id: { $in: mappingIds } } },
       {
         $group: {
@@ -746,6 +902,9 @@ export async function updateEvent(eventId: string, updateData: Partial<Event> & 
     }
     if (found.isTelecharge) {
       return updateTelechargeEvent(found.doc, updateData);
+    }
+    if (found.isAtg) {
+      return updateAtgEvent(found.doc, updateData);
     }
     const currentEvent = found.doc;
 
@@ -1052,6 +1211,88 @@ async function updateTelechargeEvent(
   }
 }
 
+/**
+ * Update an ATG performance. Same rules as updateTelechargeEvent: this never
+ * deletes inventory, and the scraper re-prices, re-resolves or delists on its
+ * next pass.
+ */
+async function updateAtgEvent(
+  currentEvent: { _id: unknown; URL?: string; Event_DateTime?: Date | string },
+  updateData: Partial<Event> & { Skip_Scraping?: boolean; priceIncreasePercentage?: number }
+) {
+  const input = updateData as AtgEventInput & { Event_DateTime?: string | Date; inHandDate?: string | Date; mapping_id?: string };
+  const $set: Record<string, unknown> = {};
+
+  if (input.priceIncreasePercentage !== undefined) {
+    const markup = Number(input.priceIncreasePercentage);
+    if (isNaN(markup) || markup < 0) return { error: 'Markup percentage must be a number, 0 or greater.' };
+    $set.priceIncreasePercentage = markup;
+  }
+  if (input.Skip_Scraping !== undefined) $set.Skip_Scraping = Boolean(input.Skip_Scraping);
+  if (input.Zone !== undefined) $set.Zone = String(input.Zone);
+  for (const field of EVENUE_ADJUSTMENT_FIELDS) {
+    if (input[field] === undefined) continue;
+    const n = Number(input[field]);
+    if (isNaN(n)) return { error: `${field} must be a number.` };
+    $set[field] = n;
+  }
+  if (input.includeStandardSeats !== undefined) $set.includeStandardSeats = Boolean(input.includeStandardSeats);
+  if (input.includeResaleSeats !== undefined) $set.includeResaleSeats = Boolean(input.includeResaleSeats);
+  if (input.eventType !== undefined) {
+    if (input.eventType !== null && input.eventType !== '' && !isValidEventType(input.eventType)) {
+      return { error: `Invalid eventType. Must be one of: ${EVENT_TYPES.join(', ')}.` };
+    }
+    $set.eventType = input.eventType || null;
+  }
+
+  const currentWhen = currentEvent.Event_DateTime ? new Date(currentEvent.Event_DateTime) : null;
+  const newWhen = input.Event_DateTime !== undefined ? wallClockDate(input.Event_DateTime) : undefined;
+  if (input.Event_DateTime !== undefined && !newWhen) return { error: 'Pick a performance date and time.' };
+  if (newWhen && (!currentWhen || performanceMinute(newWhen) !== performanceMinute(currentWhen))) {
+    const when = newWhen;
+    // Moving to another performance: it must be on the show's calendar.
+    const lookup = await lookupAtgShow(currentEvent.URL || '', { maxAgeMs: 15 * 60_000 });
+    if ('error' in lookup) return { error: lookup.error };
+    if (!lookup.performances.some((p) => performanceMinute(p.Event_DateTime) === performanceMinute(when))) {
+      return { error: `${formatPerformance(when)}: ${lookup.show.title || 'this show'} has no performance at that date and time on ATG.` };
+    }
+    const clash = await AtgEvent.findOne(
+      { _id: { $ne: currentEvent._id }, URL: currentEvent.URL, Event_DateTime: when },
+      { _id: 1 }
+    ).lean().maxTimeMS(5000);
+    if (clash) return { error: 'That performance of this show is already registered.' };
+    $set.Event_DateTime = when;
+    // Resolve again against the new time: the scraper re-derives Event_ID and
+    // delists the old performance's inventory.
+    $set['atg.status'] = 'pending';
+    $set['atg.lastError'] = null;
+  }
+  if (input.inHandDate !== undefined) {
+    const inHand = wallClockDate(input.inHandDate);
+    if (!inHand) return { error: 'Pick an in-hand date.' };
+    $set.inHandDate = inHand;
+  }
+  if (input.Event_Name !== undefined && String(input.Event_Name).trim()) $set.Event_Name = String(input.Event_Name).trim();
+  if (input.mapping_id !== undefined) {
+    const mappingId = String(input.mapping_id || '').trim();
+    if (!mappingId) return { error: 'Enter a mapping ID.' };
+    $set.mapping_id = mappingId;
+  }
+
+  if (!Object.keys($set).length) {
+    return JSON.parse(JSON.stringify(currentEvent));
+  }
+
+  try {
+    const updated = await AtgEvent.findByIdAndUpdate(currentEvent._id, { $set }, { new: true, runValidators: true }).maxTimeMS(10000);
+    if (!updated) return { error: 'Failed to update event - event may have been deleted' };
+    return JSON.parse(JSON.stringify(updated));
+  } catch (error) {
+    const message = (error as Error).message || 'Failed to update event';
+    return { error: /duplicate key/i.test(message) ? 'That mapping ID is already used by another ATG performance.' : message };
+  }
+}
+
 // Example of how to get an event by a different unique field, e.g., Event_ID
 /**
  * Retrieves a single event by its Event_ID.
@@ -1112,6 +1353,17 @@ export async function deleteEvent(eventId: string) {
       };
     }
 
+    // ATG: same contract as eVenue — the scraper's sweep delists.
+    if (found.isAtg) {
+      const deleted = await AtgEvent.findByIdAndDelete(eventId);
+      return {
+        message: 'Event deleted. Its inventory is delisted by the ATG scraper on its next sweep.',
+        success: true,
+        deletedEvent: JSON.parse(JSON.stringify(deleted)),
+        deletedSeatGroups: 0,
+      };
+    }
+
     const eventToDelete = found.doc;
 
     // Delete all associated consecutive seat groups first using Event_ID (not MongoDB _id)
@@ -1156,7 +1408,7 @@ export async function toggleCsvExportSetting(
       return { error: 'Event not found' };
     }
 
-    const model = found.isEvenue ? EvenueEvent : found.isTelecharge ? TelechargeEvent : Event;
+    const model = found.isEvenue ? EvenueEvent : found.isTelecharge ? TelechargeEvent : found.isAtg ? AtgEvent : Event;
     const updatedEvent = await model
       .findByIdAndUpdate(eventId, { [field]: value }, { new: true, runValidators: true })
       .maxTimeMS(5000);
