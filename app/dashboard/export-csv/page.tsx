@@ -31,6 +31,7 @@ interface ExportSettings {
   dominatedListingsEnabled: boolean;
   telechargeCsvEnabled: boolean;
   atgCsvEnabled: boolean;
+  ticketscomCsvEnabled: boolean;
 }
 
 interface CsvStatus {
@@ -113,6 +114,7 @@ const ExportCsvPage: React.FC = () => {
     dominatedListingsEnabled: false,
     telechargeCsvEnabled: false,
     atgCsvEnabled: false,
+    ticketscomCsvEnabled: false,
   });
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
   const [schedulerStatus, setSchedulerStatus] = useState<string>('Stopped');
@@ -260,6 +262,7 @@ const ExportCsvPage: React.FC = () => {
             dominatedListingsEnabled: dbSettings.dominatedListingsEnabled ?? false,
             telechargeCsvEnabled: dbSettings.telechargeCsvEnabled ?? false,
             atgCsvEnabled: dbSettings.atgCsvEnabled ?? false,
+            ticketscomCsvEnabled: dbSettings.ticketscomCsvEnabled ?? false,
           });
           setSchedulerStatus(dbSettings.isRunning ? 'Running' : 'Stopped');
           setPerformanceMetrics({
@@ -667,6 +670,7 @@ const ExportCsvPage: React.FC = () => {
           dominatedListingsEnabled: settings.dominatedListingsEnabled,
           telechargeCsvEnabled: settings.telechargeCsvEnabled,
           atgCsvEnabled: settings.atgCsvEnabled,
+          ticketscomCsvEnabled: settings.ticketscomCsvEnabled,
         })
       });
       
@@ -1024,6 +1028,29 @@ const ExportCsvPage: React.FC = () => {
                 </p>
               </div>
 
+              {/* tickets.com Inventory */}
+              <div className="p-3 bg-amber-50/40 border border-amber-100 rounded-lg space-y-2">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-1.5">
+                    <Ticket className="w-3.5 h-3.5 text-amber-500" />
+                    <span className="text-xs font-semibold text-slate-700">tickets.com Inventory</span>
+                  </div>
+                  <button type="button" onClick={() => setSettings(prev => ({ ...prev, ticketscomCsvEnabled: !prev.ticketscomCsvEnabled }))}
+                    role="switch" aria-checked={settings.ticketscomCsvEnabled} aria-label="Include tickets.com inventory in CSV"
+                    className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-amber-400 ${
+                      settings.ticketscomCsvEnabled ? 'bg-amber-500' : 'bg-slate-300'
+                    }`}>
+                    <span className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform shadow-sm ${
+                      settings.ticketscomCsvEnabled ? 'translate-x-6' : 'translate-x-1'
+                    }`} />
+                  </button>
+                </div>
+                <p className="text-[11px] text-amber-600/70">
+                  {settings.ticketscomCsvEnabled
+                    ? <>tickets.com events and their listings are joined into the CSV with every other source.</>
+                    : <>Off &mdash; tickets.com events keep scraping, but none of their inventory goes into the CSV.</>}
+                </p>
+              </div>
 
               {/* Low Seat Auto-Stop */}
               {featureFlags.lowSeatAutoStop && (

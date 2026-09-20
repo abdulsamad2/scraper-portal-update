@@ -11,6 +11,8 @@ import { isTelechargeUrl } from "@/lib/telecharge";
 import TelechargeEventForm from "@/app/dashboard/list-telecharge-event/TelechargeEventForm";
 import { isAtgUrl } from "@/lib/atg";
 import AtgEventForm from "@/app/dashboard/list-atg-event/AtgEventForm";
+import { isTicketscomUrl } from "@/lib/ticketscom";
+import TicketscomEventForm from "@/app/dashboard/list-ticketscom-event/TicketscomEventForm";
 
 
 // Explicit mode variants instead of boolean isEdit prop
@@ -205,8 +207,8 @@ const EventFormContent = ({ mode, onCancel, onSuccess, initialData }) => {
         return;
       }
 
-      // Telecharge and ATG: storing the URL switches this page to the performance picker.
-      if (isTelechargeUrl(value) || isAtgUrl(value)) {
+      // Telecharge, ATG and tickets.com: storing the URL switches this page to their own form.
+      if (isTelechargeUrl(value) || isAtgUrl(value) || isTicketscomUrl(value)) {
         form.actions.updateField('URL', value);
         return;
       }
@@ -290,6 +292,19 @@ const EventFormContent = ({ mode, onCancel, onSuccess, initialData }) => {
         mode="create"
         initialUrl={String(form.data.URL.value)}
         onLeaveAtg={(url) => form.actions.updateField('URL', url)}
+        onCancel={onCancel}
+        onSuccess={() => onSuccess?.()}
+      />
+    );
+  }
+
+  // A tickets.com event gets its own form too (URL check, then mapping ID).
+  if (mode === 'create' && isTicketscomUrl(String(form.data.URL.value || ""))) {
+    return (
+      <TicketscomEventForm
+        mode="create"
+        initialUrl={String(form.data.URL.value)}
+        onLeaveTicketscom={(url) => form.actions.updateField('URL', url)}
         onCancel={onCancel}
         onSuccess={() => onSuccess?.()}
       />

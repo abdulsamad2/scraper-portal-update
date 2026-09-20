@@ -1,5 +1,5 @@
 export { Event } from "./eventModel.js";
-export { TcEvent } from "./tcEventModel.js";
+export { TcEvent, TcConsecutiveGroup, TcLookup } from "./tcEventModel.js";
 export { ConsecutiveGroup } from "./seatModel.js";
 export { SeatDrop } from "./seatDropModel.js";
 export { DropSettings } from "./dropSettingsModel.js";

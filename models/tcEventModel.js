@@ -1,57 +1,78 @@
 import mongoose from "mongoose";
+import {
+  TICKETSCOM_SOURCE,
+  TICKETSCOM_EVENTS_COLLECTION,
+  TICKETSCOM_GROUPS_COLLECTION,
+  TICKETSCOM_LOOKUPS_COLLECTION,
+} from "@/lib/ticketscom";
 
 /**
- * tickets.com events — the roster the tickets.com scraper reads.
+ * tickets.com events — the roster the tickets.com scraper (~/ticketscom-scraper)
+ * reads. A mirror of that project's models/ticketscomModels.js; keep them in step.
  *
- * Separate collection (tc_events) keeps tickets.com events isolated from
- * Ticketmaster, just like eVenue (ev_events) and TicketNetwork (tn_events).
+ * The document matches the Ticketmaster Event field for field, so the dashboard
+ * and CSV export read it like any other event. One row = one tickets.com event,
+ * keyed by its URL.
  *
- * The document shape matches the Ticketmaster Event model field for field, so
- * the dashboard can render tc and TM events from the same components.
- *
- * The portal writes URL, priceIncreasePercentage, Event_Name, Venue, Event_DateTime.
- * The scraper updates Last_Updated and Available_Seats on each pass.
+ * Portal-owned: URL, inHandDate, Skip_Scraping, Zone, markup, adjustments,
+ * include toggles, eventType, mapping_id, and optionally Event_Name.
+ * Scraper-owned: Event_ID, Event_DateTime (kept in step with the site), Venue,
+ * Available_Seats, Last_Updated, metadata, ticketscom.
  */
 const tcEventSchema = new mongoose.Schema(
   {
-    // The portal's key: an operator registers an event by supplying this.
     URL: { type: String, required: true, unique: true },
-
-    // Portal-provided or scraper-resolved
-    mapping_id: { type: String, unique: true, sparse: true },
-    Event_ID: { type: String, unique: true, sparse: true },
-    Event_Name: { type: String },
     Event_DateTime: { type: Date },
-    Venue: String,
-
-    Available_Seats: { type: Number, default: 0 },
-    Skip_Scraping: { type: Boolean, default: true },
     inHandDate: { type: Date, default: Date.now },
+    Zone: { type: String, default: "none" },
+    Skip_Scraping: { type: Boolean, default: true },
     priceIncreasePercentage: { type: Number, default: 35 },
-    Last_Updated: { type: Date, default: Date.now, index: true },
-
-    // --- Portal / CSV fields, mirrored from Ticketmaster Event ----------
     eventType: {
       type: String,
-      enum: ["NFL", "MLB", "NHL", "NBA", "WNBA", "MLS", "College Football", "Tennis", "WWE", "Monster Jam", "Disney", "Other", null],
+      enum: [
+        "NFL", "MLB", "NHL", "NBA", "WNBA", "MLS", "College Football",
+        "Tennis", "WWE", "Monster Jam", "Disney", "Other", null,
+      ],
       default: null,
-      index: true,
     },
-    Zone: { type: String, default: "none" },
     standardMarkupAdjustment: { type: Number, default: 0 },
     resaleMarkupAdjustment: { type: Number, default: 0 },
     brokerMarkupAdjustment: { type: Number, default: 0 },
     includeStandardSeats: { type: Boolean, default: true },
     includeResaleSeats: { type: Boolean, default: true },
 
-    // Metadata
+    // `sparse`: a row the portal just inserted has no Event_ID until the
+    // scraper resolves it.
+    mapping_id: { type: String, unique: true, sparse: true },
+    Event_ID: { type: String, unique: true, sparse: true },
+    Event_Name: { type: String },
+    Venue: String,
+
+    Available_Seats: { type: Number, default: 0 },
+    Last_Updated: { type: Date, default: Date.now },
+    Source: { type: String, default: TICKETSCOM_SOURCE, index: true },
+    ticketscom: {
+      eventCode: String,
+      eventId: Number,
+      startsAt: Date,
+      venue: String,
+      city: String,
+      state: String,
+      resolvedAt: Date,
+      status: { type: String, enum: ["pending", "active", "unresolved", "not_on_sale", "error"], default: "pending" },
+      lastError: String,
+      lastErrorAt: Date,
+    },
+
     metadata: {
       lastUpdate: String,
       iterationNumber: Number,
       scrapeStartTime: Date,
       scrapeEndTime: Date,
+      inHandDate: Date,
       scrapeDurationSeconds: Number,
       totalRunningTimeMinutes: Number,
+      ticketCount: Number,
       ticketStats: {
         totalTickets: Number,
         ticketCountChange: Number,
@@ -61,10 +82,44 @@ const tcEventSchema = new mongoose.Schema(
   },
   {
     timestamps: true,
+    // The scraper owns the indexes (it runs syncIndexes on start).
+    autoIndex: false,
   }
 );
 
-// Note: indexes are already defined in the schema properties above with unique: true
-// No need to add them again here to avoid duplicate index warnings
+tcEventSchema.index({ Source: 1, Skip_Scraping: 1 });
 
-export const TcEvent = mongoose.models.TcEvent || mongoose.model("TcEvent", tcEventSchema, "tc_events");
+/**
+ * Inventory produced by the tickets.com scraper. READ ONLY from the portal: a
+ * listing is retired only when the scraper deletes the row AND sends the matching
+ * SeatScouts delete. To drop an event's inventory, pause or delete its row.
+ */
+const tcGroupSchema = new mongoose.Schema(
+  {},
+  { strict: false, collection: TICKETSCOM_GROUPS_COLLECTION, autoIndex: false }
+);
+
+export const TcEvent =
+  mongoose.models.TcEvent ||
+  mongoose.model("TcEvent", tcEventSchema, TICKETSCOM_EVENTS_COLLECTION);
+
+export const TcConsecutiveGroup =
+  mongoose.models.TcConsecutiveGroup ||
+  mongoose.model("TcConsecutiveGroup", tcGroupSchema, TICKETSCOM_GROUPS_COLLECTION);
+
+/**
+ * A request to check an event URL. The portal inserts {URL, status: "pending"};
+ * the running scraper writes back `event` (status "done") or `error`. Mongo
+ * expires the rows.
+ */
+const tcLookupSchema = new mongoose.Schema(
+  {
+    URL: { type: String, required: true },
+    status: { type: String, default: "pending" },
+  },
+  { strict: false, timestamps: true, collection: TICKETSCOM_LOOKUPS_COLLECTION, autoIndex: false }
+);
+
+export const TcLookup =
+  mongoose.models.TcLookup ||
+  mongoose.model("TcLookup", tcLookupSchema, TICKETSCOM_LOOKUPS_COLLECTION);

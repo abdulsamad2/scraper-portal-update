@@ -44,18 +44,21 @@ import {
   type AtgLookupResult,
 } from '@/lib/atg';
 import { lookupAtgShow } from '@/lib/atgLookup';
+import {
+  TICKETSCOM_EVENTS_COLLECTION,
+  TICKETSCOM_GROUPS_COLLECTION,
+  TICKETSCOM_SOURCE,
+  canonicalTicketscomUrl,
+  isTicketscomUrl as isTicketsComUrl,
+  type TicketscomLookupResult,
+} from '@/lib/ticketscom';
+import { lookupTicketscomEvent } from '@/lib/ticketscomLookup';
 
 // Escape special regex characters to prevent ReDoS and injection
 function escapeRegex(str: string): string {
   return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-// Detect if URL is from tickets.com
-function isTicketsComUrl(url: string): boolean {
-  if (!url) return false;
-  // A whole domain label: us.atgtickets.com/events/... is ATG, not tickets.com.
-  return /(^|[/.])tickets\.com\/(events|tickets)\//i.test(url);
-}
 
 /**
  * The fields the form submits that an eVenue registration cares about.
@@ -110,7 +113,7 @@ async function findEventAnywhere(eventId: string) {
 
 /** The non-Ticketmaster event rosters, one per scraper, unioned onto `events`. */
 const OTHER_EVENT_ROSTERS = () => [
-  { $unionWith: { coll: 'tc_events' } },
+  { $unionWith: { coll: TICKETSCOM_EVENTS_COLLECTION } },
   { $unionWith: { coll: EVENUE_EVENTS_COLLECTION } },
   { $unionWith: { coll: TELECHARGE_EVENTS_COLLECTION } },
   { $unionWith: { coll: ATG_EVENTS_COLLECTION } },
@@ -137,9 +140,9 @@ export async function createEvent(eventData: Partial<Event>) {
     return 'error' in result ? result : result.created[0];
   }
 
-  // tickets.com events are registered separately
+  // tickets.com events have their own page and action.
   if (isTicketsComUrl(url)) {
-    return registerTicketsComEvent(input);
+    return registerTicketscomEvent(input as TicketscomEventInput);
   }
 
   // Telecharge performances have their own page and action.
@@ -236,49 +239,101 @@ async function registerEvenueEvent(input: EvenueEventInput) {
   }
 }
 
-/**
- * Register a tickets.com event into `events` with source='ticketscom', where the
- * tickets.com scraper will pick it up on its next pass (within ~2 minutes).
- *
- * Only the URL and markup are written by the portal. Event metadata (Event_ID,
- * Event_Name, Venue, Event_DateTime) will be resolved by the scraper from the
- * live site and written back into this same row.
- */
-async function registerTicketsComEvent(input: EvenueEventInput) {
-  await dbConnect();
+/** The Add tickets.com Event form's fields. */
+export interface TicketscomEventInput extends EvenueEventInput {
+  Event_Name?: string | null;
+  inHandDate?: string | Date | null;
+  mapping_id?: string | null;
+}
 
-  const url = (input.URL || '').trim();
+/**
+ * What a tickets.com URL points at, for the Add Event form: name, venue, local
+ * date and time, and how many listings it has. Fetched by the running
+ * tickets.com scraper (see lib/ticketscomLookup.ts), so an answer also proves the
+ * URL is a real, upcoming event. `tracked` is true when it is already registered.
+ */
+export async function getTicketscomEvent(url: string): Promise<TicketscomLookupResult> {
+  try {
+    const result = await lookupTicketscomEvent(url);
+    if ('error' in result) return result;
+    const existing = await TcEvent.findOne({ URL: result.event.url }, { _id: 1 }).lean().maxTimeMS(5000);
+    return { event: { ...result.event, tracked: Boolean(existing) } };
+  } catch (error) {
+    console.error('Error loading tickets.com event:', error);
+    return { error: (error as Error).message || 'Failed to load the tickets.com event' };
+  }
+}
+
+/**
+ * Register a tickets.com event into `tc_events`.
+ *
+ * The same contract as the Telecharge and ATG registrations: the URL is checked
+ * against the live site first (by the scraper), a mapping ID is required, and
+ * name, venue and date default to what tickets.com says. The scraper fills in
+ * Event_ID on its first pass and keeps the date in step with the site.
+ */
+export async function registerTicketscomEvent(input: TicketscomEventInput) {
+  const url = canonicalTicketscomUrl(input.URL || '');
+  if (!url) return { error: 'Enter a tickets.com event URL, e.g. https://www.tickets.com/events/64A384' };
+
   const rawMarkup = input.priceIncreasePercentage;
   const markup = rawMarkup === undefined || rawMarkup === null || rawMarkup === '' ? 35 : Number(rawMarkup);
-
   if (isNaN(markup) || markup < 0) {
     return { error: 'Markup percentage must be a number, 0 or greater.' };
   }
+  if (input.eventType != null && input.eventType !== '' && !isValidEventType(input.eventType)) {
+    return { error: `Invalid eventType. Must be one of: ${EVENT_TYPES.join(', ')}.` };
+  }
+  const mappingId = String(input.mapping_id || '').trim();
+  if (!mappingId) return { error: 'Enter a mapping ID.' };
 
+  let lookup: TicketscomLookupResult;
   try {
-    // Check if already registered
-    const existing = await Event.findOne({ URL: url }).lean().maxTimeMS(5000);
-    if (existing) {
+    lookup = await lookupTicketscomEvent(url, { maxAgeMs: 15 * 60_000 });
+  } catch (error) {
+    console.error('Error looking up tickets.com event:', error);
+    return { error: (error as Error).message || 'Could not check the event on tickets.com' };
+  }
+  if ('error' in lookup) return { error: lookup.error };
+  const { event } = lookup;
+  const when = event.Event_DateTime ? new Date(event.Event_DateTime) : null;
+  // Same default as the Ticketmaster form: the day before the event.
+  const inHand =
+    wallClockDate(input.inHandDate) ||
+    (when ? new Date(Date.UTC(when.getUTCFullYear(), when.getUTCMonth(), when.getUTCDate() - 1)) : null);
+
+  await dbConnect();
+  try {
+    if (await TcEvent.findOne({ URL: url }, { _id: 1 }).lean().maxTimeMS(5000)) {
       return { error: 'That tickets.com event is already registered.' };
     }
+    const taken = await TcEvent.findOne({ mapping_id: mappingId }, { _id: 1 }).lean().maxTimeMS(5000);
+    if (taken) return { error: `Mapping ID ${mappingId} is already used by another tickets.com event.` };
 
-    // Create with required fields in tc_events collection
     const created = await TcEvent.create({
       URL: url,
+      mapping_id: mappingId,
+      ...(when ? { Event_DateTime: when } : {}),
+      ...(inHand ? { inHandDate: inHand } : {}),
+      ...(String(input.Event_Name || '').trim() || event.title ? { Event_Name: String(input.Event_Name || '').trim() || event.title } : {}),
+      ...(event.venue ? { Venue: event.venue } : {}),
       priceIncreasePercentage: markup,
+      Source: TICKETSCOM_SOURCE,
       Skip_Scraping: input.Skip_Scraping ?? false,
-      // User provides these; if missing, scraper will resolve from live data
-      Event_ID: `tc-${Date.now()}`,
-      Event_Name: (input as any).Event_Name || `Event ${Date.now()}`,
-      Event_DateTime: (input as any).Event_DateTime || new Date(),
-      Venue: (input as any).Venue || 'TBD',
-      mapping_id: `tc-${Date.now()}`,
+      Zone: input.Zone || 'none',
+      ticketscom: { status: 'pending', eventCode: event.eventCode },
+      ...(input.eventType ? { eventType: input.eventType } : {}),
+      ...Object.fromEntries(
+        EVENUE_ADJUSTMENT_FIELDS.filter((f) => input[f] !== undefined && !isNaN(Number(input[f]))).map((f) => [f, Number(input[f])])
+      ),
+      ...(input.includeStandardSeats !== undefined ? { includeStandardSeats: Boolean(input.includeStandardSeats) } : {}),
+      ...(input.includeResaleSeats !== undefined ? { includeResaleSeats: Boolean(input.includeResaleSeats) } : {}),
     });
-
     return JSON.parse(JSON.stringify(created));
   } catch (error: unknown) {
     console.error('Error registering tickets.com event:', error);
-    return { error: (error as Error).message || 'Failed to register tickets.com event' };
+    const message = (error as Error).message || 'Failed to register tickets.com event';
+    return { error: /duplicate key/i.test(message) ? 'That event or mapping ID is already registered.' : message };
   }
 }
 
@@ -831,6 +886,7 @@ export async function getInventoryCountsByType(
       { $unionWith: { coll: EVENUE_GROUPS_COLLECTION } },
       { $unionWith: { coll: TELECHARGE_GROUPS_COLLECTION } },
       { $unionWith: { coll: ATG_GROUPS_COLLECTION } },
+      { $unionWith: { coll: TICKETSCOM_GROUPS_COLLECTION } },
       { $match: { mapping_id: { $in: mappingIds } } },
       {
         $group: {
@@ -898,7 +954,7 @@ export async function updateEvent(eventId: string, updateData: Partial<Event> & 
       return updateEvenueEvent(found.doc, updateData);
     }
     if (found.isTc) {
-      return updateTcEvent(found.doc, updateData);
+      return updateTicketscomEvent(found.doc, updateData);
     }
     if (found.isTelecharge) {
       return updateTelechargeEvent(found.doc, updateData);
@@ -1058,62 +1114,65 @@ async function updateEvenueEvent(
 /**
  * Update a tickets.com event.
  *
- * Tickets.com events are stored in tc_events collection.
- * Portal can update: Skip_Scraping, priceIncreasePercentage, eventType, Zone, and markup adjustments.
+ * Writable: pause, markup, zone, CSV adjustments and toggles, event type,
+ * in-hand date, name and mapping ID. The URL and the event date are the site's.
+ *
+ * Like eVenue, Telecharge and ATG, this never deletes inventory. The scraper
+ * retires listings itself (Mongo row + SeatScouts delete together): a paused
+ * event is delisted on its next sweep, a markup change re-priced on its next pass.
  */
-async function updateTcEvent(
+async function updateTicketscomEvent(
   currentEvent: { _id: unknown },
   updateData: Partial<Event> & { Skip_Scraping?: boolean; priceIncreasePercentage?: number }
 ) {
-  const input = updateData as EvenueEventInput;
+  const input = updateData as TicketscomEventInput;
   const $set: Record<string, unknown> = {};
 
-  if (input.Skip_Scraping !== undefined)
-    $set.Skip_Scraping = Boolean(input.Skip_Scraping);
-
+  if (input.Skip_Scraping !== undefined) $set.Skip_Scraping = Boolean(input.Skip_Scraping);
   if (input.priceIncreasePercentage !== undefined) {
     const markup = Number(input.priceIncreasePercentage);
-    if (isNaN(markup) || markup < 0) {
-      return { error: 'Markup percentage must be a number, 0 or greater.' };
-    }
+    if (isNaN(markup) || markup < 0) return { error: 'Markup percentage must be a number, 0 or greater.' };
     $set.priceIncreasePercentage = markup;
   }
-
-  if (input.Zone !== undefined)
-    $set.Zone = String(input.Zone);
-
+  if (input.Zone !== undefined) $set.Zone = String(input.Zone);
   for (const field of EVENUE_ADJUSTMENT_FIELDS) {
     if (input[field] === undefined) continue;
     const n = Number(input[field]);
     if (isNaN(n)) return { error: `${field} must be a number.` };
     $set[field] = n;
   }
-  if (input.includeStandardSeats !== undefined)
-    $set.includeStandardSeats = Boolean(input.includeStandardSeats);
-  if (input.includeResaleSeats !== undefined)
-    $set.includeResaleSeats = Boolean(input.includeResaleSeats);
-
+  if (input.includeStandardSeats !== undefined) $set.includeStandardSeats = Boolean(input.includeStandardSeats);
+  if (input.includeResaleSeats !== undefined) $set.includeResaleSeats = Boolean(input.includeResaleSeats);
   if (input.eventType !== undefined) {
-    if (input.eventType !== null && !isValidEventType(input.eventType)) {
+    if (input.eventType !== null && input.eventType !== '' && !isValidEventType(input.eventType)) {
       return { error: `Invalid eventType. Must be one of: ${EVENT_TYPES.join(', ')}.` };
     }
-    $set.eventType = input.eventType;
+    $set.eventType = input.eventType || null;
+  }
+  if (input.inHandDate !== undefined) {
+    const inHand = wallClockDate(input.inHandDate);
+    if (!inHand) return { error: 'Pick an in-hand date.' };
+    $set.inHandDate = inHand;
+  }
+  if (input.Event_Name !== undefined && String(input.Event_Name).trim()) $set.Event_Name = String(input.Event_Name).trim();
+  if (input.mapping_id !== undefined) {
+    const mappingId = String(input.mapping_id || '').trim();
+    if (!mappingId) return { error: 'Enter a mapping ID.' };
+    $set.mapping_id = mappingId;
   }
 
   if (!Object.keys($set).length) {
     return JSON.parse(JSON.stringify(currentEvent));
   }
 
-  const updated = await TcEvent.findByIdAndUpdate(currentEvent._id, { $set }, {
-    new: true,
-    runValidators: true,
-  }).maxTimeMS(10000);
-
-  if (!updated) {
-    return { error: 'Failed to update event - event may have been deleted' };
+  try {
+    const updated = await TcEvent.findByIdAndUpdate(currentEvent._id, { $set }, { new: true, runValidators: true }).maxTimeMS(10000);
+    if (!updated) return { error: 'Failed to update event - event may have been deleted' };
+    return JSON.parse(JSON.stringify(updated));
+  } catch (error) {
+    const message = (error as Error).message || 'Failed to update event';
+    return { error: /duplicate key/i.test(message) ? 'That mapping ID is already used by another tickets.com event.' : message };
   }
-
-  return JSON.parse(JSON.stringify(updated));
 }
 
 /**
@@ -1353,6 +1412,17 @@ export async function deleteEvent(eventId: string) {
       };
     }
 
+    // tickets.com: same contract as eVenue — the scraper's sweep delists.
+    if (found.isTc) {
+      const deleted = await TcEvent.findByIdAndDelete(eventId);
+      return {
+        message: 'Event deleted. Its inventory is delisted by the tickets.com scraper on its next sweep.',
+        success: true,
+        deletedEvent: JSON.parse(JSON.stringify(deleted)),
+        deletedSeatGroups: 0,
+      };
+    }
+
     // ATG: same contract as eVenue — the scraper's sweep delists.
     if (found.isAtg) {
       const deleted = await AtgEvent.findByIdAndDelete(eventId);
@@ -1408,7 +1478,7 @@ export async function toggleCsvExportSetting(
       return { error: 'Event not found' };
     }
 
-    const model = found.isEvenue ? EvenueEvent : found.isTelecharge ? TelechargeEvent : found.isAtg ? AtgEvent : Event;
+    const model = found.isEvenue ? EvenueEvent : found.isTc ? TcEvent : found.isTelecharge ? TelechargeEvent : found.isAtg ? AtgEvent : Event;
     const updatedEvent = await model
       .findByIdAndUpdate(eventId, { [field]: value }, { new: true, runValidators: true })
       .maxTimeMS(5000);

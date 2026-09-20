@@ -13,6 +13,7 @@ import TimeAgo from './TimeAgo';
 import { isEvenueEvent } from '@/lib/evenue';
 import { isTelechargeEvent, TELECHARGE_STATUS_LABELS } from '@/lib/telecharge';
 import { isAtgEvent, ATG_STATUS_LABELS } from '@/lib/atg';
+import { isTicketscomEvent, TICKETSCOM_STATUS_LABELS } from '@/lib/ticketscom';
 
 interface EventData {
   _id: string;
@@ -44,6 +45,8 @@ interface EventData {
   telecharge?: { status?: string; lastError?: string | null };
   // Set on ATG rows by that scraper.
   atg?: { status?: string; lastError?: string | null };
+  // Set on tickets.com rows by that scraper.
+  ticketscom?: { status?: string; lastError?: string | null };
 }
 
 /**
@@ -95,6 +98,24 @@ function SourceBadge({ event }: { event: EventData }) {
       </span>
     );
   }
+  if (isTicketscomEvent(event)) {
+    const status = event.ticketscom?.status || 'pending';
+    const problem = status === 'unresolved' || status === 'not_on_sale' || status === 'error';
+    return (
+      <span className="inline-flex items-center gap-1 shrink-0" title={event.ticketscom?.lastError || TICKETSCOM_STATUS_LABELS[status] || status}>
+        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold border shadow-[inset_0_0_0_1px_rgba(255,255,255,0.5)] bg-amber-100 text-amber-800 border-amber-300/80">
+          <span className="w-1.5 h-1.5 rounded-full bg-amber-500" aria-hidden="true" />
+          tickets.com
+        </span>
+        {problem && (
+          <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full text-[10px] font-semibold border bg-amber-50 text-amber-800 border-amber-300">
+            <AlertCircle size={10} aria-hidden="true" />
+            {TICKETSCOM_STATUS_LABELS[status] || status}
+          </span>
+        )}
+      </span>
+    );
+  }
   if (!isEvenueEvent(event)) return null;
   return (
     <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold border shadow-[inset_0_0_0_1px_rgba(255,255,255,0.5)] bg-violet-100 text-violet-800 border-violet-300/80 shrink-0">
@@ -121,7 +142,7 @@ function TotalBadge({ value }: { value?: number }) {
  */
 function EventTitle({ event }: { event: EventData }) {
   if (event.Event_Name) return <>{event.Event_Name}</>;
-  if (isEvenueEvent(event) || isTelechargeEvent(event) || isAtgEvent(event)) {
+  if (isEvenueEvent(event) || isTelechargeEvent(event) || isAtgEvent(event) || isTicketscomEvent(event)) {
     return <span className="italic text-gray-500 font-normal">Awaiting first scrape…</span>;
   }
   return <span className="text-gray-400">—</span>;

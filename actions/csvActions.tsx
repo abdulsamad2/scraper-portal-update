@@ -32,6 +32,7 @@ import { SeatDrop } from '../models/seatDropModel';
 import { getHoldMs } from '@/lib/drops';
 import { Event } from '../models/eventModel';
 import { TcEvent } from '../models/tcEventModel';
+import { TICKETSCOM_GROUPS_COLLECTION } from '../lib/ticketscom';
 import { SchedulerSettings } from '../models/schedulerModel';
 import { AutoDeleteSettings } from '../models/autoDeleteModel';
 import { ExclusionRules } from '../models/exclusionRulesModel';
@@ -67,32 +68,38 @@ import { calculateSplitConfiguration } from '@/lib/csvSplits';
  * row mapper, exclusion rules and min-seat filters as Ticketmaster rows.
  */
 
-const TICKETSCOM_GROUPS_COLLECTION = 'tc_consecutivegroups';
 
 /** Sources that only reach the CSV when their global switch is on. */
 interface SwitchedSources {
   telecharge: boolean;
   atg: boolean;
+  ticketscom: boolean;
 }
 
 /**
- * The global Telecharge and ATG switches (SchedulerSettings), both off by
- * default. Read once per export and passed down, so one run never mixes answers.
+ * The global Telecharge, ATG and tickets.com switches (SchedulerSettings), all
+ * off by default. Read once per export and passed down, so one run never mixes answers.
  */
-function switchedSourcesFrom(settings: { telechargeCsvEnabled?: boolean; atgCsvEnabled?: boolean } | null): SwitchedSources {
-  return { telecharge: settings?.telechargeCsvEnabled === true, atg: settings?.atgCsvEnabled === true };
+type SwitchSettings = { telechargeCsvEnabled?: boolean; atgCsvEnabled?: boolean; ticketscomCsvEnabled?: boolean };
+
+function switchedSourcesFrom(settings: SwitchSettings | null): SwitchedSources {
+  return {
+    telecharge: settings?.telechargeCsvEnabled === true,
+    atg: settings?.atgCsvEnabled === true,
+    ticketscom: settings?.ticketscomCsvEnabled === true,
+  };
 }
 
 async function getSwitchedSources(): Promise<SwitchedSources> {
   const settings = await SchedulerSettings.findOne(
     {},
-    { telechargeCsvEnabled: 1, atgCsvEnabled: 1 }
-  ).lean() as { telechargeCsvEnabled?: boolean; atgCsvEnabled?: boolean } | null;
+    { telechargeCsvEnabled: 1, atgCsvEnabled: 1, ticketscomCsvEnabled: 1 }
+  ).lean() as SwitchSettings | null;
   return switchedSourcesFrom(settings);
 }
 
 /**
- * Append eVenue, tickets.com and — when their global switches are on —
+ * Append eVenue and — when their global switches are on — tickets.com,
  * Telecharge and ATG inventory to a ConsecutiveGroup pipeline, filtered the same way.
  */
 function unionAllInventorySources(match: Record<string, any>, switched: SwitchedSources): PipelineStage[] {
@@ -102,9 +109,9 @@ function unionAllInventorySources(match: Record<string, any>, switched: Switched
     {
       $unionWith: { coll: EVENUE_GROUPS_COLLECTION, pipeline: [{ $match: match }] },
     } as PipelineStage,
-    {
-      $unionWith: { coll: TICKETSCOM_GROUPS_COLLECTION, pipeline: [{ $match: match }] },
-    } as PipelineStage,
+    ...(switched.ticketscom
+      ? [{ $unionWith: { coll: TICKETSCOM_GROUPS_COLLECTION, pipeline: [{ $match: match }] } } as PipelineStage]
+      : []),
     ...(switched.telecharge
       ? [{ $unionWith: { coll: TELECHARGE_GROUPS_COLLECTION, pipeline: [{ $match: match }] } } as PipelineStage]
       : []),
@@ -115,7 +122,7 @@ function unionAllInventorySources(match: Record<string, any>, switched: Switched
 }
 
 /**
- * Active events from every roster (Ticketmaster, eVenue, tickets.com, and
+ * Active events from every roster (Ticketmaster, eVenue, and tickets.com,
  * Telecharge and ATG when their global switches are on).
  *
  * Rows the portal registered but the scraper has not reached yet have no
@@ -126,7 +133,9 @@ async function findActiveEventsBothSources(activeEventQuery: Record<string, any>
   const [tmEvents, evEvents, tcEvents, teleEvents, atgEvents] = await Promise.all([
     Event.find(activeEventQuery, { mapping_id: 1 }).read('primary').maxTimeMS(30000).lean(),
     EvenueEvent.find(activeEventQuery, { mapping_id: 1 }).maxTimeMS(30000).lean(),
-    TcEvent.find(activeEventQuery, { mapping_id: 1 }).maxTimeMS(30000).lean(),
+    switched.ticketscom
+      ? TcEvent.find(activeEventQuery, { mapping_id: 1 }).maxTimeMS(30000).lean()
+      : Promise.resolve([]),
     switched.telecharge
       ? TelechargeEvent.find(activeEventQuery, { mapping_id: 1 }).maxTimeMS(30000).lean()
       : Promise.resolve([]),
@@ -155,7 +164,9 @@ async function findEventDetailsBothSources(eventMappingIds: string[], switched: 
   const [tmDocs, evDocs, tcDocs, teleDocs, atgDocs] = await Promise.all([
     Event.find({ mapping_id: { $in: eventMappingIds } }, projection).lean(),
     EvenueEvent.find({ mapping_id: { $in: eventMappingIds } }, projection).lean(),
-    TcEvent.find({ mapping_id: { $in: eventMappingIds } }, projection).lean(),
+    switched.ticketscom
+      ? TcEvent.find({ mapping_id: { $in: eventMappingIds } }, projection).lean()
+      : Promise.resolve([]),
     switched.telecharge
       ? TelechargeEvent.find({ mapping_id: { $in: eventMappingIds } }, projection).lean()
       : Promise.resolve([]),
@@ -1703,6 +1714,7 @@ export async function updateSchedulerSettings(updates: {
   dominatedListingsEnabled?: boolean;
   telechargeCsvEnabled?: boolean;
   atgCsvEnabled?: boolean;
+  ticketscomCsvEnabled?: boolean;
 }) {
   await dbConnect();
   try {

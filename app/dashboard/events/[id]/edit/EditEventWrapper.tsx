@@ -7,6 +7,8 @@ import TelechargeEventForm from '@/app/dashboard/list-telecharge-event/Telecharg
 import { isTelechargeEvent } from '@/lib/telecharge'
 import AtgEventForm from '@/app/dashboard/list-atg-event/AtgEventForm'
 import { isAtgEvent } from '@/lib/atg'
+import TicketscomEventForm from '@/app/dashboard/list-ticketscom-event/TicketscomEventForm'
+import { isTicketscomEvent } from '@/lib/ticketscom'
 
 interface EditEventWrapperProps {
   initialData: Record<string, unknown> | null
@@ -39,6 +41,18 @@ const EditEventWrapper: React.FC<EditEventWrapperProps> = ({ initialData }) => {
   if (isAtgEvent(initialData as { Source?: string; URL?: string } | null)) {
     return (
       <AtgEventForm
+        mode="edit"
+        onCancel={handleCancel}
+        onSuccess={handleSuccess}
+        initialData={initialData as never}
+      />
+    )
+  }
+
+  // And a tickets.com event.
+  if (isTicketscomEvent(initialData as { Source?: string; URL?: string } | null)) {
+    return (
+      <TicketscomEventForm
         mode="edit"
         onCancel={handleCancel}
         onSuccess={handleSuccess}

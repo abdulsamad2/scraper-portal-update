@@ -98,6 +98,11 @@ const schedulerSettingsSchema = new mongoose.Schema({
     type: Boolean,
     default: false
   },
+  // Global switch for tickets.com, same rule as Telecharge.
+  ticketscomCsvEnabled: {
+    type: Boolean,
+    default: false
+  },
   createdAt: {
     type: Date,
     default: Date.now

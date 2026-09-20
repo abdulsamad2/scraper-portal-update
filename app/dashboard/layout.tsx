@@ -166,6 +166,12 @@ const DashboardLayout = ({ children }: { children: React.ReactNode }) => {
       flagKey: 'addEvent' as keyof FeatureFlags,
     },
     {
+      path: '/dashboard/list-ticketscom-event',
+      label: 'Add tickets.com Event',
+      icon: <Ticket className="w-5 h-5" />,
+      flagKey: 'addEvent' as keyof FeatureFlags,
+    },
+    {
       path: '/dashboard/orders',
       label: 'Orders',
       icon: <ShoppingCart className="w-5 h-5" />,

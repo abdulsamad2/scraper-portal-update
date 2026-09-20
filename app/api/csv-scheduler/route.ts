@@ -291,6 +291,7 @@ interface SchedulerResponse {
     dominatedListingsEnabled: boolean;
     telechargeCsvEnabled: boolean;
     atgCsvEnabled: boolean;
+    ticketscomCsvEnabled: boolean;
   };
   metrics?: {
     totalRuns: number;
@@ -336,6 +337,7 @@ export async function GET(request: Request) {
         dominatedListingsEnabled: settings.dominatedListingsEnabled ?? false,
         telechargeCsvEnabled: settings.telechargeCsvEnabled ?? false,
         atgCsvEnabled: settings.atgCsvEnabled ?? false,
+        ticketscomCsvEnabled: settings.ticketscomCsvEnabled ?? false,
       }
     };
 
@@ -466,6 +468,7 @@ export async function POST(req: NextRequest) {
         dominatedListingsEnabled?: boolean;
         telechargeCsvEnabled?: boolean;
         atgCsvEnabled?: boolean;
+        ticketscomCsvEnabled?: boolean;
       } = {};
       if (intervalMinutes !== undefined) updates.scheduleRateMinutes = intervalMinutes;
       if (uploadToSync !== undefined) updates.uploadToSync = uploadToSync;
@@ -477,6 +480,7 @@ export async function POST(req: NextRequest) {
       if (typeof body.dominatedListingsEnabled === 'boolean') updates.dominatedListingsEnabled = body.dominatedListingsEnabled;
       if (typeof body.telechargeCsvEnabled === 'boolean') updates.telechargeCsvEnabled = body.telechargeCsvEnabled;
       if (typeof body.atgCsvEnabled === 'boolean') updates.atgCsvEnabled = body.atgCsvEnabled;
+      if (typeof body.ticketscomCsvEnabled === 'boolean') updates.ticketscomCsvEnabled = body.ticketscomCsvEnabled;
 
       await updateSchedulerSettings(updates);
 
