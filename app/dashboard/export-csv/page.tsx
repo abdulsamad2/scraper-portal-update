@@ -2,10 +2,12 @@
 
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import moment from 'moment';
-import { Download, Upload, Settings, BarChart3, Clock, Trash2, AlertTriangle, Play, Square, RefreshCw, Eye, Zap, Shield, ChevronDown, CheckCircle2, XCircle, Timer, Layers, Ticket, Tag, X } from 'lucide-react';
+import { Download, Upload, Settings, BarChart3, Clock, Trash2, AlertTriangle, Play, Square, RefreshCw, Eye, Zap, Shield, ChevronDown, CheckCircle2, XCircle, Timer, Layers, Ticket, StickyNote, X } from 'lucide-react';
 import { deleteStaleInventory } from '../../../actions/seatActions';
-import { getCsvTagOptions } from '../../../actions/csvActions';
-import { normalizeTag, buildCsvTagRules, applyCsvTagRules, MAX_CSV_TAGS, MAX_CSV_TAG_LEN } from '../../../lib/csvTags';
+import {
+  parseNotes, includesNote, buildCsvNoteRules, applyCsvNoteRules, defaultInternalNotes,
+  DEFAULT_INTERNAL_NOTES, TEAM_INTERNAL_NOTES, MAX_CSV_NOTES, MAX_CSV_NOTE_LEN,
+} from '../../../lib/csvNotes';
 
 // Simple toast notification function
 const showMessage = (text: string, type: 'success' | 'error' | 'info' = 'info') => {
@@ -34,62 +36,59 @@ interface ExportSettings {
   telechargeCsvEnabled: boolean;
   atgCsvEnabled: boolean;
   ticketscomCsvEnabled: boolean;
-  csvTagsAdd: string[];
-  csvTagsRemove: string[];
-  csvTagsExclude: string[];
+  csvNotesAdd: string[];
+  csvNotesRemove: string[];
 }
 
-const TAG_LIST_KEY = { add: 'csvTagsAdd', remove: 'csvTagsRemove', exclude: 'csvTagsExclude' } as const;
-type TagRule = keyof typeof TAG_LIST_KEY;
-const TAG_RULE_LABEL: Record<TagRule, string> = { add: 'Add', remove: 'Remove', exclude: 'Exclude' };
+const NOTE_LIST_KEY = { add: 'csvNotesAdd', remove: 'csvNotesRemove' } as const;
+type NoteRule = keyof typeof NOTE_LIST_KEY;
+const NOTE_RULE_LABEL: Record<NoteRule, string> = { add: 'Add', remove: 'Remove' };
 
-const tagRuleOf = (s: ExportSettings, tag: string): TagRule | null =>
-  (Object.keys(TAG_LIST_KEY) as TagRule[]).find(r => s[TAG_LIST_KEY[r]].includes(tag)) ?? null;
+const noteRuleOf = (s: ExportSettings, note: string): NoteRule | null =>
+  (Object.keys(NOTE_LIST_KEY) as NoteRule[]).find(r => includesNote(s[NOTE_LIST_KEY[r]], note)) ?? null;
 
-/** Puts `tags` under `rule` (or no rule) — a tag carries one rule at most, so it leaves the other lists. */
-const withTagRule = (s: ExportSettings, tags: string[], rule: TagRule | null): ExportSettings => {
+/** Puts `notes` under `rule` (or no rule) — a note carries one rule at most, so it leaves the other list. */
+const withNoteRule = (s: ExportSettings, notes: string[], rule: NoteRule | null): ExportSettings => {
   const next = { ...s };
-  for (const r of Object.keys(TAG_LIST_KEY) as TagRule[]) {
-    const key = TAG_LIST_KEY[r];
+  for (const r of Object.keys(NOTE_LIST_KEY) as NoteRule[]) {
+    const key = NOTE_LIST_KEY[r];
     next[key] = r === rule
-      ? [...s[key], ...tags.filter(t => !s[key].includes(t))].slice(0, MAX_CSV_TAGS)
-      : s[key].filter(t => !tags.includes(t));
+      ? [...s[key], ...notes.filter(n => !includesNote(s[key], n))].slice(0, MAX_CSV_NOTES)
+      : s[key].filter(n => !includesNote(notes, n));
   }
   return next;
 };
 
-const tagListsKey = (s: Pick<ExportSettings, 'csvTagsAdd' | 'csvTagsRemove' | 'csvTagsExclude'>) =>
-  JSON.stringify([s.csvTagsAdd, s.csvTagsRemove, s.csvTagsExclude]);
+const noteListsKey = (s: Pick<ExportSettings, 'csvNotesAdd' | 'csvNotesRemove'>) =>
+  JSON.stringify([s.csvNotesAdd, s.csvNotesRemove]);
 
-const TagListEditor: React.FC<{
-  rule: TagRule;
+const NoteListEditor: React.FC<{
+  rule: NoteRule;
   label: string;
   hint: string;
-  tags: string[];
-  suggestions: string[];
-  color: 'emerald' | 'slate' | 'red';
-  ruleOf: (tag: string) => TagRule | null;
-  onAdd: (tags: string[]) => void;
-  onRemove: (tag: string) => void;
-}> = ({ rule, label, hint, tags, suggestions, color, ruleOf, onAdd, onRemove }) => {
+  notes: string[];
+  color: 'emerald' | 'slate';
+  ruleOf: (note: string) => NoteRule | null;
+  onAdd: (notes: string[]) => void;
+  onRemove: (note: string) => void;
+}> = ({ rule, label, hint, notes, color, ruleOf, onAdd, onRemove }) => {
   const [draft, setDraft] = useState('');
   const [notice, setNotice] = useState('');
-  const id = `csvTags-${rule}`;
-  const full = tags.length >= MAX_CSV_TAGS;
+  const id = `csvNotes-${rule}`;
+  const full = notes.length >= MAX_CSV_NOTES;
   const chip = {
     emerald: 'bg-emerald-100 text-emerald-800 border-emerald-200',
     slate: 'bg-slate-100 text-slate-700 border-slate-200',
-    red: 'bg-red-100 text-red-800 border-red-200',
   }[color];
   const commit = () => {
-    const next = [...new Set(draft.split(',').map(normalizeTag))].filter(t => t && !tags.includes(t));
+    const next = parseNotes(draft).filter(n => !includesNote(notes, n));
     setDraft('');
     if (next.length === 0) return;
-    const room = MAX_CSV_TAGS - tags.length;
-    const moved = next.slice(0, room).filter(t => ruleOf(t) !== null);
+    const room = MAX_CSV_NOTES - notes.length;
+    const moved = next.slice(0, room).filter(n => ruleOf(n) !== null);
     setNotice([
-      moved.length > 0 ? `Moved ${moved.map(t => `${t} from ${TAG_RULE_LABEL[ruleOf(t)!]}`).join(', ')}.` : '',
-      next.length > room ? `Limit is ${MAX_CSV_TAGS} tags; ${next.length - room} not added.` : '',
+      moved.length > 0 ? `Moved ${moved.map(n => `${n} from ${NOTE_RULE_LABEL[ruleOf(n)!]}`).join(', ')}.` : '',
+      next.length > room ? `Limit is ${MAX_CSV_NOTES} notes; ${next.length - room} not added.` : '',
     ].filter(Boolean).join(' '));
     if (room > 0) onAdd(next.slice(0, room));
   };
@@ -97,30 +96,27 @@ const TagListEditor: React.FC<{
     <div>
       <label htmlFor={id} className="block text-xs font-medium text-slate-600 mb-1">{label}</label>
       <div className="flex gap-1.5">
-        <input id={id} list={`${id}-options`} value={draft} onChange={(e) => { setDraft(e.target.value); setNotice(''); }}
+        <input id={id} value={draft} onChange={(e) => { setDraft(e.target.value); setNotice(''); }}
           onKeyDown={(e) => {
             if (e.key === 'Enter') { e.preventDefault(); commit(); }
-            else if (e.key === 'Backspace' && draft === '' && tags.length > 0) onRemove(tags[tags.length - 1]);
+            else if (e.key === 'Backspace' && draft === '' && notes.length > 0) onRemove(notes[notes.length - 1]);
           }}
-          // A typed tag counts even if Add/Enter was never pressed, so Save Settings can't drop it.
+          // A typed note counts even if Add/Enter was never pressed, so Save Settings can't drop it.
           onBlur={commit}
-          disabled={full} maxLength={MAX_CSV_TAG_LEN * 4}
-          placeholder={full ? `Limit of ${MAX_CSV_TAGS} reached` : 'Type a tag and press Enter'}
-          className="flex-1 min-w-0 px-3 py-1.5 border border-slate-200 rounded-lg text-sm bg-white focus:outline-none focus:ring-2 focus:ring-indigo-400 focus:border-transparent disabled:bg-slate-50" />
-        <datalist id={`${id}-options`}>
-          {suggestions.filter(s => !tags.includes(s)).map(s => <option key={s} value={s} />)}
-        </datalist>
+          disabled={full} maxLength={MAX_CSV_NOTE_LEN * 4}
+          placeholder={full ? `Limit of ${MAX_CSV_NOTES} reached` : 'e.g. -vivid, then Enter'}
+          className="flex-1 min-w-0 px-3 py-1.5 border border-slate-200 rounded-lg text-sm font-mono bg-white focus:outline-none focus:ring-2 focus:ring-indigo-400 focus:border-transparent disabled:bg-slate-50" />
         <button type="button" onClick={commit} disabled={full || !draft.trim()}
           className="px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 disabled:opacity-50 disabled:cursor-not-allowed">
           Add
         </button>
       </div>
-      {tags.length > 0 && (
+      {notes.length > 0 && (
         <ul aria-label={`${label} list`} className="flex flex-wrap gap-1 mt-1.5">
-          {tags.map(t => (
-            <li key={t} className={`inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-semibold rounded border ${chip}`}>
-              <span className={color === 'slate' ? 'line-through' : undefined}>{t}</span>
-              <button type="button" aria-label={`Remove ${t} from ${label}`} onClick={() => onRemove(t)}
+          {notes.map(n => (
+            <li key={n} className={`inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-mono font-semibold rounded border ${chip}`}>
+              <span className={color === 'slate' ? 'line-through' : undefined}>{n}</span>
+              <button type="button" aria-label={`Remove ${n} from ${label}`} onClick={() => onRemove(n)}
                 className="hover:opacity-70">
                 <X className="w-3 h-3" />
               </button>
@@ -215,17 +211,11 @@ const ExportCsvPage: React.FC = () => {
     telechargeCsvEnabled: false,
     atgCsvEnabled: false,
     ticketscomCsvEnabled: false,
-    csvTagsAdd: [],
-    csvTagsRemove: [],
-    csvTagsExclude: [],
+    csvNotesAdd: [],
+    csvNotesRemove: [],
   });
-  const [dbTags, setDbTags] = useState<string[]>([]);
-  // Tag lists as last loaded/saved, to flag unsaved edits.
-  const [savedTagLists, setSavedTagLists] = useState(() => tagListsKey({ csvTagsAdd: [], csvTagsRemove: [], csvTagsExclude: [] }));
-
-  useEffect(() => {
-    getCsvTagOptions().then(setDbTags).catch(() => {});
-  }, []);
+  // Note lists as last loaded/saved, to flag unsaved edits.
+  const [savedNoteLists, setSavedNoteLists] = useState(() => noteListsKey({ csvNotesAdd: [], csvNotesRemove: [] }));
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
   const [schedulerStatus, setSchedulerStatus] = useState<string>('Stopped');
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
@@ -373,14 +363,12 @@ const ExportCsvPage: React.FC = () => {
             telechargeCsvEnabled: dbSettings.telechargeCsvEnabled ?? false,
             atgCsvEnabled: dbSettings.atgCsvEnabled ?? false,
             ticketscomCsvEnabled: dbSettings.ticketscomCsvEnabled ?? false,
-            csvTagsAdd: dbSettings.csvTagsAdd ?? [],
-            csvTagsRemove: dbSettings.csvTagsRemove ?? [],
-            csvTagsExclude: dbSettings.csvTagsExclude ?? [],
+            csvNotesAdd: dbSettings.csvNotesAdd ?? [],
+            csvNotesRemove: dbSettings.csvNotesRemove ?? [],
           });
-          setSavedTagLists(tagListsKey({
-            csvTagsAdd: dbSettings.csvTagsAdd ?? [],
-            csvTagsRemove: dbSettings.csvTagsRemove ?? [],
-            csvTagsExclude: dbSettings.csvTagsExclude ?? [],
+          setSavedNoteLists(noteListsKey({
+            csvNotesAdd: dbSettings.csvNotesAdd ?? [],
+            csvNotesRemove: dbSettings.csvNotesRemove ?? [],
           }));
           setSchedulerStatus(dbSettings.isRunning ? 'Running' : 'Stopped');
           setPerformanceMetrics({
@@ -789,14 +777,13 @@ const ExportCsvPage: React.FC = () => {
           telechargeCsvEnabled: settings.telechargeCsvEnabled,
           atgCsvEnabled: settings.atgCsvEnabled,
           ticketscomCsvEnabled: settings.ticketscomCsvEnabled,
-          csvTagsAdd: settings.csvTagsAdd,
-          csvTagsRemove: settings.csvTagsRemove,
-          csvTagsExclude: settings.csvTagsExclude,
+          csvNotesAdd: settings.csvNotesAdd,
+          csvNotesRemove: settings.csvNotesRemove,
         })
       });
       
       if (response.ok) {
-        setSavedTagLists(tagListsKey(settings));
+        setSavedNoteLists(noteListsKey(settings));
         showMessage('Settings saved successfully!', 'success');
       } else {
         showMessage('Failed to save settings', 'error');
@@ -1174,74 +1161,61 @@ const ExportCsvPage: React.FC = () => {
                 </p>
               </div>
 
-              {/* CSV Tags */}
+              {/* Internal Notes */}
               <div className="p-3 bg-sky-50/40 border border-sky-100 rounded-lg space-y-3">
                 <div className="flex items-center gap-1.5">
-                  <Tag className="w-3.5 h-3.5 text-sky-500" />
-                  <span className="text-xs font-semibold text-slate-700">CSV Tags</span>
+                  <StickyNote className="w-3.5 h-3.5 text-sky-500" />
+                  <span className="text-xs font-semibold text-slate-700">Internal Notes</span>
                 </div>
-                {dbTags.length > 0 && (
-                  <div>
-                    <p className="text-[11px] font-medium text-slate-500 mb-1">Tags in database <span className="font-normal text-slate-400">&mdash; click to cycle: export &rarr; remove &rarr; exclude</span></p>
-                    <div className="flex flex-wrap gap-1">
-                      {dbTags.map(t => {
-                        const rule = tagRuleOf(settings, t);
-                        const nextRule: TagRule | null = rule === 'remove' ? 'exclude' : rule === 'exclude' ? null : 'remove';
-                        const state = rule === 'exclude' ? 'Listings with this tag are excluded'
-                          : rule === 'remove' ? 'Stripped from the tags column'
-                          : rule === 'add' ? 'Added to every listing'
-                          : 'Exported as-is';
-                        return (
-                          <button type="button" key={t} aria-label={`${t}: ${state}`}
-                            title={`${state}. Click to ${nextRule ? TAG_RULE_LABEL[nextRule].toLowerCase() : 'export as-is'}.`}
-                            onClick={() => setSettings(prev => withTagRule(prev, [t], nextRule))}
-                            className={`px-2 py-0.5 text-[11px] font-semibold rounded border transition-colors ${
-                              rule === 'exclude' ? 'bg-red-100 text-red-800 border-red-200 hover:bg-red-200'
-                                : rule === 'remove' ? 'bg-slate-100 text-slate-500 border-slate-200 line-through hover:bg-slate-200'
-                                : rule === 'add' ? 'bg-emerald-100 text-emerald-800 border-emerald-200 hover:bg-emerald-200'
-                                : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
-                            }`}>
-                            {t}
-                          </button>
-                        );
-                      })}
-                    </div>
+                <div>
+                  <p className="text-[11px] font-medium text-slate-500 mb-1">Default notes <span className="font-normal text-slate-400">&mdash; click to turn one off or back on</span></p>
+                  <div className="flex flex-wrap items-center gap-1">
+                    {[...DEFAULT_INTERNAL_NOTES, ...TEAM_INTERNAL_NOTES].map(n => {
+                      const removed = noteRuleOf(settings, n) === 'remove';
+                      const scope = (TEAM_INTERNAL_NOTES as readonly string[]).includes(n) ? 'MLB/NFL events' : 'every listing';
+                      return (
+                        <button type="button" key={n} aria-pressed={!removed}
+                          aria-label={`${n} on ${scope}: ${removed ? 'off' : 'on'}`}
+                          title={`${removed ? 'Off' : 'On'} for ${scope}. Click to turn ${removed ? 'on' : 'off'}.`}
+                          onClick={() => setSettings(prev => withNoteRule(prev, [n], removed ? null : 'remove'))}
+                          className={`px-2 py-0.5 text-[11px] font-mono font-semibold rounded border transition-colors ${
+                            removed ? 'bg-slate-100 text-slate-400 border-slate-200 line-through hover:bg-slate-200'
+                              : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                          }`}>
+                          {n}{scope === 'MLB/NFL events' && <span className="font-sans font-normal text-slate-400"> (MLB/NFL)</span>}
+                        </button>
+                      );
+                    })}
                   </div>
-                )}
-                {(['add', 'remove', 'exclude'] as const).map(rule => (
-                  <TagListEditor key={rule} rule={rule}
-                    label={{ add: 'Add tags', remove: 'Remove tags', exclude: 'Exclude listings with tags' }[rule]}
-                    color={({ add: 'emerald', remove: 'slate', exclude: 'red' } as const)[rule]}
+                </div>
+                {(['add', 'remove'] as const).map(rule => (
+                  <NoteListEditor key={rule} rule={rule}
+                    label={{ add: 'Add notes', remove: 'Remove notes' }[rule]}
+                    color={({ add: 'emerald', remove: 'slate' } as const)[rule]}
                     hint={{
-                      add: 'Appended to the tags of every exported listing.',
-                      remove: 'Stripped from the tags column; the listing is still exported. A listing left with no tags exports with a blank tags column.',
-                      exclude: 'Listings whose database tags include any of these are left out of the CSV. Tags match exactly (RESALE does not match RESALE BROKER).',
+                      add: 'Appended to the internal notes of every exported listing. Separate several with spaces.',
+                      remove: 'Stripped from every listing\'s internal notes, including the defaults above.',
                     }[rule]}
-                    tags={settings[TAG_LIST_KEY[rule]]}
-                    suggestions={dbTags}
-                    ruleOf={(t) => tagRuleOf(settings, t)}
-                    onAdd={(tags) => setSettings(prev => withTagRule(prev, tags, rule))}
-                    onRemove={(tag) => setSettings(prev => withTagRule(prev, [tag], null))} />
+                    notes={settings[NOTE_LIST_KEY[rule]]}
+                    ruleOf={(n) => noteRuleOf(settings, n)}
+                    onAdd={(notes) => setSettings(prev => withNoteRule(prev, notes, rule))}
+                    onRemove={(note) => setSettings(prev => withNoteRule(prev, [note], null))} />
                 ))}
-                {dbTags.length > 0 && (settings.csvTagsAdd.length + settings.csvTagsRemove.length + settings.csvTagsExclude.length) > 0 && (() => {
-                  const rules = buildCsvTagRules(settings);
+                {(() => {
+                  const rules = buildCsvNoteRules(settings);
+                  const show = (v: string) => v || <span className="text-amber-600">(blank)</span>;
                   return (
                     <div>
-                      <p className="text-[11px] font-medium text-slate-500 mb-1">Preview <span className="font-normal text-slate-400">(listing with one database tag &rarr; tags column)</span></p>
+                      <p className="text-[11px] font-medium text-slate-500 mb-1">Preview <span className="font-normal text-slate-400">(internal_notes column)</span></p>
                       <ul className="text-[11px] font-mono text-slate-600 space-y-0.5">
-                        {dbTags.map(t => (
-                          <li key={t}>
-                            {t} &rarr; {rules.exclude.has(t)
-                              ? <span className="text-red-600">not exported</span>
-                              : applyCsvTagRules([t], rules) || <span className="text-amber-600">(blank)</span>}
-                          </li>
-                        ))}
+                        <li><span className="font-sans text-slate-400">Other events:</span> {show(applyCsvNoteRules(defaultInternalNotes(false), rules))}</li>
+                        <li><span className="font-sans text-slate-400">MLB/NFL events:</span> {show(applyCsvNoteRules(defaultInternalNotes(true), rules))}</li>
                       </ul>
                     </div>
                   );
                 })()}
-                {tagListsKey(settings) !== savedTagLists
-                  ? <p role="status" className="text-[11px] font-medium text-amber-600">Unsaved tag changes &mdash; click Save Settings to apply them to the next export.</p>
+                {noteListsKey(settings) !== savedNoteLists
+                  ? <p role="status" className="text-[11px] font-medium text-amber-600">Unsaved note changes &mdash; click Save Settings to apply them to the next export.</p>
                   : <p className="text-[11px] text-sky-600/70">Saved. Applies to the next export.</p>}
               </div>
 

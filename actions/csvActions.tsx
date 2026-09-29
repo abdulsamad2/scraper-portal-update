@@ -57,7 +57,7 @@ import {
   type DominatedEventOverride,
 } from '@/lib/dominatedListings';
 import { calculateSplitConfiguration } from '@/lib/csvSplits';
-import { buildCsvTagRules, applyCsvTagRules, hasExcludedTag, BASE_CSV_TAGS, type CsvTagRules } from '@/lib/csvTags';
+import { buildCsvNoteRules, applyCsvNoteRules, defaultInternalNotes, type CsvNoteRules } from '@/lib/csvNotes';
 
 /**
  * ── Combining the three scrapers in one export ────────────────────────────────
@@ -217,10 +217,6 @@ interface CsvRow {
    * GA, parking and older inventory.
    */
   rowRank?: number | null;
-  /** Internal only — the database tags before the CSV page's add/remove rules. */
-  sourceTags?: string;
-  /** Internal only — true when the database tags hit a CSV-page exclude tag. */
-  tagExcluded?: boolean;
 }
 
 const csvColumns = [
@@ -545,7 +541,7 @@ function applyDominatedListingsFilter(
             r.section,
             r.quantity,
             r.custom_split,
-            ticketTypeOf({ tags: r.sourceTags ?? r.tags, splitType: r.split_type }),
+            ticketTypeOf({ tags: r.tags, splitType: r.split_type }),
           ),
           rowRank: r.rowRank,
           rowLabel: r.row,
@@ -846,7 +842,7 @@ export async function generateInventoryCsv(eventUpdateFilterMinutes: number = 0)
       const schedulerSettings = await SchedulerSettings.findOne({}).lean() as any;
       const minSeatFilter: number = schedulerSettings?.minSeatFilter ?? 0;
       const minSeatFilterMode: 'section' | 'row' = schedulerSettings?.minSeatFilterMode ?? 'section';
-      const tagRules = buildCsvTagRules(schedulerSettings);
+      const noteRules = buildCsvNoteRules(schedulerSettings);
 
       // Step 1: Get all matching _ids quickly (no $lookup, very fast)
       const idPipeline: PipelineStage[] = [
@@ -913,10 +909,9 @@ export async function generateInventoryCsv(eventUpdateFilterMinutes: number = 0)
             enrichedDocs.push(doc);
           }
           if (enrichedDocs.length > 0) {
-            const processedBatch = await processBatch(enrichedDocs, tagRules);
+            const processedBatch = await processBatch(enrichedDocs, noteRules);
             producedCount += processedBatch.length;
             for (const r of processedBatch) {
-              if (r.tagExcluded) { excludedCount++; continue; }
               if (isBlockedVenueState(r)) { excludedCount++; continue; }
               if (!exclusionFilter(r)) { excludedCount++; continue; }
               // Unproven drops are withheld until they have been on sale long enough
@@ -1046,7 +1041,7 @@ interface ConsecutiveGroupDocument {
 }
 
 // Helper function to process batches
-async function processBatch(batch: ConsecutiveGroupDocument[], tagRules: CsvTagRules): Promise<CsvRow[]> {
+async function processBatch(batch: ConsecutiveGroupDocument[], noteRules: CsvNoteRules): Promise<CsvRow[]> {
   // Resolve timezones for all unique venues in this batch (bulk, with DB cache + geocoding fallback)
   const uniqueVenues = [...new Set(batch.map(d => d.venue_name).filter(Boolean))] as string[];
   const unresolvedVenues = uniqueVenues.filter(v => !_venueTzCache.has(v));
@@ -1135,8 +1130,7 @@ async function processBatch(batch: ConsecutiveGroupDocument[], tagRules: CsvTagR
       .split(',')
       .map(t => t.trim().toUpperCase())
       .filter(t => t.length > 0 && !RESERVED_TAGS.has(t));
-    const dbTags = extraTags.length > 0 ? extraTags : [baseTag];
-    const tags = applyCsvTagRules(dbTags, tagRules);
+    const tags = extraTags.length > 0 ? extraTags.join(',') : baseTag;
 
     return {
       inventory_id: inventory?.inventoryId || 0,
@@ -1149,9 +1143,11 @@ async function processBatch(batch: ConsecutiveGroupDocument[], tagRules: CsvTagR
       row: inventory?.row || "",
       seats: seatsString,
       barcodes: inventory?.barcodes || "",
-      internal_notes: ALL_TEAMS_LOWER.some(team => (doc.event_name || "").toLowerCase().includes(team))
-        ? "-tnow -tmplus -geek"
-        : "-tnow -tmplus",
+      // Default flags (plus -geek on MLB/NFL events), then the Export CSV page's add/remove lists.
+      internal_notes: applyCsvNoteRules(
+        defaultInternalNotes(ALL_TEAMS_LOWER.some(team => (doc.event_name || "").toLowerCase().includes(team))),
+        noteRules,
+      ),
       public_notes: publicNotes,
       tags,
       list_price: Number(adjustedListPrice.toFixed(2)),
@@ -1171,8 +1167,6 @@ async function processBatch(batch: ConsecutiveGroupDocument[], tagRules: CsvTagR
       shown_quantity: inventory?.shown_quantity || undefined,
       passthrough: inventory?.passthrough || "",
       rowRank: typeof inventory?.rowRank === 'number' ? inventory.rowRank : null,
-      sourceTags: dbTags.join(','),
-      tagExcluded: hasExcludedTag(dbTags, tagRules),
     } as CsvRow;
   });
 }
@@ -1304,7 +1298,7 @@ export async function* generateInventoryCsvStream(
   const minSeatFilter = schedulerSettings?.minSeatFilter ?? 0;
   const minSeatFilterMode = schedulerSettings?.minSeatFilterMode ?? 'section';
   const switched = switchedSourcesFrom(schedulerSettings);
-  const tagRules = buildCsvTagRules(schedulerSettings);
+  const noteRules = buildCsvNoteRules(schedulerSettings);
 
   try {
     const activeEventQuery: Record<string, any> = { Skip_Scraping: false };
@@ -1443,16 +1437,15 @@ export async function* generateInventoryCsvStream(
         }
 
         if (enrichedDocs.length > 0) {
-          const processedBatch = await processBatch(enrichedDocs, tagRules);
+          const processedBatch = await processBatch(enrichedDocs, noteRules);
           const beforeBatchFilters = processedBatch.length;
-          // Single-pass filter: tag excludes + blocked states + exclusion rules
-          // + row-mode min-seat. Section-mode min-seat and dominated listings
+          // Single-pass filter: blocked states + exclusion rules + row-mode
+          // min-seat. Section-mode min-seat and dominated listings
           // need the whole event, so those rows are held and judged in
           // flushDeferred once the event has been read in full.
           const filtered: CsvRow[] = [];
           let deferredInBatch = 0;
           for (const r of processedBatch) {
-            if (r.tagExcluded) continue;
             if (isBlockedVenueState(r)) continue;
             if (!exclusionFilter(r)) continue;
             // Unproven drops are withheld until they have been on sale long enough
@@ -1689,47 +1682,6 @@ export async function deleteInventoryBatchFromSync(inventoryIds: string[]): Prom
   }
 }
 
-/**
- * Distinct tags stored on inventory across every source, as they appear in the
- * CSV (plus the base tags). `distinct` scans every group collection, so the
- * result is kept for a few minutes rather than recomputed on each page load.
- */
-const CSV_TAG_OPTIONS_TTL_MS = 5 * 60 * 1000;
-let _csvTagOptionsCache: { at: number; tags: string[] } | null = null;
-
-export async function getCsvTagOptions(): Promise<string[]> {
-  if (_csvTagOptionsCache && Date.now() - _csvTagOptionsCache.at < CSV_TAG_OPTIONS_TTL_MS) {
-    return _csvTagOptionsCache.tags;
-  }
-  await dbConnect();
-  const tags = new Set<string>(BASE_CSV_TAGS);
-  const collections = [
-    ConsecutiveGroup.collection.collectionName,
-    EVENUE_GROUPS_COLLECTION,
-    TICKETSCOM_GROUPS_COLLECTION,
-    TELECHARGE_GROUPS_COLLECTION,
-    ATG_GROUPS_COLLECTION,
-  ];
-  const results = await Promise.allSettled(
-    collections.map(name => ConsecutiveGroup.db.collection(name).distinct('inventory.tags', {}, { maxTimeMS: 30000 }))
-  );
-  let allOk = true;
-  for (const r of results) {
-    if (r.status !== 'fulfilled') { allOk = false; continue; }
-    for (const raw of r.value) {
-      if (typeof raw !== 'string') continue;
-      for (const t of raw.split(',')) {
-        const tag = t.trim().toUpperCase();
-        if (tag) tags.add(tag);
-      }
-    }
-  }
-  const sorted = [...tags].sort();
-  // A partial answer is still returned, but not cached, so the next load retries.
-  if (allOk) _csvTagOptionsCache = { at: Date.now(), tags: sorted };
-  return sorted;
-}
-
 // Database settings functions
 export async function getSchedulerSettings() {
   await dbConnect();
@@ -1761,9 +1713,8 @@ export async function updateSchedulerSettings(updates: {
   telechargeCsvEnabled?: boolean;
   atgCsvEnabled?: boolean;
   ticketscomCsvEnabled?: boolean;
-  csvTagsAdd?: string[];
-  csvTagsRemove?: string[];
-  csvTagsExclude?: string[];
+  csvNotesAdd?: string[];
+  csvNotesRemove?: string[];
 }) {
   await dbConnect();
   try {

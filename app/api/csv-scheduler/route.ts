@@ -9,7 +9,7 @@ import { generateInventoryCsv, uploadCsvToSyncService } from '@/actions/csvActio
 import { createErrorLog } from '@/actions/errorLogActions';
 import { NextRequest, NextResponse } from 'next/server';
 import { requireFeatureFlag } from '@/lib/featureFlags';
-import { normalizeTagLists } from '@/lib/csvTags';
+import { normalizeNoteLists } from '@/lib/csvNotes';
 
 // Scheduler metrics for monitoring
 interface SchedulerMetrics {
@@ -293,9 +293,8 @@ interface SchedulerResponse {
     telechargeCsvEnabled: boolean;
     atgCsvEnabled: boolean;
     ticketscomCsvEnabled: boolean;
-    csvTagsAdd: string[];
-    csvTagsRemove: string[];
-    csvTagsExclude: string[];
+    csvNotesAdd: string[];
+    csvNotesRemove: string[];
   };
   metrics?: {
     totalRuns: number;
@@ -342,7 +341,7 @@ export async function GET(request: Request) {
         telechargeCsvEnabled: settings.telechargeCsvEnabled ?? false,
         atgCsvEnabled: settings.atgCsvEnabled ?? false,
         ticketscomCsvEnabled: settings.ticketscomCsvEnabled ?? false,
-        ...normalizeTagLists(settings),
+        ...normalizeNoteLists(settings),
       }
     };
 
@@ -474,9 +473,8 @@ export async function POST(req: NextRequest) {
         telechargeCsvEnabled?: boolean;
         atgCsvEnabled?: boolean;
         ticketscomCsvEnabled?: boolean;
-        csvTagsAdd?: string[];
-        csvTagsRemove?: string[];
-        csvTagsExclude?: string[];
+        csvNotesAdd?: string[];
+        csvNotesRemove?: string[];
       } = {};
       if (intervalMinutes !== undefined) updates.scheduleRateMinutes = intervalMinutes;
       if (uploadToSync !== undefined) updates.uploadToSync = uploadToSync;
@@ -489,9 +487,9 @@ export async function POST(req: NextRequest) {
       if (typeof body.telechargeCsvEnabled === 'boolean') updates.telechargeCsvEnabled = body.telechargeCsvEnabled;
       if (typeof body.atgCsvEnabled === 'boolean') updates.atgCsvEnabled = body.atgCsvEnabled;
       if (typeof body.ticketscomCsvEnabled === 'boolean') updates.ticketscomCsvEnabled = body.ticketscomCsvEnabled;
-      // The three lists are saved together so a tag can't be left in two of them.
-      if (Array.isArray(body.csvTagsAdd) && Array.isArray(body.csvTagsRemove) && Array.isArray(body.csvTagsExclude)) {
-        Object.assign(updates, normalizeTagLists(body));
+      // Both lists are saved together so a note can't be left in both.
+      if (Array.isArray(body.csvNotesAdd) && Array.isArray(body.csvNotesRemove)) {
+        Object.assign(updates, normalizeNoteLists(body));
       }
 
       await updateSchedulerSettings(updates);
