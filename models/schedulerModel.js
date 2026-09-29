@@ -103,6 +103,10 @@ const schedulerSettingsSchema = new mongoose.Schema({
     type: Boolean,
     default: false
   },
+  // CSV tag rules applied on top of the tags stored on inventory (see lib/csvTags.ts).
+  csvTagsAdd: { type: [String], default: [] },
+  csvTagsRemove: { type: [String], default: [] },
+  csvTagsExclude: { type: [String], default: [] },
   createdAt: {
     type: Date,
     default: Date.now
