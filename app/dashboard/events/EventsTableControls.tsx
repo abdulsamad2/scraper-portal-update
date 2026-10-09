@@ -2,7 +2,6 @@
 import React, { useState, useTransition, useEffect, useRef, useCallback } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Search, Filter, Calendar, MapPin, Users, RefreshCw, ChevronDown, Trophy } from 'lucide-react';
-import { EVENT_TYPES } from '@/lib/venueToSport';
 
 const AUTO_REFRESH_INTERVAL = 30; // seconds
 
@@ -20,6 +19,8 @@ interface EventsTableControlsProps {
   searchTerm: string;
   activeCount: number;
   grandTotal: number;
+  /** Names from the event_types collection; filters every roster, Telecharge and ATG included. */
+  eventTypes: string[];
   filters: {
     dateFrom?: string;
     dateTo?: string;
@@ -44,6 +45,7 @@ export default function EventsTableControls({
   filters,
   activeCount,
   grandTotal,
+  eventTypes,
 }: EventsTableControlsProps) {
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -284,7 +286,10 @@ export default function EventsTableControls({
                 onChange={(e) => handleFilterChange('eventType', e.target.value)}
               >
                 <option value="">All Types</option>
-                {EVENT_TYPES.map(t => (
+                {(localFilters.eventType && localFilters.eventType !== 'unset' && !eventTypes.includes(localFilters.eventType)
+                  ? [...eventTypes, localFilters.eventType]
+                  : eventTypes
+                ).map(t => (
                   <option key={t} value={t}>{t}</option>
                 ))}
                 <option value="unset">— Not set</option>

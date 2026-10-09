@@ -50,12 +50,10 @@ const evenueEventSchema = new mongoose.Schema(
     //
     // The TM stubhub* fields are deliberately not mirrored — that integration
     // has no eVenue equivalent.
+    // Names live in the event_types collection (see models/eventTypeModel.js),
+    // so users can add their own; validated by the portal's actions, not here.
     eventType: {
       type: String,
-      enum: [
-        "NFL", "MLB", "NHL", "NBA", "WNBA", "MLS", "College Football",
-        "Tennis", "WWE", "Monster Jam", "Disney", "Other", null,
-      ],
       default: null,
     },
     standardMarkupAdjustment: { type: Number, default: 0 },

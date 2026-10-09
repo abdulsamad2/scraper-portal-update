@@ -1,7 +1,6 @@
 import { NextResponse } from 'next/server';
 import dbConnect from '@/lib/dbConnect';
 import { Event } from '@/models/eventModel';
-import { isValidEventType } from '@/lib/venueToSport';
 
 // Escape special regex characters to prevent ReDoS and injection
 function escapeRegex(str: string): string {
@@ -30,7 +29,7 @@ export async function GET(request: Request) {
     }
     if (eventType === 'unset') {
       andConditions.push({ $or: [{ eventType: null }, { eventType: { $exists: false } }] });
-    } else if (isValidEventType(eventType)) {
+    } else if (eventType) {
       andConditions.push({ eventType });
     }
     const filter = andConditions.length ? { $and: andConditions } : {};

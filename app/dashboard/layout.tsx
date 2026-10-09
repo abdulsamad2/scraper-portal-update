@@ -22,7 +22,8 @@ import {
   ChevronsLeft,
   ChevronsRight, Zap,
   Gauge,
-  Ticket
+  Ticket,
+  Tags
 } from 'lucide-react';
 
 interface FeatureFlags {
@@ -127,6 +128,12 @@ const DashboardLayout = ({ children }: { children: React.ReactNode }) => {
       path: '/dashboard/events',
       label: 'Events',
       icon: <Calendar className="w-5 h-5" />,
+      flagKey: 'events' as keyof FeatureFlags,
+    },
+    {
+      path: '/dashboard/event-types',
+      label: 'Event Types',
+      icon: <Tags className="w-5 h-5" />,
       flagKey: 'events' as keyof FeatureFlags,
     },
     {

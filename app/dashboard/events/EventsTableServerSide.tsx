@@ -6,6 +6,8 @@ import {
   ChevronUp, ChevronDown, ChevronsUpDown
 } from 'lucide-react';
 import { getPaginatedEventsAdvanced, getEventCounts, getInventoryCountsByType } from '@/actions/eventActions';
+import { getEventTypes } from '@/actions/eventTypeActions';
+import { eventTypeColor } from '@/lib/eventTypeColors';
 import EventsTableControls from './EventsTableControls';
 import EventTableActions from './EventTableActions';
 import PaginationControls from './PaginationControls';
@@ -37,7 +39,7 @@ interface EventData {
   brokerRows?: number;
   includeStandardSeats?: boolean;
   includeResaleSeats?: boolean;
-  eventType?: 'NFL' | 'MLB' | 'NHL' | 'NBA' | 'WNBA' | 'MLS' | 'College Football' | 'Tennis' | 'WWE' | 'Monster Jam' | 'Disney' | 'Other' | null;
+  eventType?: string | null;
   // Set on eVenue rows; absent on Ticketmaster ones, which predate it.
   Source?: string;
   URL?: string;
@@ -148,22 +150,8 @@ function EventTitle({ event }: { event: EventData }) {
   return <span className="text-gray-400">—</span>;
 }
 
-const EVENT_TYPE_BADGE: Record<string, { cls: string; dot: string }> = {
-  NFL: { cls: 'bg-amber-100 text-amber-800 border-amber-300/80',    dot: 'bg-amber-500'   },
-  MLB: { cls: 'bg-blue-100  text-blue-800  border-blue-300/80',     dot: 'bg-blue-500'    },
-  NBA: { cls: 'bg-orange-100 text-orange-800 border-orange-300/80', dot: 'bg-orange-500'  },
-  NHL: { cls: 'bg-sky-100   text-sky-800   border-sky-300/80',      dot: 'bg-sky-500'     },
-  WNBA: { cls: 'bg-purple-100 text-purple-800 border-purple-300/80', dot: 'bg-purple-500' },
-  MLS: { cls: 'bg-emerald-100 text-emerald-800 border-emerald-300/80', dot: 'bg-emerald-500' },
-  'College Football': { cls: 'bg-teal-100 text-teal-800 border-teal-300/80', dot: 'bg-teal-500' },
-  Tennis: { cls: 'bg-lime-100 text-lime-800 border-lime-300/80', dot: 'bg-lime-500' },
-  WWE: { cls: 'bg-red-100 text-red-800 border-red-300/80', dot: 'bg-red-500' },
-  'Monster Jam': { cls: 'bg-yellow-100 text-yellow-800 border-yellow-300/80', dot: 'bg-yellow-500' },
-  Disney: { cls: 'bg-pink-100 text-pink-800 border-pink-300/80', dot: 'bg-pink-500' },
-  Other: { cls: 'bg-violet-100 text-violet-800 border-violet-300/80', dot: 'bg-violet-500' },
-};
-
-function EventTypeBadge({ type }: { type?: string | null }) {
+/** `colors` maps type name → color key, from the event_types collection. */
+function EventTypeBadge({ type, colors }: { type?: string | null; colors: Record<string, string> }) {
   if (!type) {
     return (
       <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold border border-dashed border-slate-300 text-slate-400 bg-white">
@@ -172,7 +160,7 @@ function EventTypeBadge({ type }: { type?: string | null }) {
       </span>
     );
   }
-  const cfg = EVENT_TYPE_BADGE[type] || EVENT_TYPE_BADGE.Other;
+  const cfg = eventTypeColor(colors[type]);
   return (
     <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold border shadow-[inset_0_0_0_1px_rgba(255,255,255,0.5)] ${cfg.cls}`}>
       <span className={`w-1.5 h-1.5 rounded-full ${cfg.dot}`} aria-hidden="true" />
@@ -320,10 +308,12 @@ export default async function EventsTableServerSide({ searchParams }: PageProps)
   };
 
   // Fetch data on server-side
-  const [eventsResult, counts] = await Promise.all([
+  const [eventsResult, counts, eventTypes] = await Promise.all([
     getPaginatedEventsAdvanced(page, limit, search, filters),
     getEventCounts(),
+    getEventTypes(),
   ]);
+  const typeColors = Object.fromEntries(eventTypes.map((t) => [t.name, t.color]));
   
   const rawEvents: EventData[] = eventsResult.events || [];
 
@@ -356,6 +346,7 @@ export default async function EventsTableServerSide({ searchParams }: PageProps)
         filters={filters}
         activeCount={counts.active}
         grandTotal={counts.total}
+        eventTypes={eventTypes.map((t) => t.name)}
       />
 
       {/* Error state */}
@@ -465,7 +456,7 @@ export default async function EventsTableServerSide({ searchParams }: PageProps)
                               <EventTitle event={event} />
                             </Link>
                             <SourceBadge event={event} />
-                            {!isSinglePrice && <EventTypeBadge type={event.eventType} />}
+                            {(!isEvenueEvent(event) || event.eventType) && <EventTypeBadge type={event.eventType} colors={typeColors} />}
                           </div>
                           <div className="flex items-center gap-2 text-xs text-gray-500 mt-0.5 min-w-0">
                             {event.Venue && (
@@ -630,7 +621,7 @@ export default async function EventsTableServerSide({ searchParams }: PageProps)
                         <div className="flex items-center gap-2 mt-1">
                           <StatusBadge isActive={isActive} />
                           <SourceBadge event={event} />
-                          {!isSinglePrice && <EventTypeBadge type={event.eventType} />}
+                          {(!isEvenueEvent(event) || event.eventType) && <EventTypeBadge type={event.eventType} colors={typeColors} />}
                         </div>
                       </div>
                       <EventTableActions

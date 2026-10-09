@@ -1,6 +1,5 @@
 'use client';
 import React, { createContext, useContext, useState, ReactNode } from 'react';
-import { EVENT_TYPES, isValidEventType, type EventType } from '@/lib/venueToSport';
 import { isEvenueUrl, isTicketmasterUrl, isTicketsComUrl } from '@/lib/evenue';
 
 // Define explicit form states instead of multiple boolean flags
@@ -33,8 +32,6 @@ interface FormData {
   brokerMarkupAdjustment: FormField;
   eventType: FormField;
 }
-
-export const EVENT_TYPE_OPTIONS: EventType[] = EVENT_TYPES;
 
 interface FormContextInterface {
   state: FormState;
@@ -90,7 +87,8 @@ const validationRules: {
   standardMarkupAdjustment: () => true,
   resaleMarkupAdjustment: () => true,
   brokerMarkupAdjustment: () => true,
-  eventType: (value: string) => isValidEventType(value),
+  // The list is user-managed (event_types); the server checks the name itself.
+  eventType: (value: string) => value.trim().length > 0,
 };
 
 /**
@@ -129,7 +127,7 @@ const errorMessages = {
   standardMarkupAdjustment: "",
   resaleMarkupAdjustment: "",
   brokerMarkupAdjustment: "",
-  eventType: "Pick NFL, MLB, NHL, NBA, WNBA, MLS, College Football, Tennis, WWE, Monster Jam, Disney, or Other",
+  eventType: "Pick an event type",
 };
 
 export function EventFormProvider({ children, initialData }: { 

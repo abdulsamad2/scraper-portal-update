@@ -1,6 +1,10 @@
 export type EventType = 'NFL' | 'MLB' | 'NHL' | 'NBA' | 'WNBA' | 'MLS' | 'College Football' | 'Tennis' | 'WWE' | 'Monster Jam' | 'Disney' | 'Other';
 
-export const EVENT_TYPES: EventType[] = ['NFL', 'MLB', 'NHL', 'NBA', 'WNBA', 'MLS', 'College Football', 'Tennis', 'WWE', 'Monster Jam', 'Disney', 'Other'];
+/**
+ * The types the portal shipped with. They seed the event_types collection on
+ * first use (lib/eventTypeStore.ts); after that the collection is the list.
+ */
+export const DEFAULT_EVENT_TYPES: EventType[] = ['NFL', 'MLB', 'NHL', 'NBA', 'WNBA', 'MLS', 'College Football', 'Tennis', 'WWE', 'Monster Jam', 'Disney', 'Other'];
 
 // Venues used by only one league. Substring match on the lowercased venue.
 // Keep this list conservative — shared arenas (MSG, TD Garden, etc.) deliberately
@@ -162,8 +166,4 @@ export function detectSportFromVenue(venue: string | undefined | null): EventTyp
     if (v.includes(needle)) return sport;
   }
   return null;
-}
-
-export function isValidEventType(value: unknown): value is EventType {
-  return typeof value === 'string' && (EVENT_TYPES as string[]).includes(value);
 }

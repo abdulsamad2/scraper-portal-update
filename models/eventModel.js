@@ -37,9 +37,10 @@ const eventSchema = new mongoose.Schema(
       type: Boolean,
       default: true,
     },
+    // Names live in the event_types collection (see models/eventTypeModel.js),
+    // so users can add their own; validated by the portal's actions, not here.
     eventType: {
       type: String,
-      enum: ["NFL", "MLB", "NHL", "NBA", "WNBA", "MLS", "College Football", "Tennis", "WWE", "Monster Jam", "Disney", "Other", null],
       default: null,
     },
     inHandDate: {

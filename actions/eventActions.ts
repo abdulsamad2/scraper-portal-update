@@ -21,7 +21,7 @@ import { TcEvent } from '@/models/tcEventModel';
 import { ConsecutiveGroup } from '@/models/seatModel';
 import { EvenueEvent } from '@/models/evenueEventModel';
 import { deleteConsecutiveGroupsByEventId, deleteConsecutiveGroupsByEventIds } from './seatActions';
-import { isValidEventType, EVENT_TYPES } from '@/lib/venueToSport';
+import { eventTypeError, isKnownEventType, listEventTypeNames } from '@/lib/eventTypeStore';
 import { EVENUE_EVENTS_COLLECTION, EVENUE_GROUPS_COLLECTION, EVENUE_SOURCE, isEvenueUrl } from '@/lib/evenue';
 import { TelechargeEvent } from '@/models/telechargeEventModel';
 import {
@@ -158,11 +158,10 @@ export async function createEvent(eventData: Partial<Event>) {
   }
 
   const incomingType = (eventData as any).eventType;
-  if (incomingType != null && !isValidEventType(incomingType)) {
-    return { error: `Invalid eventType. Must be one of: ${EVENT_TYPES.join(', ')}.` };
-  }
-  if ((eventData as any).Skip_Scraping === false && !isValidEventType(incomingType)) {
-    return { error: 'Select an event type (NFL, MLB, NHL, NBA, or Other) before starting scraping.' };
+  const typeError = await eventTypeError(incomingType);
+  if (typeError) return { error: typeError };
+  if ((eventData as any).Skip_Scraping === false && !(await isKnownEventType(incomingType))) {
+    return { error: 'Select an event type before starting scraping.' };
   }
 
   await dbConnect();
@@ -281,9 +280,8 @@ export async function registerTicketscomEvent(input: TicketscomEventInput) {
   if (isNaN(markup) || markup < 0) {
     return { error: 'Markup percentage must be a number, 0 or greater.' };
   }
-  if (input.eventType != null && input.eventType !== '' && !isValidEventType(input.eventType)) {
-    return { error: `Invalid eventType. Must be one of: ${EVENT_TYPES.join(', ')}.` };
-  }
+  const typeError = await eventTypeError(input.eventType);
+  if (typeError) return { error: typeError };
   const mappingId = String(input.mapping_id || '').trim();
   if (!mappingId) return { error: 'Enter a mapping ID.' };
 
@@ -414,9 +412,8 @@ export async function registerTelechargePerformances(input: TelechargeEventInput
   if (isNaN(markup) || markup < 0) {
     return { error: 'Markup percentage must be a number, 0 or greater.' };
   }
-  if (input.eventType != null && input.eventType !== '' && !isValidEventType(input.eventType)) {
-    return { error: `Invalid eventType. Must be one of: ${EVENT_TYPES.join(', ')}.` };
-  }
+  const typeError = await eventTypeError(input.eventType);
+  if (typeError) return { error: typeError };
 
   const performances = input.performances || [];
   if (!performances.length) return { error: 'Add at least one performance date and time.' };
@@ -547,9 +544,8 @@ export async function registerAtgPerformances(input: AtgEventInput) {
   if (isNaN(markup) || markup < 0) {
     return { error: 'Markup percentage must be a number, 0 or greater.' };
   }
-  if (input.eventType != null && input.eventType !== '' && !isValidEventType(input.eventType)) {
-    return { error: `Invalid eventType. Must be one of: ${EVENT_TYPES.join(', ')}.` };
-  }
+  const typeError = await eventTypeError(input.eventType);
+  if (typeError) return { error: typeError };
 
   const performances = input.performances || [];
   if (!performances.length) return { error: 'Add at least one performance date and time.' };
@@ -693,10 +689,10 @@ export async function getPaginatedEventsAdvanced(page: number = 1, limit: number
         { mapping_id: searchRegex },
         { Event_ID: searchRegex },
       ];
-      // Typing a league code in the search also filters by eventType
-      const upper = term.toUpperCase();
-      if (isValidEventType(upper)) {
-        or.push({ eventType: upper });
+      // Typing a type's name in the search also filters by eventType
+      const typeName = (await listEventTypeNames()).find((t) => t.toLowerCase() === term.toLowerCase());
+      if (typeName) {
+        or.push({ eventType: typeName });
       }
       searchConditions.push({ $or: or });
     }
@@ -733,7 +729,9 @@ export async function getPaginatedEventsAdvanced(page: number = 1, limit: number
     if (filters.eventType) {
       if (filters.eventType === 'unset') {
         filterConditions.push({ $or: [{ eventType: null }, { eventType: { $exists: false } }] });
-      } else if (isValidEventType(filters.eventType)) {
+      } else if (typeof filters.eventType === 'string') {
+        // Matches across every roster (the $match runs after the $unionWith),
+        // so Telecharge, ATG, eVenue and tickets.com rows filter like Ticketmaster.
         filterConditions.push({ eventType: filters.eventType });
       }
     }
@@ -965,9 +963,8 @@ export async function updateEvent(eventId: string, updateData: Partial<Event> & 
     const currentEvent = found.doc;
 
     const incomingType = (updateData as any).eventType;
-    if (incomingType !== undefined && incomingType !== null && !isValidEventType(incomingType)) {
-      return { error: `Invalid eventType. Must be one of: ${EVENT_TYPES.join(', ')}.` };
-    }
+    const typeError = await eventTypeError(incomingType);
+    if (typeError) return { error: typeError };
 
     // Gate: starting scraping (Skip_Scraping true→false) requires a valid eventType
     // on the stored doc OR one being set in this same update. Existing events whose
@@ -978,8 +975,8 @@ export async function updateEvent(eventId: string, updateData: Partial<Event> & 
     const isTicketsComEvent = currentEvent.source === 'ticketscom';
     if (startingScraping && !isTicketsComEvent) {
       const effectiveType = incomingType !== undefined ? incomingType : currentEvent.eventType;
-      if (!isValidEventType(effectiveType)) {
-        return { error: 'Select an event type (NFL, MLB, NHL, NBA, or Other) before starting scraping.' };
+      if (!(await isKnownEventType(effectiveType))) {
+        return { error: 'Select an event type before starting scraping.' };
       }
     }
 
@@ -1089,9 +1086,8 @@ async function updateEvenueEvent(
   if (input.eventType !== undefined) {
     // Optional for eVenue — unlike Ticketmaster it does not gate scraping — but
     // accepted so the dashboard's type filter and badges work across both.
-    if (input.eventType !== null && !isValidEventType(input.eventType)) {
-      return { error: `Invalid eventType. Must be one of: ${EVENT_TYPES.join(', ')}.` };
-    }
+    const typeError = await eventTypeError(input.eventType);
+    if (typeError) return { error: typeError };
     $set.eventType = input.eventType;
   }
 
@@ -1144,9 +1140,8 @@ async function updateTicketscomEvent(
   if (input.includeStandardSeats !== undefined) $set.includeStandardSeats = Boolean(input.includeStandardSeats);
   if (input.includeResaleSeats !== undefined) $set.includeResaleSeats = Boolean(input.includeResaleSeats);
   if (input.eventType !== undefined) {
-    if (input.eventType !== null && input.eventType !== '' && !isValidEventType(input.eventType)) {
-      return { error: `Invalid eventType. Must be one of: ${EVENT_TYPES.join(', ')}.` };
-    }
+    const typeError = await eventTypeError(input.eventType);
+    if (typeError) return { error: typeError };
     $set.eventType = input.eventType || null;
   }
   if (input.inHandDate !== undefined) {
@@ -1212,9 +1207,8 @@ async function updateTelechargeEvent(
   if (input.includeStandardSeats !== undefined) $set.includeStandardSeats = Boolean(input.includeStandardSeats);
   if (input.includeResaleSeats !== undefined) $set.includeResaleSeats = Boolean(input.includeResaleSeats);
   if (input.eventType !== undefined) {
-    if (input.eventType !== null && input.eventType !== '' && !isValidEventType(input.eventType)) {
-      return { error: `Invalid eventType. Must be one of: ${EVENT_TYPES.join(', ')}.` };
-    }
+    const typeError = await eventTypeError(input.eventType);
+    if (typeError) return { error: typeError };
     $set.eventType = input.eventType || null;
   }
 
@@ -1298,9 +1292,8 @@ async function updateAtgEvent(
   if (input.includeStandardSeats !== undefined) $set.includeStandardSeats = Boolean(input.includeStandardSeats);
   if (input.includeResaleSeats !== undefined) $set.includeResaleSeats = Boolean(input.includeResaleSeats);
   if (input.eventType !== undefined) {
-    if (input.eventType !== null && input.eventType !== '' && !isValidEventType(input.eventType)) {
-      return { error: `Invalid eventType. Must be one of: ${EVENT_TYPES.join(', ')}.` };
-    }
+    const typeError = await eventTypeError(input.eventType);
+    if (typeError) return { error: typeError };
     $set.eventType = input.eventType || null;
   }
 

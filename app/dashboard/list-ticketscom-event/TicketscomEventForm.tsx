@@ -6,7 +6,7 @@ import { getTicketscomEvent, registerTicketscomEvent, updateEvent } from '@/acti
 import { EventFormFields, FormField } from '@/components/ui/FormFields';
 import { FormStatusMessages } from '@/components/ui/FormModes';
 import { useNotifications } from '@/components/providers/NotificationProvider';
-import { EVENT_TYPES } from '@/lib/venueToSport';
+import { eventTypeOptions, useEventTypes } from '@/lib/useEventTypes';
 import { formatPerformance } from '@/lib/telecharge';
 import {
   canonicalTicketscomUrl,
@@ -92,6 +92,7 @@ export default function TicketscomEventForm({
   const [eventName, setEventName] = useState(initialData?.Event_Name || '');
   const [zone, setZone] = useState(initialData?.Zone || 'none');
   const [eventType, setEventType] = useState(initialData?.eventType || '');
+  const eventTypes = useEventTypes();
   const [markup, setMarkup] = useState<number>(initialData?.priceIncreasePercentage ?? 35);
   const [stdAdj, setStdAdj] = useState<number>(initialData?.standardMarkupAdjustment ?? 0);
   const [resaleAdj, setResaleAdj] = useState<number>(initialData?.resaleMarkupAdjustment ?? 0);
@@ -376,7 +377,7 @@ export default function TicketscomEventForm({
                 className="w-full px-4 py-2 text-sm border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none bg-white disabled:bg-gray-50"
               >
                 <option value="">None</option>
-                {EVENT_TYPES.map((t) => (
+                {eventTypeOptions(eventTypes, eventType).map((t) => (
                   <option key={t} value={t}>{t}</option>
                 ))}
               </select>

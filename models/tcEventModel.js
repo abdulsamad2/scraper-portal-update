@@ -27,12 +27,10 @@ const tcEventSchema = new mongoose.Schema(
     Zone: { type: String, default: "none" },
     Skip_Scraping: { type: Boolean, default: true },
     priceIncreasePercentage: { type: Number, default: 35 },
+    // Names live in the event_types collection (see models/eventTypeModel.js),
+    // so users can add their own; validated by the portal's actions, not here.
     eventType: {
       type: String,
-      enum: [
-        "NFL", "MLB", "NHL", "NBA", "WNBA", "MLS", "College Football",
-        "Tennis", "WWE", "Monster Jam", "Disney", "Other", null,
-      ],
       default: null,
     },
     standardMarkupAdjustment: { type: Number, default: 0 },

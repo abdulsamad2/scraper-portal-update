@@ -1,7 +1,7 @@
 'use client';
 import React from 'react';
 import { AlertCircle, CheckCircle, Hash, Tag, Calendar, Clock, MapPin, Ticket, Minus, Plus, Globe } from 'lucide-react';
-import { EVENT_TYPES } from '@/lib/venueToSport';
+import { eventTypeOptions, useEventTypes } from '@/lib/useEventTypes';
 
 // Explicit validation status variants instead of boolean props
 const FieldStatus = {
@@ -568,48 +568,51 @@ export const EventFormFields = {
     </div>
   ),
 
-  EventType: ({ name, value, status, error, onChange, onBlur, disabled, autoDetected }: {
-    name: string;
-    value: string;
-    status: 'untouched' | 'valid' | 'invalid';
-    error?: string;
-    onChange: (e: React.ChangeEvent<HTMLSelectElement>) => void;
-    onBlur: (e: React.FocusEvent<HTMLSelectElement>) => void;
-    disabled?: boolean;
-    autoDetected?: boolean;
-  }) => {
-    const borderClass = status === 'invalid'
-      ? 'border-red-500 bg-red-50'
-      : 'border-gray-300';
-    const helpText = autoDetected && value
-      ? 'Auto-detected from venue — change if wrong'
-      : 'Required before scraping can start';
-    return (
-      <FormField.Root>
-        <FormField.Label htmlFor={name} required>Event Type</FormField.Label>
-        <select
-          id={name}
-          name={name}
-          value={value}
-          onChange={onChange}
-          onBlur={onBlur}
-          disabled={disabled}
-          className={`w-full px-4 py-2 text-sm border rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none transition-colors bg-white ${borderClass} disabled:bg-gray-50 disabled:text-gray-500`}
-        >
-          <option value="">Select a type…</option>
-          {EVENT_TYPES.map(t => (
-            <option key={t} value={t}>{t}</option>
-          ))}
-        </select>
-        {status === 'invalid' && error ? (
-          <p className="mt-1 text-sm text-red-600 flex items-center gap-1">
-            <AlertCircle className="h-3 w-3" aria-hidden="true" />
-            {error}
-          </p>
-        ) : (
-          <FormField.Help>{helpText}</FormField.Help>
-        )}
-      </FormField.Root>
-    );
-  }
+  EventType: EventTypeSelect,
 };
+
+function EventTypeSelect({ name, value, status, error, onChange, onBlur, disabled, autoDetected }: {
+  name: string;
+  value: string;
+  status: 'untouched' | 'valid' | 'invalid';
+  error?: string;
+  onChange: (e: React.ChangeEvent<HTMLSelectElement>) => void;
+  onBlur: (e: React.FocusEvent<HTMLSelectElement>) => void;
+  disabled?: boolean;
+  autoDetected?: boolean;
+}) {
+  const types = useEventTypes();
+  const borderClass = status === 'invalid'
+    ? 'border-red-500 bg-red-50'
+    : 'border-gray-300';
+  const helpText = autoDetected && value
+    ? 'Auto-detected from venue — change if wrong'
+    : 'Required before scraping can start';
+  return (
+    <FormField.Root>
+      <FormField.Label htmlFor={name} required>Event Type</FormField.Label>
+      <select
+        id={name}
+        name={name}
+        value={value}
+        onChange={onChange}
+        onBlur={onBlur}
+        disabled={disabled}
+        className={`w-full px-4 py-2 text-sm border rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none transition-colors bg-white ${borderClass} disabled:bg-gray-50 disabled:text-gray-500`}
+      >
+        <option value="">Select a type…</option>
+        {eventTypeOptions(types, value).map(t => (
+          <option key={t} value={t}>{t}</option>
+        ))}
+      </select>
+      {status === 'invalid' && error ? (
+        <p className="mt-1 text-sm text-red-600 flex items-center gap-1">
+          <AlertCircle className="h-3 w-3" aria-hidden="true" />
+          {error}
+        </p>
+      ) : (
+        <FormField.Help>{helpText}</FormField.Help>
+      )}
+    </FormField.Root>
+  );
+}
