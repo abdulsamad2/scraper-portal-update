@@ -4,18 +4,31 @@ import { useEffect, useState } from 'react';
 import { getEventTypes } from '@/actions/eventTypeActions';
 import type { EventTypeRecord } from '@/lib/eventTypeStore';
 
+export const EVENT_TYPES_CHANGED = 'event-types-changed';
+
+/** Tell every mounted useEventTypes() to reload — call after adding, renaming or deleting a type. */
+export function notifyEventTypesChanged() {
+  window.dispatchEvent(new Event(EVENT_TYPES_CHANGED));
+}
+
 /**
  * The event types from the event_types collection, for client-side dropdowns.
- * Empty until the first load finishes.
+ * Empty until the first load finishes; reloads when the list is edited.
  */
 export function useEventTypes(): EventTypeRecord[] {
   const [types, setTypes] = useState<EventTypeRecord[]>([]);
   useEffect(() => {
     let cancelled = false;
-    getEventTypes()
-      .then((rows) => { if (!cancelled) setTypes(rows); })
-      .catch(() => {});
-    return () => { cancelled = true; };
+    const load = () =>
+      getEventTypes()
+        .then((rows) => { if (!cancelled) setTypes(rows); })
+        .catch(() => {});
+    load();
+    window.addEventListener(EVENT_TYPES_CHANGED, load);
+    return () => {
+      cancelled = true;
+      window.removeEventListener(EVENT_TYPES_CHANGED, load);
+    };
   }, []);
   return types;
 }

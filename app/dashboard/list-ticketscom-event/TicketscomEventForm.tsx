@@ -7,6 +7,7 @@ import { EventFormFields, FormField } from '@/components/ui/FormFields';
 import { FormStatusMessages } from '@/components/ui/FormModes';
 import { useNotifications } from '@/components/providers/NotificationProvider';
 import { eventTypeOptions, useEventTypes } from '@/lib/useEventTypes';
+import { ManageEventTypesButton } from '@/components/ui/EventTypeManager';
 import { formatPerformance } from '@/lib/telecharge';
 import {
   canonicalTicketscomUrl,
@@ -368,7 +369,14 @@ export default function TicketscomEventForm({
             </FormField.Root>
 
             <FormField.Root>
-              <FormField.Label htmlFor="tc-type">Event Type</FormField.Label>
+              <div className="flex items-center justify-between gap-2">
+                <FormField.Label htmlFor="tc-type">Event Type</FormField.Label>
+                <ManageEventTypesButton
+                  disabled={submitting}
+                  onCreated={setEventType}
+                  onRenamed={(oldName, newName) => setEventType((v) => (v === oldName ? newName : v))}
+                />
+              </div>
               <select
                 id="tc-type"
                 value={eventType}

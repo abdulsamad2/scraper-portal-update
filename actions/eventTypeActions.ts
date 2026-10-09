@@ -28,7 +28,6 @@ export interface EventTypeWithUsage extends EventTypeRecord {
 
 function revalidateEventPages() {
   revalidatePath('/dashboard/events');
-  revalidatePath('/dashboard/event-types');
 }
 
 function cleanName(value: unknown): string {

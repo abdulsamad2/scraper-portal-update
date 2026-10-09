@@ -2,6 +2,7 @@
 import React from 'react';
 import { AlertCircle, CheckCircle, Hash, Tag, Calendar, Clock, MapPin, Ticket, Minus, Plus, Globe } from 'lucide-react';
 import { eventTypeOptions, useEventTypes } from '@/lib/useEventTypes';
+import { ManageEventTypesButton } from '@/components/ui/EventTypeManager';
 
 // Explicit validation status variants instead of boolean props
 const FieldStatus = {
@@ -582,6 +583,8 @@ function EventTypeSelect({ name, value, status, error, onChange, onBlur, disable
   autoDetected?: boolean;
 }) {
   const types = useEventTypes();
+  // The form's handler reads only target.name and target.value.
+  const select = (type: string) => onChange({ target: { name, value: type } } as React.ChangeEvent<HTMLSelectElement>);
   const borderClass = status === 'invalid'
     ? 'border-red-500 bg-red-50'
     : 'border-gray-300';
@@ -590,7 +593,14 @@ function EventTypeSelect({ name, value, status, error, onChange, onBlur, disable
     : 'Required before scraping can start';
   return (
     <FormField.Root>
-      <FormField.Label htmlFor={name} required>Event Type</FormField.Label>
+      <div className="flex items-center justify-between gap-2">
+        <FormField.Label htmlFor={name} required>Event Type</FormField.Label>
+        <ManageEventTypesButton
+          disabled={disabled}
+          onCreated={select}
+          onRenamed={(oldName, newName) => { if (value === oldName) select(newName); }}
+        />
+      </div>
       <select
         id={name}
         name={name}

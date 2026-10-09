@@ -2,6 +2,8 @@
 import React, { useState, useTransition, useEffect, useRef, useCallback } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Search, Filter, Calendar, MapPin, Users, RefreshCw, ChevronDown, Trophy } from 'lucide-react';
+import { ManageEventTypesButton } from '@/components/ui/EventTypeManager';
+import { EVENT_TYPES_CHANGED } from '@/lib/useEventTypes';
 
 const AUTO_REFRESH_INTERVAL = 30; // seconds
 
@@ -56,6 +58,14 @@ export default function EventsTableControls({
   // Suppress countdown rendering until after hydration to avoid SSR mismatch
   const [hydrated, setHydrated] = useState(false);
   useEffect(() => setHydrated(true), []);
+
+  // The type list and badge colors come from the server: re-render after the
+  // Event Types popup changes them.
+  useEffect(() => {
+    const refresh = () => router.refresh();
+    window.addEventListener(EVENT_TYPES_CHANGED, refresh);
+    return () => window.removeEventListener(EVENT_TYPES_CHANGED, refresh);
+  }, [router]);
 
   // Local state for form inputs
   const [localSearchTerm, setLocalSearchTerm] = useState(searchTerm);
@@ -276,10 +286,17 @@ export default function EventsTableControls({
 
             {/* Event Type */}
             <div className="space-y-2">
-              <label className="block text-xs font-semibold text-gray-600 uppercase tracking-wide">
-                <Trophy className="inline h-3.5 w-3.5 mr-1" aria-hidden="true" />
-                Event Type
-              </label>
+              <div className="flex items-center justify-between gap-2">
+                <label className="block text-xs font-semibold text-gray-600 uppercase tracking-wide">
+                  <Trophy className="inline h-3.5 w-3.5 mr-1" aria-hidden="true" />
+                  Event Type
+                </label>
+                <ManageEventTypesButton
+                  onRenamed={(oldName, newName) => {
+                    if (localFilters.eventType === oldName) handleFilterChange('eventType', newName);
+                  }}
+                />
+              </div>
               <select
                 className="w-full px-2.5 py-1.5 text-sm border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 bg-white"
                 value={localFilters.eventType || ''}
