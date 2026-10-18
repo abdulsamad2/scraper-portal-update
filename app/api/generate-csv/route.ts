@@ -4,6 +4,7 @@ import path from 'path';
 import { generateInventoryCsvStream } from '../../../actions/csvActions';
 import { requireFeatureFlag } from '@/lib/featureFlags';
 import { EXPORT_DIR } from '@/lib/csvExportPaths';
+import { startCsvRun, busyMessage, type CsvRunHandle, type CsvRunStats } from '@/lib/csvRunLock';
 
 // POST returns immediately; generation runs in the background and writes the
 // CSV to a file on disk. The client then polls /api/csv-status and downloads
@@ -25,7 +26,17 @@ async function pruneOld() {
   } catch { /* ignore */ }
 }
 
-async function generateToFile(fileName: string, minutes: number) {
+async function generateToFile(fileName: string, minutes: number, run: CsvRunHandle) {
+  const startedAt = Date.now();
+  let stats: CsvRunStats = { status: 'failed' };
+  try {
+    stats = await writeCsvFile(fileName, minutes);
+  } finally {
+    await run.finish({ ...stats, generationMs: Date.now() - startedAt });
+  }
+}
+
+async function writeCsvFile(fileName: string, minutes: number): Promise<CsvRunStats> {
   const finalPath = path.join(EXPORT_DIR, fileName);
   const partPath = `${finalPath}.partial`;
   const errPath = `${finalPath}.error`;
@@ -47,17 +58,17 @@ async function generateToFile(fileName: string, minutes: number) {
     if (errorMsg && recordCount === 0) {
       await fs.promises.unlink(partPath).catch(() => {});
       await fs.promises.writeFile(errPath, errorMsg);
-    } else {
-      await fs.promises.rename(partPath, finalPath);
-      await fs.promises.writeFile(`${finalPath}.meta`, JSON.stringify({ recordCount })).catch(() => {});
+      return { status: 'failed', recordCount: 0, error: errorMsg };
     }
+    await fs.promises.rename(partPath, finalPath);
+    await fs.promises.writeFile(`${finalPath}.meta`, JSON.stringify({ recordCount })).catch(() => {});
+    return { status: recordCount > 0 ? 'success' : 'empty', recordCount };
   } catch (error) {
     try { ws.destroy(); } catch { /* ignore */ }
     await fs.promises.unlink(partPath).catch(() => {});
-    await fs.promises.writeFile(
-      errPath,
-      error instanceof Error ? error.message : 'CSV generation failed',
-    ).catch(() => {});
+    const message = error instanceof Error ? error.message : 'CSV generation failed';
+    await fs.promises.writeFile(errPath, message).catch(() => {});
+    return { status: 'failed', error: message };
   }
 }
 
@@ -80,11 +91,20 @@ export async function POST(req: NextRequest) {
     await fs.promises.mkdir(EXPORT_DIR, { recursive: true });
     await pruneOld();
 
+    // One CSV generation at a time across every worker — see lib/csvRunLock.ts.
+    // Taken before responding so a refusal reaches the page as a message.
+    const lock = await startCsvRun('download');
+    if (!('run' in lock)) {
+      const message = 'busy' in lock ? busyMessage(lock.busy) : 'A CSV generation is already running. Try again shortly.';
+      return Response.json({ success: false, message }, { status: 409 });
+    }
+
     const fileName = `inventory-${new Date().toISOString().slice(0, 19).replace(/[T:]/g, '-')}.csv`;
 
     // Fire-and-forget. The PM2 Node process stays alive, so this background
-    // promise runs to completion after the response is sent.
-    generateToFile(fileName, eventUpdateFilterMinutes).catch(err => {
+    // promise runs to completion after the response is sent; it releases the
+    // lock when the file is written.
+    generateToFile(fileName, eventUpdateFilterMinutes, lock.run).catch(err => {
       console.error('[generate-csv] background generation failed:', err);
     });
 

@@ -24,6 +24,9 @@ const NFL_TEAMS = [
 // Pre-computed lowercase team names — avoids recreating + lowercasing on every CSV row
 const ALL_TEAMS_LOWER = [...MLB_TEAMS, ...NFL_TEAMS].map(t => t.toLowerCase());
 
+// Tags the exporter sets itself; inventory tags matching these are not repeated.
+const RESERVED_TAGS = new Set(['STANDARD', 'RESALE', 'GA_STANDARD', 'GA_RESALE']);
+
 // Blocked state values for venue filtering (RI + ME)
 const BLOCKED_STATES = ['ri', 'me', 'rhode island', 'maine'];
 import dbConnect from '../lib/dbConnect';
@@ -744,42 +747,19 @@ export async function generateInventoryCsv(eventUpdateFilterMinutes: number = 0)
     // referenced; pruning them shrinks every chunk's BSON payload.
     const projection = CSV_PROJECTION;
 
-      // Chunked processing: first get all _ids (fast, no $lookup), then process
-      // in batches. Event data is joined in JS from the pre-fetched map.
-      const CHUNK_SIZE = 10000;
-
-      // Hoist exclusion-rule + scheduler reads out of the chunk loop. The
-      // exclusion-rules DB query used to run inside every chunk; doing it
-      // once removes O(chunks) redundant round-trips. Section-mode min-seat
-      // is still computed in JS after the loop over post-exclusion records,
-      // matching the original behaviour exactly.
-      const exclusionFilter = await buildExclusionFilter(eventMappingIds);
-      const dropQuarantineFilter = await buildDropQuarantineFilter(eventMappingIds);
-      const dominatedEvents = await loadDominatedListingsEvents(eventMappingIds);
+      // Exclusion rules, drop quarantine, dominated listings and the scheduler
+      // settings are read once, outside the chunk loop, and side by side —
+      // they are independent reads. Event data is joined in JS from the
+      // pre-fetched map above.
+      const [exclusionFilter, dropQuarantineFilter, dominatedEvents, schedulerSettings] = await Promise.all([
+        buildExclusionFilter(eventMappingIds),
+        buildDropQuarantineFilter(eventMappingIds),
+        loadDominatedListingsEvents(eventMappingIds),
+        SchedulerSettings.findOne({}).lean() as Promise<any>,
+      ]);
       let quarantinedCount = 0;
-
-      const schedulerSettings = await SchedulerSettings.findOne({}).lean() as any;
       const minSeatFilter: number = schedulerSettings?.minSeatFilter ?? 0;
       const minSeatFilterMode: 'section' | 'row' = schedulerSettings?.minSeatFilterMode ?? 'section';
-
-      // Step 1: Get all matching _ids quickly (no $lookup, very fast)
-      const idPipeline: PipelineStage[] = [
-        { $match: eventFilter },
-        ...unionAllInventorySources(eventFilter),
-        { $sort: { _id: 1 as const } },
-        { $project: { _id: 1 } },
-      ];
-      const allIds = await ConsecutiveGroup.aggregate(idPipeline, {
-        allowDiskUse: true,
-        maxTimeMS: 60000,
-      });
-      const totalDocs = allIds.length;
-      console.log(`[CSV] Total documents to process: ${totalDocs} (chunk size: ${CHUNK_SIZE})`);
-
-      if (totalDocs === 0) {
-        console.log('[CSV] No matching ConsecutiveGroup documents found');
-        return { success: false, message: 'No inventory data found. Check if events exist and have inventory data.' };
-      }
 
       // Per-chunk we apply blocked-states + exclusion rules + (if row mode)
       // min-seat. Section-mode min-seat needs the full post-exclusion record
@@ -794,64 +774,79 @@ export async function generateInventoryCsv(eventUpdateFilterMinutes: number = 0)
         ? (r: CsvRow) => r.quantity > minSeatFilter
         : null;
 
-      // Step 2: Process in chunks — simple find by _ids, no $lookup needed
-      for (let i = 0; i < totalDocs; i += CHUNK_SIZE) {
+      const processChunk = async (chunkDocs: ConsecutiveGroupDocument[]) => {
         chunkNum++;
         const chunkStart = Date.now();
-        const chunkIds = allIds.slice(i, i + CHUNK_SIZE).map((d: { _id: string }) => d._id);
+        // Enrich docs with event data from the pre-fetched map + apply include/exclude filter
+        const enrichedDocs: ConsecutiveGroupDocument[] = [];
+        for (const doc of chunkDocs) {
+          const evData = doc.mapping_id ? eventDetailsMap.get(doc.mapping_id) : undefined;
+          const isStandard = doc.inventory?.splitType === 'NEVERLEAVEONE';
+          // Apply per-event standard/resale inclusion toggles
+          if (isStandard && evData && !evData.includeStandard) continue;
+          if (!isStandard && evData && !evData.includeResale) continue;
 
-        const chunkDocs: ConsecutiveGroupDocument[] = await ConsecutiveGroup.aggregate(
-          [
-            { $match: { _id: { $in: chunkIds } } },
-            ...unionAllInventorySources({ _id: { $in: chunkIds } }),
-            { $project: projection },
-          ] as PipelineStage[],
-          { allowDiskUse: true, maxTimeMS: 120000 }
-        );
-
-        if (chunkDocs.length > 0) {
-          // Enrich docs with event data from the pre-fetched map + apply include/exclude filter
-          const enrichedDocs: ConsecutiveGroupDocument[] = [];
-          for (const doc of chunkDocs) {
-            const evData = doc.mapping_id ? eventDetailsMap.get(doc.mapping_id) : undefined;
-            const isStandard = doc.inventory?.splitType === 'NEVERLEAVEONE';
-            // Apply per-event standard/resale inclusion toggles
-            if (isStandard && evData && !evData.includeStandard) continue;
-            if (!isStandard && evData && !evData.includeResale) continue;
-
-            doc.event_url = evData?.url || '';
-            doc.event_std_adj = evData?.stdAdj ?? 0;
-            doc.event_resale_adj = evData?.resaleAdj ?? 0;
-            doc.event_broker_adj = evData?.brokerAdj ?? 0;
-            doc.event_default_pct = evData?.defaultPct ?? 0;
-            enrichedDocs.push(doc);
-          }
-          if (enrichedDocs.length > 0) {
-            const processedBatch = await processBatch(enrichedDocs);
-            producedCount += processedBatch.length;
-            for (const r of processedBatch) {
-              if (isBlockedVenueState(r)) { excludedCount++; continue; }
-              if (!exclusionFilter(r)) { excludedCount++; continue; }
-              // Unproven drops are withheld until they have been on sale long enough
-              if (!dropQuarantineFilter(r)) { excludedCount++; quarantinedCount++; continue; }
-              if (rowModeMinSeat && !rowModeMinSeat(r)) { excludedCount++; continue; }
-              filteredRecords.push(r);
-            }
+          doc.event_url = evData?.url || '';
+          doc.event_std_adj = evData?.stdAdj ?? 0;
+          doc.event_resale_adj = evData?.resaleAdj ?? 0;
+          doc.event_broker_adj = evData?.brokerAdj ?? 0;
+          doc.event_default_pct = evData?.defaultPct ?? 0;
+          enrichedDocs.push(doc);
+        }
+        if (enrichedDocs.length > 0) {
+          const processedBatch = await processBatch(enrichedDocs);
+          producedCount += processedBatch.length;
+          for (const r of processedBatch) {
+            if (isBlockedVenueState(r)) { excludedCount++; continue; }
+            if (!exclusionFilter(r)) { excludedCount++; continue; }
+            // Unproven drops are withheld until they have been on sale long enough
+            if (!dropQuarantineFilter(r)) { excludedCount++; quarantinedCount++; continue; }
+            if (rowModeMinSeat && !rowModeMinSeat(r)) { excludedCount++; continue; }
+            filteredRecords.push(r);
           }
         }
-        processedCount += chunkIds.length;
+        processedCount += chunkDocs.length;
+        console.log(`[CSV] Chunk ${chunkNum}: ${chunkDocs.length} docs -> ${filteredRecords.length} kept in ${Date.now() - chunkStart}ms (${processedCount} read, ${Math.round(process.memoryUsage().heapUsed / 1024 / 1024)}MB heap)`);
+      };
 
-        const chunkMs = Date.now() - chunkStart;
-        console.log(`[CSV] Chunk ${chunkNum}: ${chunkDocs.length} docs -> ${filteredRecords.length} kept in ${chunkMs}ms (${processedCount}/${totalDocs}, ${Math.round(process.memoryUsage().heapUsed / 1024 / 1024)}MB heap)`);
+      // One streamed pass over all three inventory collections. This used to
+      // fetch every matching _id (sorted, so spilling to disk on big exports)
+      // and then query each 10k-id chunk again across all three collections;
+      // the cursor reads each document once, and nothing here depends on order —
+      // the dominated-listings and section min-seat rules run after the loop
+      // over the whole set.
+      const CHUNK_SIZE = 10000;
+      const cursor = ConsecutiveGroup.aggregate(
+        [
+          { $match: eventFilter },
+          ...unionAllInventorySources(eventFilter),
+          { $project: projection },
+        ] as PipelineStage[],
+      )
+        .allowDiskUse(true)
+        .option({ maxTimeMS: 15 * 60_000 })
+        .cursor({ batchSize: 5000 });
 
-        // Yield control between chunks
-        await new Promise(resolve => {
-          if (typeof setImmediate !== 'undefined') {
-            setImmediate(resolve);
-          } else {
-            setTimeout(resolve, 0);
+      let pending: ConsecutiveGroupDocument[] = [];
+      try {
+        for await (const doc of cursor) {
+          pending.push(doc as ConsecutiveGroupDocument);
+          if (pending.length >= CHUNK_SIZE) {
+            const chunk = pending;
+            pending = [];
+            await processChunk(chunk);
           }
-        });
+        }
+        if (pending.length > 0) await processChunk(pending);
+      } finally {
+        await cursor.close().catch(() => {});
+      }
+
+      const totalDocs = processedCount;
+      console.log(`[CSV] Read ${totalDocs} inventory documents in ${chunkNum} chunk(s)`);
+      if (totalDocs === 0) {
+        console.log('[CSV] No matching ConsecutiveGroup documents found');
+        return { success: false, message: 'No inventory data found. Check if events exist and have inventory data.' };
       }
 
       // Dominated listings need the whole event in hand to judge a listing
@@ -979,6 +974,29 @@ async function processBatch(batch: ConsecutiveGroupDocument[]): Promise<CsvRow[]
     }
   }
 
+  // "Today" per venue timezone and internal notes per event name are the same
+  // for every listing of an event, but used to be recomputed on every row — a
+  // fresh Intl.DateTimeFormat and a 62-team scan each time. Worked out once here.
+  const todayByTz = new Map<string, string>();
+  const todayIn = (tz: string) => {
+    let today = todayByTz.get(tz);
+    if (today === undefined) {
+      today = getCurrentTimeInTimezone(tz).toISOString().slice(0, 10);
+      todayByTz.set(tz, today);
+    }
+    return today;
+  };
+  const notesByEventName = new Map<string, string>();
+  const internalNotesFor = (eventName: string) => {
+    let notes = notesByEventName.get(eventName);
+    if (notes === undefined) {
+      const lower = eventName.toLowerCase();
+      notes = ALL_TEAMS_LOWER.some(team => lower.includes(team)) ? "-tnow -tmplus -geek" : "-tnow -tmplus";
+      notesByEventName.set(eventName, notes);
+    }
+    return notes;
+  };
+
   return batch.map(doc => {
     const inventory = doc.inventory;
     const isResale = inventory?.splitType !== 'NEVERLEAVEONE';
@@ -1019,9 +1037,7 @@ async function processBatch(batch: ConsecutiveGroupDocument[]): Promise<CsvRow[]
       const eventDateOnly = new Date(doc.event_date).toISOString().slice(0, 10);
       const venueTz = doc.venue_name ? _venueTzCache.get(doc.venue_name) ?? null : null;
       if (venueTz) {
-        const nowInVenueTz = getCurrentTimeInTimezone(venueTz);
-        const todayInVenueTz = nowInVenueTz.toISOString().slice(0, 10);
-        if (eventDateOnly <= todayInVenueTz) {
+        if (eventDateOnly <= todayIn(venueTz)) {
           inHandDateString = eventDateOnly;
         }
       }
@@ -1050,7 +1066,6 @@ async function processBatch(batch: ConsecutiveGroupDocument[]): Promise<CsvRow[]
     const baseTag = isGALawn
       ? (isStandard ? 'GA_STANDARD' : 'GA_RESALE')
       : (isStandard ? 'STANDARD' : 'RESALE');
-    const RESERVED_TAGS = new Set(['STANDARD', 'RESALE', 'GA_STANDARD', 'GA_RESALE']);
     // Prefer specific inventory tags (e.g. "RESALE BROKER") over the generic base.
     // Tags are emitted uppercased; fall back to the base tag when none are present.
     const extraTags = (inventory?.tags || '')
@@ -1070,9 +1085,7 @@ async function processBatch(batch: ConsecutiveGroupDocument[]): Promise<CsvRow[]
       row: inventory?.row || "",
       seats: seatsString,
       barcodes: inventory?.barcodes || "",
-      internal_notes: ALL_TEAMS_LOWER.some(team => (doc.event_name || "").toLowerCase().includes(team))
-        ? "-tnow -tmplus -geek"
-        : "-tnow -tmplus",
+      internal_notes: internalNotesFor(doc.event_name || ""),
       public_notes: publicNotes,
       tags,
       list_price: Number(adjustedListPrice.toFixed(2)),

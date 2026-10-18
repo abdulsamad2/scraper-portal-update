@@ -87,6 +87,31 @@ const schedulerSettingsSchema = new mongoose.Schema({
     type: Boolean,
     default: false
   },
+  // The CSV run lock (lib/csvRunLock.ts). Held in Mongo, not memory, because
+  // every PM2 worker runs its own scheduler interval and only one generation
+  // may run at a time across all of them.
+  csvRun: {
+    running: { type: Boolean, default: false },
+    token: { type: String, default: null },
+    source: { type: String, default: null },
+    startedAt: { type: Date, default: null },
+    heartbeatAt: { type: Date, default: null },
+    lastScheduledStartAt: { type: Date, default: null },
+  },
+  // The most recent finished runs, newest last, for the average shown on the
+  // Export CSV page. Capped by the $slice in lib/csvRunLock.ts.
+  csvRunHistory: [{
+    _id: false,
+    source: String,
+    status: { type: String, enum: ['success', 'failed', 'empty'] },
+    startedAt: Date,
+    finishedAt: Date,
+    durationMs: Number,
+    generationMs: Number,
+    uploadMs: Number,
+    recordCount: Number,
+    error: String,
+  }],
   createdAt: {
     type: Date,
     default: Date.now

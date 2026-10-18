@@ -4,6 +4,7 @@ import React, { useState, useEffect, useRef, useCallback } from 'react';
 import moment from 'moment';
 import { Download, Upload, Settings, BarChart3, Clock, Trash2, AlertTriangle, Play, Square, RefreshCw, Eye, Zap, Shield, ChevronDown, CheckCircle2, XCircle, Timer, Layers } from 'lucide-react';
 import { deleteStaleInventory } from '../../../actions/seatActions';
+import CsvRunStats from './CsvRunStats';
 
 // Simple toast notification function
 const showMessage = (text: string, type: 'success' | 'error' | 'info' = 'info') => {
@@ -848,6 +849,9 @@ const ExportCsvPage: React.FC = () => {
           </div>
         </div>
       </div>
+
+      {/* Average generation time + the run in progress, across all workers */}
+      <CsvRunStats />
 
       {/* Last run info bar */}
       {performanceMetrics?.lastRunAt && (

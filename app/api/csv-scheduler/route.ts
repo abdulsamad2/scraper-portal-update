@@ -9,6 +9,7 @@ import { generateInventoryCsv, uploadCsvToSyncService } from '@/actions/csvActio
 import { createErrorLog } from '@/actions/errorLogActions';
 import { NextRequest, NextResponse } from 'next/server';
 import { requireFeatureFlag } from '@/lib/featureFlags';
+import { startCsvRun, getCsvRunSummary, CSV_RUN_SOURCE_LABELS, type CsvRunStats } from '@/lib/csvRunLock';
 
 // Scheduler metrics for monitoring
 interface SchedulerMetrics {
@@ -118,17 +119,42 @@ async function startScheduler(intervalMinutes: number, uploadToSync: boolean, ev
   
   const scheduledTask = async () => {
     const csvSt = getCsvState();
-    // Prevent overlapping runs
+    // Fast path: this worker's own previous run is still going.
     if (csvSt.running) {
       console.log('CSV scheduler: previous run still in progress, skipping...');
       return;
     }
+
+    // The real guard, shared by every PM2 worker: one CSV generation at a time,
+    // whether it was started by a scheduler, a manual upload or a download. And
+    // at most one scheduled run per period — every worker's interval fires once
+    // per period, so the gap stops the others repeating a run that just happened.
+    let lock;
+    try {
+      lock = await startCsvRun('scheduler', { minGapMs: Math.max(intervalMs * 0.9, intervalMs - 60_000) });
+    } catch (error) {
+      console.error('CSV scheduler: could not take the run lock, skipping this tick:', error);
+      return;
+    }
+    if ('busy' in lock) {
+      console.log(
+        `CSV scheduler: a ${CSV_RUN_SOURCE_LABELS[lock.busy.source] || lock.busy.source} started at ` +
+        `${new Date(lock.busy.startedAt).toISOString()} is still running — skipping this tick`,
+      );
+      return;
+    }
+    if ('tooSoon' in lock) {
+      // Another worker already ran this period's scheduled export.
+      return;
+    }
+    const run = lock.run;
     csvSt.running = true;
     
     const startTime = Date.now();
     const timestamp = new Date().toISOString();
     let generationTime = 0;
     let uploadTime = 0;
+    let runStats: CsvRunStats = { status: 'failed' };
     
     console.log(`[${timestamp}] 🚀 Starting scheduled CSV generation...`);
     
@@ -174,6 +200,13 @@ async function startScheduler(intervalMinutes: number, uploadToSync: boolean, ev
           const uploadResult = await uploadCsvToSyncService(result.csv);
           uploadTime = Date.now() - uploadStart;
 
+          runStats = {
+            status: uploadResult.success ? 'success' : 'failed',
+            generationMs: generationTime,
+            uploadMs: uploadTime,
+            recordCount: result.recordCount,
+            ...(uploadResult.success ? {} : { error: uploadResult.message }),
+          };
           if (uploadResult.success) {
             console.log(
               `[${timestamp}] ☁️  [upload] done — sync accepted ${csvSizeMb} MB in ${(uploadTime / 1000).toFixed(1)}s` +
@@ -199,6 +232,7 @@ async function startScheduler(intervalMinutes: number, uploadToSync: boolean, ev
         } else {
           console.log(`[${timestamp}] ⏭️  [upload] skipped — uploadToSync is disabled in scheduler settings`);
           schedulerMetrics.successfulRuns++;
+          runStats = { status: 'success', generationMs: generationTime, recordCount: result.recordCount };
         }
         
         // Update performance metrics
@@ -216,6 +250,7 @@ async function startScheduler(intervalMinutes: number, uploadToSync: boolean, ev
         console.warn(`[${timestamp}] ⚠️  [generate] done in ${(generationTime / 1000).toFixed(1)}s but produced 0 records — ${msg}`);
         schedulerMetrics.failedRuns++;
         schedulerMetrics.lastError = msg;
+        runStats = { status: 'empty', generationMs: generationTime, recordCount: 0, error: msg };
         await createErrorLog({
           eventUrl: 'CSV_SCHEDULER_GENERATION',
           errorType: 'DATABASE_ERROR',
@@ -224,6 +259,7 @@ async function startScheduler(intervalMinutes: number, uploadToSync: boolean, ev
         });
       } else {
         console.error(`[${timestamp}] ❌ [generate] failed after ${(generationTime / 1000).toFixed(1)}s:`, result.message);
+        runStats = { status: 'failed', generationMs: generationTime, error: result.message };
         schedulerMetrics.failedRuns++;
         schedulerMetrics.lastError = result.message;
 
@@ -241,6 +277,7 @@ async function startScheduler(intervalMinutes: number, uploadToSync: boolean, ev
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : 'Unknown error';
       console.error(`[${timestamp}] ❌ Scheduled task failed:`, errorMessage);
+      runStats = { status: 'failed', generationMs: generationTime || undefined, error: errorMessage };
       schedulerMetrics.failedRuns++;
       schedulerMetrics.lastError = errorMessage;
       
@@ -257,6 +294,7 @@ async function startScheduler(intervalMinutes: number, uploadToSync: boolean, ev
       });
     } finally {
       getCsvState().running = false;
+      await run.finish(runStats);
     }
   };
   
@@ -290,6 +328,8 @@ interface SchedulerResponse {
     minSeatFilterMode: 'row' | 'section';
     dominatedListingsEnabled: boolean;
   };
+  /** The run in progress (any worker, any source) and averages over recent runs. */
+  csvRuns?: Awaited<ReturnType<typeof getCsvRunSummary>>;
   metrics?: {
     totalRuns: number;
     successfulRuns: number;
@@ -332,7 +372,8 @@ export async function GET(request: Request) {
         minSeatFilter: settings.minSeatFilter ?? 0,
         minSeatFilterMode: settings.minSeatFilterMode ?? 'section',
         dominatedListingsEnabled: settings.dominatedListingsEnabled ?? false,
-      }
+      },
+      csvRuns: await getCsvRunSummary().catch(() => undefined),
     };
 
     if (includeMetrics) {
