@@ -369,6 +369,11 @@ const FRAGMENT_TIMEZONE_MAP: Record<string, string> = {
 // Process-level cache: venue (lowercase) → timezone | 'NONE'
 const _memoryCache = new Map<string, string>();
 
+// Failed lookups are retried after this long: a geocoder rate limit or outage
+// looks the same as an unknown venue, so it must not stick until a restart.
+const FAILED_LOOKUP_TTL_MS = 15 * 60_000;
+const _failedLookups = new Map<string, number>();
+
 // Rate limiter for Nominatim (max 1 req per 1.1s)
 let _lastGeocodedAt = 0;
 async function rateLimitedDelay(): Promise<void> {
@@ -498,6 +503,8 @@ export async function detectTimezoneFromVenueAsync(venue: string): Promise<strin
   // ── Layer 1: In-memory cache ──
   const memCached = _memoryCache.get(cacheKey);
   if (memCached) return memCached === 'NONE' ? null : memCached;
+  const failedAt = _failedLookups.get(cacheKey);
+  if (failedAt !== undefined && Date.now() - failedAt < FAILED_LOOKUP_TTL_MS) return null;
 
   // ── Layer 2: MongoDB persistent cache ──
   try {
@@ -553,7 +560,7 @@ export async function detectTimezoneFromVenueAsync(venue: string): Promise<strin
   }
 
   // All failed
-  _memoryCache.set(cacheKey, 'NONE');
+  _failedLookups.set(cacheKey, Date.now());
   console.warn(`Timezone auto-detect: Could not determine timezone from venue "${venue}" (all methods failed)`);
   return null;
 }
@@ -790,10 +797,11 @@ function reverifyInBackground(venue: string, cacheKey: string, currentTz: string
 export async function shouldStopEventAsync(
   eventDateTime: Date,
   venue: string,
-  stopBeforeMinutes: number
-): Promise<{ shouldStop: boolean; timezone: string; localNow: Date; cutoff: Date } | null> {
-  const timezone = await detectTimezoneFromVenueAsync(venue);
-  if (!timezone) return null;
+  stopBeforeMinutes: number,
+  fallbackTimezone: string
+): Promise<{ shouldStop: boolean; timezone: string; usedFallback: boolean; localNow: Date; cutoff: Date }> {
+  const detected = await detectTimezoneFromVenueAsync(venue);
+  const timezone = detected || fallbackTimezone;
 
   const nowInEventTz = getCurrentTimeInTimezone(timezone);
   const cutoffTime = new Date(nowInEventTz.getTime() + stopBeforeMinutes * 60 * 1000);
@@ -801,6 +809,7 @@ export async function shouldStopEventAsync(
   return {
     shouldStop: eventDateTime.getTime() <= cutoffTime.getTime(),
     timezone,
+    usedFallback: !detected,
     localNow: nowInEventTz,
     cutoff: cutoffTime,
   };

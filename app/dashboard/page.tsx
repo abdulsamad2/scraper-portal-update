@@ -109,7 +109,7 @@ interface AutoDeleteInfo {
   events: AutoDeleteEvent[];
   count: number;
   totalEvents: number;
-  skippedCount?: number;
+  fallbackCount?: number;
   loading: boolean;
 }
 
@@ -229,7 +229,7 @@ export default function DashboardPage() {
           getAutoDeletePreview(),
         ]);
 
-        const previewData = preview as { events?: AutoDeleteEvent[]; count?: number; totalEvents?: number; skippedCount?: number };
+        const previewData = preview as { events?: AutoDeleteEvent[]; count?: number; totalEvents?: number; fallbackCount?: number };
         setAutoDeleteInfo({
           isEnabled: settings?.isEnabled || false,
           stopBeforeMinutes: settings?.stopBeforeMinutes || 120,
@@ -239,7 +239,7 @@ export default function DashboardPage() {
           events: previewData?.events || [],
           count: previewData?.count || 0,
           totalEvents: previewData?.totalEvents || 0,
-          skippedCount: previewData?.skippedCount || 0,
+          fallbackCount: previewData?.fallbackCount || 0,
           loading: false,
         });
       } catch (err) {
@@ -1211,11 +1211,11 @@ export default function DashboardPage() {
                 </button>
               )}
 
-              {/* Skipped events warning */}
-              {(autoDeleteInfo.skippedCount ?? 0) > 0 && (
+              {/* Fallback timezone warning */}
+              {(autoDeleteInfo.fallbackCount ?? 0) > 0 && (
                 <div className="mt-3 text-xs text-orange-600 flex items-center">
                   <AlertTriangle className="w-3 h-3 mr-1" />
-                  {autoDeleteInfo.skippedCount} event{autoDeleteInfo.skippedCount !== 1 ? 's' : ''} skipped — timezone could not be detected from venue
+                  {autoDeleteInfo.fallbackCount} event{autoDeleteInfo.fallbackCount !== 1 ? 's' : ''} using Eastern Time fallback — timezone could not be detected from venue
                 </div>
               )}
             </div>

@@ -26,7 +26,11 @@ import { ConsecutiveGroup } from '@/models/seatModel';
 import { SeatDrop } from '@/models/seatDropModel';
 import { deleteConsecutiveGroupsByEventIds } from './seatActions';
 import { createErrorLog } from './errorLogActions';
-import { shouldStopEvent, shouldStopEventAsync, detectTimezoneFromVenue, detectTimezoneFromVenueAsync, getTimezoneAbbr, getCurrentTimeInTimezone } from '@/lib/timezone';
+import { shouldStopEvent, shouldStopEventAsync, detectTimezoneFromVenue, getTimezoneAbbr, getCurrentTimeInTimezone } from '@/lib/timezone';
+
+// When a venue's timezone is unknown, stop on Eastern rather than not at all.
+// shortcut: stops up to 3h early in the US but late east of Eastern (Halifax, Puerto Rico, Europe); store a timezone per event if those are ever listed.
+const FALLBACK_TIMEZONE = 'America/New_York';
 import { ensureTimeSynced, getTimeSyncStatus, getAccurateNow } from '@/lib/timeSync';
 import { AutoDeleteSettings } from '@/models/autoDeleteModel';
 
@@ -114,31 +118,28 @@ export async function deleteExpiredEvents(stopBeforeMinutes: number = 120, lowSe
 
     // Check each event against its venue's timezone (async — with live API fallback)
     const eventsToDelete = [];
-    const skippedEvents = [];
+    const fallbackEvents = [];
     for (const event of allEvents) {
       const venue = event.Venue || '';
       // Use async version for live API fallback covering all US cities
-      const result = await shouldStopEventAsync(event.Event_DateTime, venue, stopBeforeMinutes);
+      const result = await shouldStopEventAsync(event.Event_DateTime, venue, stopBeforeMinutes, FALLBACK_TIMEZONE);
       
-      if (!result) {
-        // Timezone could not be detected from venue — skip this event
-        skippedEvents.push(event);
-        continue;
-      }
+      if (result.usedFallback) fallbackEvents.push(event);
       
       if (result.shouldStop) {
         eventsToDelete.push({
           event,
           timezone: result.timezone,
+          usedFallback: result.usedFallback,
           localNow: result.localNow,
           cutoff: result.cutoff,
         });
       }
     }
 
-    if (skippedEvents.length > 0) {
-      console.warn(`Auto-delete: Skipped ${skippedEvents.length} events — timezone could not be detected from venue:`);
-      for (const e of skippedEvents) {
+    if (fallbackEvents.length > 0) {
+      console.warn(`Auto-delete: ${fallbackEvents.length} events using ${FALLBACK_TIMEZONE} fallback — timezone could not be detected from venue:`);
+      for (const e of fallbackEvents) {
         console.warn(`  ⚠ ${e.Event_ID} | ${e.Event_Name} | Venue: "${e.Venue || '(empty)'}"`);
       }
     }
@@ -214,7 +215,7 @@ export async function deleteExpiredEvents(stopBeforeMinutes: number = 120, lowSe
         eventDateTime: e.event.Event_DateTime,
         deletedAt: nowAccurate,
         detectedTimezone: e.timezone,
-        timezoneAbbr: tz,
+        timezoneAbbr: e.usedFallback ? `${tz} (fallback)` : tz,
         localTimeAtDeletion: formatInTimezone(nowAccurate, e.timezone, tz),
         pktTimeAtDeletion: formatAsPKT(nowAccurate),
       };
@@ -400,27 +401,13 @@ export async function getExpiredEventsStats(stopBeforeMinutes: number = 120) {
 
     const eventsToDelete = [];
     const eventsSafe = [];
-    const eventsSkipped = [];
+    const eventsFallback = [];
 
     for (const event of allEvents) {
       const venue = event.Venue || '';
       // Use async version for live API fallback covering all US cities
-      const tz = await detectTimezoneFromVenueAsync(venue);
-      const result = tz ? await shouldStopEventAsync(event.Event_DateTime, venue, stopBeforeMinutes) : null;
-      
-      if (!result || !tz) {
-        // Timezone undetectable — show in preview as skipped
-        eventsSkipped.push({
-          id: event.Event_ID,
-          name: event.Event_Name,
-          dateTime: event.Event_DateTime,
-          venue: event.Venue,
-          isStopped: event.Skip_Scraping,
-          detectedTimezone: 'N/A',
-          localTimeNow: null,
-        });
-        continue;
-      }
+      const result = await shouldStopEventAsync(event.Event_DateTime, venue, stopBeforeMinutes, FALLBACK_TIMEZONE);
+      const tz = result.timezone;
 
       const localNow = getCurrentTimeInTimezone(tz);
       const tzAbbr = getTimezoneAbbr(tz);
@@ -432,12 +419,14 @@ export async function getExpiredEventsStats(stopBeforeMinutes: number = 120) {
         dateTime: event.Event_DateTime,
         venue: event.Venue,
         isStopped: event.Skip_Scraping,
-        detectedTimezone: tzAbbr,
+        detectedTimezone: result.usedFallback ? `${tzAbbr} (fallback)` : tzAbbr,
         detectedTimezoneIana: tz,
         localTimeNow: localNow.toISOString(),
         localTimeDisplay: formatInTimezone(accurateNow, tz, tzAbbr),
         pktTimeDisplay: formatAsPKT(accurateNow),
       };
+
+      if (result.usedFallback) eventsFallback.push(eventInfo);
 
       if (result.shouldStop) {
         eventsToDelete.push(eventInfo);
@@ -450,11 +439,11 @@ export async function getExpiredEventsStats(stopBeforeMinutes: number = 120) {
       success: true,
       count: eventsToDelete.length,
       totalEvents: allEvents.length,
-      skippedCount: eventsSkipped.length,
+      fallbackCount: eventsFallback.length,
       stopBeforeMinutes,
       events: eventsToDelete,
       safeEvents: eventsSafe,
-      skippedEvents: eventsSkipped,
+      fallbackEvents: eventsFallback,
     };
   } catch (error) {
     console.error('Error getting events stats for auto-delete:', error);

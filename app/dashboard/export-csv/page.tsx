@@ -65,9 +65,9 @@ interface EventPreview {
 interface AutoDeletePreview {
   count: number;
   totalEvents: number;
-  skippedCount?: number;
+  fallbackCount?: number;
   events: EventPreview[];
-  skippedEvents?: EventPreview[];
+  fallbackEvents?: EventPreview[];
   stopBeforeMinutes: number;
 }
 
@@ -1354,10 +1354,10 @@ const ExportCsvPage: React.FC = () => {
                   <span className="text-slate-500">Each event is checked against its venue&apos;s local timezone (auto-detected from venue/city/state).</span>
                   <br />
                   <span className="text-slate-500">Total events checked: <strong className="text-slate-700">{autoDeletePreview.totalEvents || '—'}</strong></span>
-                  {(autoDeletePreview.skippedCount ?? 0) > 0 && (
+                  {(autoDeletePreview.fallbackCount ?? 0) > 0 && (
                     <>
                       <br />
-                      <span className="text-amber-600 font-medium">{autoDeletePreview.skippedCount} events skipped — timezone could not be detected from venue</span>
+                      <span className="text-amber-600 font-medium">{autoDeletePreview.fallbackCount} events using Eastern Time fallback — timezone could not be detected from venue</span>
                     </>
                   )}
                 </p>
@@ -1429,20 +1429,20 @@ const ExportCsvPage: React.FC = () => {
                     </p>
                   </div>
 
-                  {(autoDeletePreview.skippedEvents?.length ?? 0) > 0 && (
+                  {(autoDeletePreview.fallbackEvents?.length ?? 0) > 0 && (
                     <div className="mt-4 p-4 bg-amber-50 border border-amber-200 rounded-xl">
                       <p className="text-amber-800 text-sm font-semibold mb-2">
-                        Events skipped (timezone not detected from venue):
+                        Events using Eastern Time fallback (timezone not detected from venue):
                       </p>
                       <div className="max-h-32 overflow-y-auto text-sm text-amber-700">
-                        {autoDeletePreview.skippedEvents!.map((e, i) => (
+                        {autoDeletePreview.fallbackEvents!.map((e, i) => (
                           <div key={i} className="py-1">
                             {e.id} — {e.name} — Venue: &quot;{e.venue || '(empty)'}&quot;
                           </div>
                         ))}
                       </div>
                       <p className="text-amber-600 text-xs mt-2">
-                        These events were NOT checked because their venue text does not contain a recognizable state, city, or venue name.
+                        Their venue text has no recognizable state, city, or venue name, so they stop on Eastern Time: up to 3 hours early for a West Coast event. Fix the venue text to use the real timezone.
                       </p>
                     </div>
                   )}
