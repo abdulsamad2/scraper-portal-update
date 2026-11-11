@@ -33,6 +33,8 @@ interface ExportSettings {
   minSeatFilter: number;
   minSeatFilterMode: 'row' | 'section';
   dominatedListingsEnabled: boolean;
+  dominatedListingsGoTicketsOnly: boolean;
+  goTicketsMaxListings: number;
   telechargeCsvEnabled: boolean;
   atgCsvEnabled: boolean;
   ticketscomCsvEnabled: boolean;
@@ -208,6 +210,8 @@ const ExportCsvPage: React.FC = () => {
     minSeatFilter: 0,
     minSeatFilterMode: 'section',
     dominatedListingsEnabled: false,
+    dominatedListingsGoTicketsOnly: false,
+    goTicketsMaxListings: 0,
     telechargeCsvEnabled: false,
     atgCsvEnabled: false,
     ticketscomCsvEnabled: false,
@@ -360,6 +364,8 @@ const ExportCsvPage: React.FC = () => {
             minSeatFilter: dbSettings.minSeatFilter ?? 0,
             minSeatFilterMode: dbSettings.minSeatFilterMode ?? 'section',
             dominatedListingsEnabled: dbSettings.dominatedListingsEnabled ?? false,
+            dominatedListingsGoTicketsOnly: dbSettings.dominatedListingsGoTicketsOnly ?? false,
+            goTicketsMaxListings: dbSettings.goTicketsMaxListings ?? 0,
             telechargeCsvEnabled: dbSettings.telechargeCsvEnabled ?? false,
             atgCsvEnabled: dbSettings.atgCsvEnabled ?? false,
             ticketscomCsvEnabled: dbSettings.ticketscomCsvEnabled ?? false,
@@ -774,6 +780,8 @@ const ExportCsvPage: React.FC = () => {
           minSeatFilter: settings.minSeatFilter,
           minSeatFilterMode: settings.minSeatFilterMode,
           dominatedListingsEnabled: settings.dominatedListingsEnabled,
+          dominatedListingsGoTicketsOnly: settings.dominatedListingsGoTicketsOnly,
+          goTicketsMaxListings: settings.goTicketsMaxListings,
           telechargeCsvEnabled: settings.telechargeCsvEnabled,
           atgCsvEnabled: settings.atgCsvEnabled,
           ticketscomCsvEnabled: settings.ticketscomCsvEnabled,
@@ -1086,6 +1094,36 @@ const ExportCsvPage: React.FC = () => {
                   Skip a listing when a row closer to the field is already on sale at or below its
                   per-seat price &mdash; anything a better seat matches or beats is dropped.
                   Applies to every event unless its exclusion rules say otherwise.
+                </p>
+                <fieldset className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-700">
+                  <legend className="sr-only">Dominated listings apply to</legend>
+                  <label className="inline-flex items-center gap-1.5">
+                    <input type="radio" name="dominated-target" checked={!settings.dominatedListingsGoTicketsOnly}
+                      onChange={() => setSettings(prev => ({ ...prev, dominatedListingsGoTicketsOnly: false }))} />
+                    All marketplaces (left out of the file)
+                  </label>
+                  <label className="inline-flex items-center gap-1.5">
+                    <input type="radio" name="dominated-target" checked={settings.dominatedListingsGoTicketsOnly}
+                      onChange={() => setSettings(prev => ({ ...prev, dominatedListingsGoTicketsOnly: true }))} />
+                    GoTickets only (noted <code>-go</code>)
+                  </label>
+                </fieldset>
+              </div>
+
+              {/* GoTickets listing cap */}
+              <div className="p-3 bg-sky-50/40 border border-sky-100 rounded-lg space-y-2">
+                <label htmlFor="go-tickets-cap" className="flex items-center gap-1.5 text-xs font-semibold text-slate-700">
+                  <Layers className="w-3.5 h-3.5 text-sky-500" aria-hidden="true" />
+                  GoTickets Max Listings
+                </label>
+                <input id="go-tickets-cap" type="number" min={0} step={1000} value={settings.goTicketsMaxListings}
+                  onChange={(e) => setSettings(prev => ({ ...prev, goTicketsMaxListings: Math.max(0, Math.floor(Number(e.target.value) || 0)) }))}
+                  className="w-full px-3 py-2 border border-sky-200 rounded-lg text-sm bg-white focus:outline-none focus:ring-2 focus:ring-sky-400 focus:border-transparent" />
+                <p className="text-[11px] text-sky-600/80">
+                  Listings past this number stay in the file for every other marketplace but get the
+                  internal note <code>-go</code>, so GoTickets skips them. The soonest events keep their
+                  GoTickets spot first. Counts only listings GoTickets still gets, after Dominated
+                  Listings and Min Seats. 0 = no cap.
                 </p>
               </div>
 

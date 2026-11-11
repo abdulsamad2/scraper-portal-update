@@ -290,6 +290,8 @@ interface SchedulerResponse {
     minSeatFilter: number;
     minSeatFilterMode: 'row' | 'section';
     dominatedListingsEnabled: boolean;
+    dominatedListingsGoTicketsOnly: boolean;
+    goTicketsMaxListings: number;
     telechargeCsvEnabled: boolean;
     atgCsvEnabled: boolean;
     ticketscomCsvEnabled: boolean;
@@ -338,6 +340,8 @@ export async function GET(request: Request) {
         minSeatFilter: settings.minSeatFilter ?? 0,
         minSeatFilterMode: settings.minSeatFilterMode ?? 'section',
         dominatedListingsEnabled: settings.dominatedListingsEnabled ?? false,
+        dominatedListingsGoTicketsOnly: settings.dominatedListingsGoTicketsOnly ?? false,
+        goTicketsMaxListings: settings.goTicketsMaxListings ?? 0,
         telechargeCsvEnabled: settings.telechargeCsvEnabled ?? false,
         atgCsvEnabled: settings.atgCsvEnabled ?? false,
         ticketscomCsvEnabled: settings.ticketscomCsvEnabled ?? false,
@@ -470,6 +474,8 @@ export async function POST(req: NextRequest) {
         minSeatFilter?: number;
         minSeatFilterMode?: 'row' | 'section';
         dominatedListingsEnabled?: boolean;
+        dominatedListingsGoTicketsOnly?: boolean;
+        goTicketsMaxListings?: number;
         telechargeCsvEnabled?: boolean;
         atgCsvEnabled?: boolean;
         ticketscomCsvEnabled?: boolean;
@@ -484,6 +490,10 @@ export async function POST(req: NextRequest) {
       if (typeof body.minSeatFilter === 'number') updates.minSeatFilter = Math.min(Math.max(body.minSeatFilter, 0), 100);
       if (body.minSeatFilterMode === 'row' || body.minSeatFilterMode === 'section') updates.minSeatFilterMode = body.minSeatFilterMode;
       if (typeof body.dominatedListingsEnabled === 'boolean') updates.dominatedListingsEnabled = body.dominatedListingsEnabled;
+      if (typeof body.dominatedListingsGoTicketsOnly === 'boolean') updates.dominatedListingsGoTicketsOnly = body.dominatedListingsGoTicketsOnly;
+      if (typeof body.goTicketsMaxListings === 'number' && Number.isFinite(body.goTicketsMaxListings)) {
+        updates.goTicketsMaxListings = Math.max(0, Math.floor(body.goTicketsMaxListings));
+      }
       if (typeof body.telechargeCsvEnabled === 'boolean') updates.telechargeCsvEnabled = body.telechargeCsvEnabled;
       if (typeof body.atgCsvEnabled === 'boolean') updates.atgCsvEnabled = body.atgCsvEnabled;
       if (typeof body.ticketscomCsvEnabled === 'boolean') updates.ticketscomCsvEnabled = body.ticketscomCsvEnabled;

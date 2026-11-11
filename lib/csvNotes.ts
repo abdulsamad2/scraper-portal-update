@@ -92,3 +92,35 @@ export function applyCsvNoteRules(defaults: readonly string[], rules: CsvNoteRul
   for (const n of rules.add) if (!includesNote(out, n)) out.push(n);
   return out.join(' ');
 }
+
+/** The internal note that keeps a listing off GoTickets. */
+export const GO_TICKETS_NOTE = '-go';
+
+/** Keeps one listing off GoTickets. Mutates `row`; does nothing if it already carries the note. */
+export function addGoTicketsNote(row: { internal_notes?: string }): void {
+  const notes = row.internal_notes || '';
+  if (!hasGoTicketsNote(row)) row.internal_notes = notes ? `${notes} ${GO_TICKETS_NOTE}` : GO_TICKETS_NOTE;
+}
+
+export function hasGoTicketsNote(row: { internal_notes?: string }): boolean {
+  return includesNote((row.internal_notes || '').split(' '), GO_TICKETS_NOTE);
+}
+
+/**
+ * GoTickets takes at most `cap` listings. Past the cap a listing still goes in
+ * the file — every other marketplace keeps it — but carries GO_TICKETS_NOTE.
+ * Only listings GoTickets would still get count toward the cap (one already
+ * noted -go, e.g. a dominated listing, does not use a spot). The soonest events
+ * keep their spots first. Runs after every other filter, so only what actually
+ * exports counts. Mutates `rows`; returns how many it noted. A cap of 0 is off.
+ */
+export function capGoTicketsListings<T extends { event_date: string; internal_notes?: string }>(rows: T[], cap: number): number {
+  if (!(cap > 0)) return 0;
+  const eligible = rows.filter(r => !hasGoTicketsNote(r));
+  if (eligible.length <= cap) return 0;
+  // No date sorts last; ties keep their file order (Array.prototype.sort is stable).
+  const when = (r: T) => r.event_date || '\uffff';
+  const order = [...eligible].sort((a, b) => when(a).localeCompare(when(b)));
+  for (const r of order.slice(cap)) addGoTicketsNote(r);
+  return eligible.length - cap;
+}

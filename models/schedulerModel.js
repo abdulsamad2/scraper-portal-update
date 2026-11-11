@@ -87,6 +87,19 @@ const schedulerSettingsSchema = new mongoose.Schema({
     type: Boolean,
     default: false
   },
+  // On: the dominated-listings rule keeps its listings in the file and only
+  // notes them "-go" (off GoTickets). Off: they are left out of the file.
+  dominatedListingsGoTicketsOnly: {
+    type: Boolean,
+    default: false
+  },
+  // GoTickets takes at most this many listings; the rest export with the
+  // "-go" internal note (lib/csvNotes.ts capGoTicketsListings). 0 = no cap.
+  goTicketsMaxListings: {
+    type: Number,
+    min: 0,
+    default: 0
+  },
   // Global switch for Telecharge: when off, Telecharge events and their
   // inventory are left out of every CSV export, scheduled or manual.
   telechargeCsvEnabled: {

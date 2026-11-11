@@ -57,7 +57,7 @@ import {
   type DominatedEventOverride,
 } from '@/lib/dominatedListings';
 import { calculateSplitConfiguration } from '@/lib/csvSplits';
-import { buildCsvNoteRules, applyCsvNoteRules, defaultInternalNotes, type CsvNoteRules } from '@/lib/csvNotes';
+import { buildCsvNoteRules, applyCsvNoteRules, defaultInternalNotes, capGoTicketsListings, addGoTicketsNote, type CsvNoteRules } from '@/lib/csvNotes';
 
 /**
  * ── Combining the three scrapers in one export ────────────────────────────────
@@ -530,8 +530,9 @@ async function loadDominatedListingsEvents(mappingIds: string[]): Promise<Set<st
 function applyDominatedListingsFilter(
   records: CsvRow[],
   enabledMappingIds: Set<string>,
-): { kept: CsvRow[]; dropped: number } {
-  if (enabledMappingIds.size === 0) return { kept: records, dropped: 0 };
+  goTicketsOnly = false,
+): { kept: CsvRow[]; dropped: number; notedGo: number } {
+  if (enabledMappingIds.size === 0) return { kept: records, dropped: 0, notedGo: 0 };
 
   const { kept, dropped } = partitionDominated(records, (r) =>
     enabledMappingIds.has(r.event_id)
@@ -550,7 +551,12 @@ function applyDominatedListingsFilter(
       : null,
   );
 
-  return { kept, dropped: dropped.length };
+  // GoTickets only: dominated listings stay in the file for every other marketplace.
+  if (goTicketsOnly) {
+    for (const r of dropped) addGoTicketsNote(r);
+    return { kept: kept.concat(dropped), dropped: 0, notedGo: dropped.length };
+  }
+  return { kept, dropped: dropped.length, notedGo: 0 };
 }
 
 /**
@@ -942,10 +948,10 @@ export async function generateInventoryCsv(eventUpdateFilterMinutes: number = 0)
       // so those count only the listings that actually reach the file.
       if (dominatedEvents.size > 0) {
         const beforeDominated = filteredRecords.length;
-        const result = applyDominatedListingsFilter(filteredRecords, dominatedEvents);
+        const result = applyDominatedListingsFilter(filteredRecords, dominatedEvents, schedulerSettings?.dominatedListingsGoTicketsOnly === true);
         filteredRecords = result.kept;
         excludedCount += result.dropped;
-        console.log(`[CSV] Dominated listings (${dominatedEvents.size} event(s)): removed ${result.dropped} of ${beforeDominated} listings`);
+        console.log(`[CSV] Dominated listings (${dominatedEvents.size} event(s)): removed ${result.dropped}, noted -go ${result.notedGo}, of ${beforeDominated} listings`);
       }
 
       // Section-mode min-seat: totals are summed across the post-exclusion
@@ -957,6 +963,9 @@ export async function generateInventoryCsv(eventUpdateFilterMinutes: number = 0)
         excludedCount += result.dropped;
         console.log(`[CSV] Min seat filter [section] (<= ${minSeatFilter}): removed ${result.dropped} listings`);
       }
+
+      const goMarked = capGoTicketsListings(filteredRecords, schedulerSettings?.goTicketsMaxListings ?? 0);
+      if (goMarked) console.log(`[CSV] GoTickets cap (${schedulerSettings.goTicketsMaxListings}): ${goMarked} listings noted -go`);
 
       console.log(`[CSV] Done: ${filteredRecords.length} kept / ${producedCount} produced / ${excludedCount} excluded (${quarantinedCount} withheld as unmatured drops) (processed ${processedCount} docs in ${Date.now() - startTime}ms)`);
 
@@ -1364,10 +1373,19 @@ export async function* generateInventoryCsvStream(
     let dominatedDropped = 0;
     let sectionMinSeatDropped = 0;
 
+    // With a GoTickets cap, rows are held to the end: which ones get -go
+    // depends on the whole file.
+    const goCap: number = schedulerSettings?.goTicketsMaxListings ?? 0;
+    const goHeld: CsvRow[] = [];
+    const emit = (rows: CsvRow[]): string | null => {
+      if (goCap > 0) { goHeld.push(...rows); return null; }
+      return recordsToCsvChunk(rows) + '\n';
+    };
+
     const flushDeferred = (rows: CsvRow[]): string | null => {
       let kept = rows;
       if (dominatedEvents.size > 0) {
-        const result = applyDominatedListingsFilter(kept, dominatedEvents);
+        const result = applyDominatedListingsFilter(kept, dominatedEvents, schedulerSettings?.dominatedListingsGoTicketsOnly === true);
         kept = result.kept;
         totalExcluded += result.dropped;
         dominatedDropped += result.dropped;
@@ -1380,7 +1398,7 @@ export async function* generateInventoryCsvStream(
       }
       if (kept.length === 0) return null;
       totalRecords += kept.length;
-      return recordsToCsvChunk(kept) + '\n';
+      return emit(kept);
     };
 
     const CHUNK_SIZE = 10000;
@@ -1463,7 +1481,8 @@ export async function* generateInventoryCsvStream(
 
           if (filtered.length > 0) {
             totalRecords += filtered.length;
-            yield { type: 'data', text: recordsToCsvChunk(filtered) + '\n' };
+            const text = emit(filtered);
+            if (text) yield { type: 'data', text };
           }
         }
       }
@@ -1494,6 +1513,14 @@ export async function* generateInventoryCsvStream(
     }
     if (sectionMinSeat) {
       console.log(`[CSV Stream] Min seat filter [section] (<= ${minSeatFilter}): removed ${sectionMinSeatDropped} listings`);
+    }
+
+    if (goHeld.length > 0) {
+      const goMarked = capGoTicketsListings(goHeld, goCap);
+      if (goMarked) console.log(`[CSV Stream] GoTickets cap (${goCap}): ${goMarked} listings noted -go`);
+      for (let i = 0; i < goHeld.length; i += CHUNK_SIZE) {
+        yield { type: 'data', text: recordsToCsvChunk(goHeld.slice(i, i + CHUNK_SIZE)) + '\n' };
+      }
     }
 
     const duration = Date.now() - startTime;
@@ -1710,6 +1737,8 @@ export async function updateSchedulerSettings(updates: {
   minSeatFilter?: number;
   minSeatFilterMode?: 'row' | 'section';
   dominatedListingsEnabled?: boolean;
+  dominatedListingsGoTicketsOnly?: boolean;
+  goTicketsMaxListings?: number;
   telechargeCsvEnabled?: boolean;
   atgCsvEnabled?: boolean;
   ticketscomCsvEnabled?: boolean;
