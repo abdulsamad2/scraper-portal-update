@@ -49,14 +49,16 @@ const HAIRLINE = '#e3e7ed';
 interface Machine {
   machineId: string; jars: number; healthy: number; free: number;
   newestMintedAt: string | null; idleMinutes: number | null; minting: boolean; idle: boolean;
+  behind: boolean; rate: number;
 }
 
+interface Point { min: number; hold: number; expected: number; staleHold: number; staleExpected: number }
 interface Outlook {
   outlook: 'short' | 'falling' | 'depends' | 'secure';
   runwayMin: number | null; shortInMin: number | null; horizonMin: number; needed: number;
-  mintsLastHour: number; retiredLastHour: number; expiringNextHour: number;
-  settle: number; lifeMin: number | null;
-  points: { min: number; hold: number; expected: number }[];
+  events: number; mintRate: number; lifeMin: number; retiredLastHour: number; settle: number;
+  staleInMin: number | null; staleIfStopMin: number | null; staleBelow: number;
+  stalePeak: number; points: Point[];
 }
 
 export default async function CoveragePage() {
@@ -73,7 +75,9 @@ export default async function CoveragePage() {
   const canCover: number = cap.eventsSupported;
   const have: number = cap.jarsAvailable;
   const needed: number = cap.jarsNeeded;
-  const surplus: number = cap.surplus;
+  // Extra is counted above need PLUS the reserve we always keep, so 0 means "safe, just".
+  const reserve: number = cap.reserve;
+  const surplus: number = have - cap.jarsTarget;
   const inUse: number = cap.jarsInUse;
 
   const fc = health.forecast as Outlook;
@@ -82,17 +86,17 @@ export default async function CoveragePage() {
   // Outcome first, then what is coming, then margin. Events not updating is the failure
   // this page exists to catch, so it outranks any amount of spare capacity.
   const status: StatusKey =
-    cap.state === 'short' || staleAlarm ? 'critical'
-    : fc.outlook === 'falling' || cap.state === 'exact' ? 'serious'
+    cap.state === 'short' || staleAlarm || fc.staleInMin === 0 ? 'critical'
+    : fc.outlook === 'falling' || fc.staleInMin != null || cap.state === 'exact' ? 'serious'
     : cap.state === 'thin' || (fc.outlook === 'depends' && fc.settle - fc.needed <= cap.config.surplusThinAt) ? 'warning'
     : 'good';
 
   const pillLabel =
     status === 'critical' ? 'Action needed'
-    : fc.outlook === 'falling' ? 'Running short soon'
-    : status === 'serious' ? 'At the limit'
-    : status === 'warning' ? 'Low margin'
-    : 'Healthy';
+    : fc.outlook === 'falling' || fc.staleInMin != null ? 'Trouble ahead'
+    : status === 'serious' ? 'No room to spare'
+    : status === 'warning' ? 'Running tight'
+    : 'All good';
 
   const machines: Machine[] = pool.machines ?? [];
   const offline = machines.filter((m) => !m.minting);
@@ -112,30 +116,51 @@ export default async function CoveragePage() {
           message={health.next}
         />
 
-        <Next status={status} fc={fc} spent={cap.jarsSpent} />
-
         <Figures
           items={[
-            { label: 'Usable units', value: have.toLocaleString() },
-            { label: 'Units needed', value: needed.toLocaleString() },
-            { label: 'Spare', value: `${surplus > 0 ? '+' : ''}${surplus}`, tone: STATUS[status].fg },
-            { label: 'In use now', value: inUse.toLocaleString() },
-            { label: 'Sustained at this rate', value: fc.settle.toLocaleString() },
+            { label: 'We have', value: have.toLocaleString(), hint: 'working units' },
+            {
+              label: 'We need',
+              value: cap.jarsTarget.toLocaleString(),
+              hint: `${needed} for ${activeEvents.toLocaleString()} events + ${reserve} kept in reserve`,
+            },
+            {
+              label: surplus < 0 ? 'Missing' : 'Extra',
+              value: Math.abs(surplus).toLocaleString(),
+              hint: surplus >= 0 ? 'above the safe level' : have >= needed ? 'eating into the reserve' : 'more needed',
+              tone: STATUS[status].fg,
+            },
+            {
+              label: 'Being used',
+              value: `${inUse.toLocaleString()} of ${have.toLocaleString()}`,
+              hint: `by ${cap.scrapersWorking.toLocaleString()} scraper${cap.scrapersWorking === 1 ? '' : 's'}`,
+            },
+            {
+              label: 'Lasts for',
+              value: fc.staleIfStopMin == null ? `${Math.round(fc.horizonMin / 60)}h+` : shortSpan(fc.staleIfStopMin),
+              hint: 'if every worker stopped now',
+            },
+            {
+              label: 'Trouble below',
+              value: fc.staleBelow.toLocaleString(),
+              hint: 'units — events stop updating',
+            },
+            {
+              label: 'Each event updates',
+              value: health.refreshEveryMin == null ? '—' : `${health.refreshEveryMin} min`,
+              hint: `goal: every ${health.refreshTargetMin} min`,
+              tone: (health.refreshEveryMin ?? 0) > health.refreshTargetMin * 1.2 ? STATUS.warning.fg : undefined,
+            },
             {
               label: 'Not updating',
               value: health.stale.staleCount.toLocaleString(),
+              hint: `silent for ${health.stale.afterMinutes}+ min`,
               tone: staleAlarm ? STATUS.critical.fg : undefined,
             },
           ]}
         />
 
-        <p className="text-[13px] leading-relaxed -mt-3 px-1" style={{ color: MUTED }}>
-          {cap.scrapersWorking.toLocaleString()} scraper{cap.scrapersWorking === 1 ? ' is' : 's are'} holding
-          the {inUse.toLocaleString()} unit{inUse === 1 ? '' : 's'} in use.{' '}
-          {cap.jarsFree === 0
-            ? 'None are idle: every new unit is taken as soon as it arrives, so more units would mean faster updates.'
-            : `${cap.jarsFree.toLocaleString()} more ${cap.jarsFree === 1 ? 'is' : 'are'} idle and ready for a scraper to pick up.`}
-        </p>
+        <Next status={status} fc={fc} staleNext={health.staleNext} why={health.why} />
 
         {health.stale.staleCount > 0 && (
           <Note status={staleAlarm ? 'critical' : 'warning'}>
@@ -291,7 +316,7 @@ function Headroom({
           {demand.toLocaleString()}
         </span>
         <span className="text-base" style={{ color: MUTED }}>
-          events live, out of {capacity.toLocaleString()} we can handle
+          events to keep updated — we can handle {capacity.toLocaleString()}
         </span>
       </div>
 
@@ -311,12 +336,12 @@ function Headroom({
         <div className="flex justify-between gap-4 mt-2.5 text-[13px]" style={{ color: MUTED }}>
           <span>
             {over
-              ? `${(demand - capacity).toLocaleString()} events beyond what we can handle`
-              : `${Math.round(100 - used)}% headroom`}
+              ? `${(demand - capacity).toLocaleString()} more events than we can handle`
+              : `${Math.round(100 - used)}% of our capacity is still free`}
           </span>
           {!over && (
             <span className="text-right">
-              room for {(capacity - demand).toLocaleString()} more
+              could take {(capacity - demand).toLocaleString()} more events
             </span>
           )}
         </div>
@@ -338,56 +363,92 @@ function Headroom({
 /* ------------------------------ what happens next ------------------------------ */
 
 /**
- * Usable units over the coming hours against the number needed.
- *
- * Two lines because they carry different certainty: what we hold if nothing new arrives is
- * a fact read off each unit's expiry; the expected line adds the last hour's arrivals and
- * is only as good as that hour. The gap between them is how much we lean on new arrivals.
+ * The next few hours, as two pictures on one time axis: how many units we will have, and
+ * how many events stop updating as a result. Each shows the likely course (workers carry
+ * on as they are) against the worst case (every worker stops now), because one is a
+ * forecast and the other is a fact read off each unit's expiry.
  */
-function Next({ status, fc, spent }: { status: StatusKey; fc: Outlook; spent: number }) {
-  const W = 600, H = 120;
-  const top = Math.max(fc.needed, ...fc.points.map((p) => Math.max(p.hold, p.expected))) + 1;
-  const x = (min: number) => (min / fc.horizonMin) * W;
-  const y = (v: number) => H - (v / top) * H;
-  const path = (key: 'hold' | 'expected') =>
-    fc.points.map((p, i) => `${i ? 'L' : 'M'}${x(p.min).toFixed(1)},${y(p[key]).toFixed(1)}`).join(' ');
+function Next({
+  status, fc, staleNext, why,
+}: {
+  status: StatusKey; fc: Outlook; staleNext: string; why: string[];
+}) {
   const hours = Array.from({ length: Math.floor(fc.horizonMin / 60) + 1 }, (_, h) => h);
-  const end = fc.points[fc.points.length - 1];
-
+  const color = STATUS[status].bar;
   return (
     <section
       className="rounded-2xl bg-white p-6"
       style={{ boxShadow: `0 1px 2px rgba(16,20,24,.04), inset 0 0 0 1px ${HAIRLINE}` }}
     >
       <h2 className="text-[15px] font-semibold" style={{ color: INK }}>What happens next</h2>
-      <p className="text-[13px] mt-1 leading-relaxed" style={{ color: MUTED }}>
-        Usable units over the next {Math.round(fc.horizonMin / 60)} hours. In the last hour{' '}
-        {fc.mintsLastHour} arrived and {fc.retiredLastHour} were retired after being refused
-        {fc.lifeMin != null && <>; a new unit typically lasts {friendlySpan(fc.lifeMin)}</>}
-        {spent > 0 && <>; {spent} more can no longer be moved to a new address and are not counted</>}.
-      </p>
+      <p className="text-sm mt-1.5 leading-relaxed max-w-prose" style={{ color: '#2b3138' }}>{staleNext}</p>
 
-      <svg
-        viewBox={`0 0 ${W} ${H}`}
-        className="w-full mt-5 overflow-visible"
-        role="img"
-        aria-label={`Expected usable units fall from ${fc.points[0].expected} to ${end.expected} over ${Math.round(fc.horizonMin / 60)} hours; ${end.hold} remain if none arrive; ${fc.needed} needed.`}
-      >
-        <line x1={0} x2={W} y1={y(fc.needed)} y2={y(fc.needed)} stroke={STATUS.critical.bar} strokeWidth={1.5} strokeDasharray="2 4" />
-        <path d={path('hold')} fill="none" stroke={MUTED} strokeWidth={1.5} strokeDasharray="5 4" />
-        <path d={path('expected')} fill="none" stroke={STATUS[status].bar} strokeWidth={2.5} strokeLinejoin="round" />
-      </svg>
+      {why.length > 0 && (
+        <ul className="mt-3 space-y-1.5 text-[13px] leading-relaxed" style={{ color: MUTED }}>
+          {why.map((w) => (
+            <li key={w} className="flex gap-2"><span aria-hidden>•</span><span>{w}</span></li>
+          ))}
+        </ul>
+      )}
+
+      <Chart
+        title="Units we will have"
+        points={fc.points} horizonMin={fc.horizonMin} color={color}
+        likely="expected" worst="hold" mark={fc.needed} markLabel={`safe level ${fc.needed}`}
+        summary={`Likely ${fc.points[0].expected} now and ${fc.settle} in ${Math.round(fc.horizonMin / 60)} hours; safe level ${fc.needed}.`}
+      />
+      <Chart
+        title="Events that stop updating"
+        points={fc.points} horizonMin={fc.horizonMin} color={fc.stalePeak > 0 ? STATUS.critical.bar : color}
+        likely="staleExpected" worst="staleHold" ceiling={fc.events}
+        summary={`Likely at most ${fc.stalePeak} of ${fc.events} events stop updating in the next ${Math.round(fc.horizonMin / 60)} hours.`}
+      />
 
       <div className="flex justify-between mt-2 text-[12px] tabular-nums" style={{ color: MUTED }}>
-        {hours.map((h) => <span key={h}>{h === 0 ? 'Now' : `+${h}h`}</span>)}
+        {hours.map((h) => <span key={h}>{h === 0 ? 'Now' : `in ${h}h`}</span>)}
       </div>
 
       <div className="flex flex-wrap gap-x-5 gap-y-1 mt-4 text-[13px]" style={{ color: MUTED }}>
-        <Key color={STATUS[status].bar}>Expected, at the last hour&apos;s arrival rate</Key>
-        <Key color={MUTED} dashed>If no new units arrive</Key>
-        <Key color={STATUS.critical.bar} dashed>Needed ({fc.needed})</Key>
+        <Key color={color}>Likely, if workers carry on as they are</Key>
+        <Key color={MUTED} dashed>Worst case, if every worker stopped now</Key>
       </div>
     </section>
+  );
+}
+
+function Chart({
+  title, points, horizonMin, color, likely, worst, mark, markLabel, ceiling, summary,
+}: {
+  title: string; points: Point[]; horizonMin: number; color: string;
+  likely: keyof Point; worst: keyof Point;
+  mark?: number; markLabel?: string; ceiling?: number; summary: string;
+}) {
+  const W = 600, H = 90;
+  const top = Math.max(1, ceiling ?? 0, mark ?? 0, ...points.map((p) => Math.max(p[likely], p[worst]))) * 1.08;
+  const x = (min: number) => (min / horizonMin) * W;
+  const y = (v: number) => H - (v / top) * H;
+  const path = (key: keyof Point) =>
+    points.map((p, i) => `${i ? 'L' : 'M'}${x(p.min).toFixed(1)},${y(p[key]).toFixed(1)}`).join(' ');
+  const peak = Math.max(...points.map((p) => Math.max(p[likely], p[worst])));
+
+  return (
+    <div className="mt-6">
+      <div className="flex items-baseline justify-between text-[13px]" style={{ color: MUTED }}>
+        <span className="font-medium" style={{ color: INK }}>{title}</span>
+        <span className="tabular-nums">up to {Math.round(peak).toLocaleString()}</span>
+      </div>
+      <svg viewBox={`0 0 ${W} ${H}`} className="w-full mt-2 overflow-visible" role="img" aria-label={`${title}. ${summary}`}>
+        <line x1={0} x2={W} y1={H} y2={H} stroke={HAIRLINE} strokeWidth={1} />
+        {mark != null && (
+          <>
+            <line x1={0} x2={W} y1={y(mark)} y2={y(mark)} stroke={STATUS.critical.bar} strokeWidth={1.5} strokeDasharray="2 4" />
+            <text x={W} y={y(mark) - 5} textAnchor="end" fontSize={11} fill={STATUS.critical.fg}>{markLabel}</text>
+          </>
+        )}
+        <path d={path(worst)} fill="none" stroke={MUTED} strokeWidth={1.5} strokeDasharray="5 4" />
+        <path d={path(likely)} fill="none" stroke={color} strokeWidth={2.5} strokeLinejoin="round" />
+      </svg>
+    </div>
   );
 }
 
@@ -403,31 +464,22 @@ function Key({ color, dashed, children }: { color: string; dashed?: boolean; chi
 /* ------------------------------ figures ------------------------------ */
 
 /**
- * Supporting figures as one hairline-divided strip rather than six cards.
- *
- * These are readings off the same instrument, not six independent objects, and giving each
- * its own card with its own border and shadow would claim a hierarchy that does not exist.
+ * The numbers behind the headline, each with a few words saying what it means.
+ * One hairline-divided strip, not eight cards: these are readings off one instrument.
  */
 function Figures({
   items,
 }: {
-  items: { label: string; value: string; tone?: string }[];
+  items: { label: string; value: string; hint: string; tone?: string }[];
 }) {
   return (
     <section
-      className="rounded-2xl bg-white grid grid-cols-3 lg:grid-cols-6"
-      style={{ boxShadow: `0 1px 2px rgba(16,20,24,.04), inset 0 0 0 1px ${HAIRLINE}` }}
-      aria-label="Capacity detail"
+      className="rounded-2xl overflow-hidden grid grid-cols-2 sm:grid-cols-4 gap-px"
+      style={{ background: HAIRLINE, boxShadow: `0 1px 2px rgba(16,20,24,.04), inset 0 0 0 1px ${HAIRLINE}` }}
+      aria-label="The numbers"
     >
-      {items.map((it, i) => (
-        <div
-          key={it.label}
-          className="px-4 py-4"
-          style={{
-            borderLeft: i % 3 === 0 ? undefined : `1px solid ${HAIRLINE}`,
-            borderTop: i >= 3 ? `1px solid ${HAIRLINE}` : undefined,
-          }}
-        >
+      {items.map((it) => (
+        <div key={it.label} className="bg-white px-4 py-4">
           <div className="text-[13px] leading-snug" style={{ color: MUTED }}>{it.label}</div>
           <div
             className="text-[22px] font-semibold mt-1 tabular-nums"
@@ -435,6 +487,7 @@ function Figures({
           >
             {it.value}
           </div>
+          <div className="text-[12px] mt-0.5 leading-snug" style={{ color: MUTED }}>{it.hint}</div>
         </div>
       ))}
     </section>
@@ -454,12 +507,12 @@ function Workers({
       style={{ boxShadow: `0 1px 2px rgba(16,20,24,.04), inset 0 0 0 1px ${HAIRLINE}` }}
     >
       <div className="px-6 pt-5 pb-4 flex items-baseline justify-between gap-3 flex-wrap">
-        <h2 className="text-[15px] font-semibold" style={{ color: INK }}>Workers</h2>
+        <h2 className="text-[15px] font-semibold" style={{ color: INK }}>Workers (the machines that make units)</h2>
         <p className="text-[13px]" style={{ color: MUTED }}>
           {offlineCount === 0
-            ? `All ${machines.length} responding`
-            : `${offlineCount} of ${machines.length} not responding`}
-          {' '}— a worker whose units are all good stands by; otherwise {staleMinutes} quiet minutes counts as offline
+            ? `All ${machines.length} running`
+            : `${offlineCount} of ${machines.length} stopped`}
+          {' '}— a worker rests when all its units are good; otherwise {staleMinutes} quiet minutes counts as stopped
         </p>
       </div>
 
@@ -469,15 +522,15 @@ function Workers({
           <tr style={{ color: MUTED, borderTop: `1px solid ${HAIRLINE}`, borderBottom: `1px solid ${HAIRLINE}` }}>
             <th scope="col" className="text-left font-medium px-6 py-2.5 text-[13px]">Worker</th>
             <th scope="col" className="text-right font-medium px-3 py-2.5 text-[13px]">Units</th>
-            <th scope="col" className="text-right font-medium px-3 py-2.5 text-[13px]">Idle</th>
-            <th scope="col" className="text-right font-medium px-3 py-2.5 text-[13px]">Last active</th>
+            <th scope="col" className="text-right font-medium px-3 py-2.5 text-[13px]">Can make / hour</th>
+            <th scope="col" className="text-right font-medium px-3 py-2.5 text-[13px]">Last made one</th>
             <th scope="col" className="text-right font-medium px-6 py-2.5 text-[13px]">Status</th>
           </tr>
         </thead>
         <tbody>
           {machines.map((m, i) => {
-            const st: StatusKey = m.minting ? 'good' : 'critical';
-            const label = m.idle ? 'Standing by' : m.minting ? 'Online' : 'Offline';
+            const st: StatusKey = !m.minting ? 'critical' : m.behind ? 'warning' : 'good';
+            const label = !m.minting ? 'Stopped' : m.behind ? 'Falling behind' : m.idle ? 'Resting, all full' : 'Working';
             const { Icon, fg } = STATUS[st];
             return (
               <tr key={m.machineId} style={{ borderTop: i === 0 ? undefined : `1px solid ${HAIRLINE}` }}>
@@ -485,7 +538,7 @@ function Workers({
                   {friendlyName(m.machineId)}
                 </th>
                 <td className="px-3 py-3.5 text-right tabular-nums font-semibold" style={{ color: INK }}>{m.healthy}</td>
-                <td className="px-3 py-3.5 text-right tabular-nums" style={{ color: MUTED }}>{m.free}</td>
+                <td className="px-3 py-3.5 text-right tabular-nums" style={{ color: MUTED }}>{m.rate}</td>
                 <td className="px-3 py-3.5 text-right tabular-nums" style={{ color: MUTED }}>
                   {m.idleMinutes == null ? 'Never' : friendlyAgo(m.idleMinutes)}
                 </td>
@@ -694,9 +747,9 @@ function friendlyName(id: string) {
   return base.replace(/^DESKTOP/i, 'Desktop ').trim();
 }
 
-function friendlySpan(minutes: number) {
-  if (minutes < 90) return `${minutes} minutes`;
-  return `${(minutes / 60).toFixed(1).replace(/\.0$/, '')} hours`;
+function shortSpan(minutes: number) {
+  if (minutes < 60) return `${minutes} min`;
+  return `${Math.floor(minutes / 60)}h${minutes % 60 ? ` ${minutes % 60}m` : ''}`;
 }
 
 function friendlyAgo(minutes: number) {
