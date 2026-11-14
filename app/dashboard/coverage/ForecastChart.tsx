@@ -213,27 +213,6 @@ export function ForecastChart({
         ))}
       </div>
 
-      <details className="mt-3 text-[12px]" style={{ color: MUTED }}>
-        <summary className="cursor-pointer select-none">Show the numbers</summary>
-        <table className="mt-2 tabular-nums">
-          <thead>
-            <tr>
-              <th className="text-left font-medium pr-5">When</th>
-              <th className="text-right font-medium pr-5">Likely</th>
-              <th className="text-right font-medium">If workers stop</th>
-            </tr>
-          </thead>
-          <tbody>
-            {points.filter((p) => p.min % 30 === 0).map((p) => (
-              <tr key={p.min}>
-                <td className="pr-5">{ahead(p.min)}</td>
-                <td className="text-right pr-5">{p.likely.toLocaleString()}</td>
-                <td className="text-right">{p.worst.toLocaleString()}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </details>
     </figure>
   );
 }

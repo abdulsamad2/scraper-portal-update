@@ -1,4 +1,4 @@
-import { CheckCircle2, AlertTriangle, XCircle, AlertCircle } from 'lucide-react';
+import { CheckCircle2, AlertTriangle, XCircle, AlertCircle, ChevronDown } from 'lucide-react';
 
 import { currentHealth, staleHistory } from '@/lib/farmHealth.js';
 import { alertConfig } from '@/lib/farmAlerts.js';
@@ -73,13 +73,7 @@ export default async function CoveragePage() {
   const pool = health.pool;
 
   const activeEvents: number = cap.activeEvents;
-  const canCover: number = cap.eventsSupported;
   const have: number = cap.jarsAvailable;
-  const needed: number = cap.jarsNeeded;
-  // Extra is counted above need PLUS the reserve we always keep, so 0 means "safe, just".
-  const reserve: number = cap.reserve;
-  const surplus: number = have - cap.jarsTarget;
-  const inUse: number = cap.jarsInUse;
 
   const fc = health.forecast as Outlook;
   const staleAlarm = health.stale.staleCount >= settings.staleEventCount;
@@ -112,32 +106,15 @@ export default async function CoveragePage() {
 
         <Header at={health.at} />
 
-        <Headroom
-          status={status}
-          label={pillLabel}
-          demand={activeEvents}
-          capacity={canCover}
-          message={health.next}
-        />
+        <Verdict status={status} label={pillLabel} message={health.next} />
 
         <Figures
           items={[
-            { label: 'We have', value: have.toLocaleString(), hint: 'working units' },
             {
-              label: 'We need',
-              value: cap.jarsTarget.toLocaleString(),
-              hint: `${needed} for ${activeEvents.toLocaleString()} events + ${reserve} kept in reserve`,
-            },
-            {
-              label: surplus < 0 ? 'Missing' : 'Extra',
-              value: Math.abs(surplus).toLocaleString(),
-              hint: surplus >= 0 ? 'above the safe level' : have >= needed ? 'eating into the reserve' : 'more needed',
-              tone: STATUS[status].fg,
-            },
-            {
-              label: 'Being used',
-              value: `${inUse.toLocaleString()} of ${have.toLocaleString()}`,
-              hint: `by ${cap.scrapersWorking.toLocaleString()} bot${cap.scrapersWorking === 1 ? '' : 's'}`,
+              label: 'Units',
+              value: have.toLocaleString(),
+              hint: `need ${cap.jarsTarget} (${cap.jarsNeeded} + ${cap.reserve} spare)`,
+              tone: have < cap.jarsTarget ? STATUS[status].fg : undefined,
             },
             {
               label: 'Lasts for',
@@ -145,20 +122,14 @@ export default async function CoveragePage() {
               hint: 'if every worker stopped now',
             },
             {
-              label: 'Trouble below',
-              value: fc.staleBelow.toLocaleString(),
-              hint: 'units — events stop updating',
-            },
-            {
-              label: 'Each event updates',
-              value: health.refreshEveryMin == null ? '—' : `${health.refreshEveryMin} min`,
-              hint: `goal: every ${health.refreshTargetMin} min`,
-              tone: (health.refreshEveryMin ?? 0) > health.refreshTargetMin * 1.2 ? STATUS.warning.fg : undefined,
+              label: 'Bots working',
+              value: cap.scrapersWorking.toLocaleString(),
+              hint: `using ${cap.jarsInUse} of ${have} units`,
             },
             {
               label: 'Not updating',
               value: health.stale.staleCount.toLocaleString(),
-              hint: `silent for ${health.stale.afterMinutes}+ min`,
+              hint: `of ${activeEvents.toLocaleString()} events`,
               tone: staleAlarm ? STATUS.critical.fg : undefined,
             },
           ]}
@@ -178,19 +149,17 @@ export default async function CoveragePage() {
           </Note>
         )}
 
-        <StaleHistory rows={history} limit={settings.staleEventCount} minutes={health.stale.afterMinutes} />
+        <StaleHistory rows={history} />
+
+        <Workers machines={machines} offlineCount={offline.length} />
 
         <Bots bots={pool.bots ?? []} idle={cap.jarsFree} />
 
-        <Workers machines={machines} offlineCount={offline.length} staleMinutes={cap.config.machineStaleMinutes} />
-
-        <Panel
+        {/* Settings stay out of the way unless alerts cannot be delivered. */}
+        <Fold
           title="Alerts"
-          subtitle={
-            alerts.whatsappReady
-              ? `A WhatsApp message when something needs attention, and once more when it clears. Never more often than every ${alerts.repeatMinutes} minutes.`
-              : 'A WhatsApp message when something needs attention, and once more when it clears.'
-          }
+          hint={alerts.whatsappLinked ? 'WhatsApp connected' : 'Not connected'}
+          open={!alerts.whatsappLinked || !!connecting}
         >
           <AlertSettingsForm
             enabled={settings.enabled}
@@ -245,9 +214,9 @@ export default async function CoveragePage() {
                 : []),
             ]}
           />
-        </Panel>
+        </Fold>
 
-        <Panel title="Maintenance" subtitle="Re-check now, or clear out capacity units that have already expired. Units still in use are never removed.">
+        <Fold title="Maintenance" hint="Re-check or clear out expired units">
           <ActionRow
             buttons={[
               { key: 'check', label: 'Check now', tone: 'primary', run: checkNowAction },
@@ -259,7 +228,7 @@ export default async function CoveragePage() {
               },
             ]}
           />
-        </Panel>
+        </Fold>
       </div>
     </div>
   );
@@ -283,71 +252,28 @@ function Header({ at }: { at: string }) {
 
 /* ------------------------------ the reading ------------------------------ */
 
-/**
- * The answer first: one status, in a word and a sentence, large enough to read from across
- * the room. Under it, demand against capacity on one track — the empty part of the bar is
- * the room we have left.
- */
-function Headroom({
-  status, label, demand, capacity, message,
-}: {
-  status: StatusKey; label: string; demand: number; capacity: number; message: string;
-}) {
+/** The answer first: one status, in a word and a sentence. */
+function Verdict({ status, label, message }: { status: StatusKey; label: string; message: string }) {
   const { bar, fg, tint, line, Icon } = STATUS[status];
-  const used = capacity > 0 ? Math.min(100, (demand / capacity) * 100) : 100;
-  const over = demand > capacity;
-
   return (
     <section
-      className="rounded-2xl bg-white overflow-hidden"
-      style={{ boxShadow: '0 1px 2px rgba(16,20,24,.04)', border: `1px solid ${line}` }}
+      className="flex items-start gap-4 rounded-2xl p-6 sm:p-7"
+      style={{
+        background: `linear-gradient(180deg, ${tint} 0%, #ffffff 100%)`,
+        boxShadow: '0 1px 2px rgba(16,20,24,.04)',
+        border: `1px solid ${line}`,
+      }}
       aria-label="Status"
     >
-      <div
-        className="flex items-start gap-4 p-6 sm:p-7"
-        style={{ background: `linear-gradient(180deg, ${tint} 0%, #ffffff 100%)` }}
+      <span
+        className="grid place-items-center shrink-0 rounded-full w-14 h-14"
+        style={{ background: '#fff', boxShadow: `inset 0 0 0 2px ${bar}, 0 0 0 6px ${tint}` }}
       >
-        <span
-          className="grid place-items-center shrink-0 rounded-full w-14 h-14"
-          style={{ background: '#fff', boxShadow: `inset 0 0 0 2px ${bar}, 0 0 0 6px ${tint}` }}
-        >
-          <Icon className="w-7 h-7" style={{ color: fg }} aria-hidden />
-        </span>
-        <div className="min-w-0">
-          <h2 className="text-[26px] leading-tight font-semibold tracking-tight" style={{ color: fg }}>
-            {label}
-          </h2>
-          <p className="text-[15px] mt-1.5 leading-relaxed max-w-prose" style={{ color: '#2b3138' }}>{message}</p>
-        </div>
-      </div>
-
-      <div className="px-6 sm:px-7 pb-6 sm:pb-7">
-        <div className="flex items-baseline gap-2.5 flex-wrap">
-          <span className="text-[34px] leading-none font-semibold tabular-nums" style={{ color: INK, letterSpacing: '-0.02em' }}>
-            {demand.toLocaleString()}
-          </span>
-          <span className="text-sm" style={{ color: MUTED }}>
-            events to keep updated — we can handle {capacity.toLocaleString()}
-          </span>
-        </div>
-
-        <div
-          className="h-2.5 rounded-full overflow-hidden mt-4"
-          style={{ background: '#eef0f4' }}
-          role="img"
-          aria-label={`${demand.toLocaleString()} events against capacity for ${capacity.toLocaleString()}`}
-        >
-          <div className="h-full rounded-full" style={{ width: `${Math.max(used, 1.5)}%`, background: bar }} />
-        </div>
-
-        <div className="flex justify-between gap-4 mt-2 text-[13px]" style={{ color: MUTED }}>
-          <span>
-            {over
-              ? `${(demand - capacity).toLocaleString()} more events than we can handle`
-              : `${Math.round(100 - used)}% of our capacity is still free`}
-          </span>
-          {!over && <span className="text-right">could take {(capacity - demand).toLocaleString()} more events</span>}
-        </div>
+        <Icon className="w-7 h-7" style={{ color: fg }} aria-hidden />
+      </span>
+      <div className="min-w-0">
+        <h2 className="text-[26px] leading-tight font-semibold tracking-tight" style={{ color: fg }}>{label}</h2>
+        <p className="text-[15px] mt-1.5 leading-relaxed max-w-prose" style={{ color: '#2b3138' }}>{message}</p>
       </div>
     </section>
   );
@@ -371,11 +297,13 @@ function Next({
       className="rounded-2xl bg-white p-6"
       style={{ boxShadow: `0 1px 2px rgba(16,20,24,.04), inset 0 0 0 1px ${HAIRLINE}` }}
     >
-      <h2 className="text-[15px] font-semibold" style={{ color: INK }}>What happens next</h2>
-      <p className="text-sm mt-1.5 leading-relaxed max-w-prose" style={{ color: '#2b3138' }}>{staleNext}</p>
+      <h2 className="text-[15px] font-semibold" style={{ color: INK }}>The next {Math.round(fc.horizonMin / 60)} hours</h2>
+      {fc.stalePeak > 0 && (
+        <p className="text-sm mt-1.5 leading-relaxed max-w-prose" style={{ color: '#2b3138' }}>{staleNext}</p>
+      )}
 
       {why.length > 0 && (
-        <ul className="mt-3 space-y-1.5 text-[13px] leading-relaxed" style={{ color: MUTED }}>
+        <ul className="mt-2 space-y-1 text-[13px] leading-relaxed" style={{ color: MUTED }}>
           {why.map((w) => (
             <li key={w} className="flex gap-2"><span aria-hidden>•</span><span>{w}</span></li>
           ))}
@@ -391,14 +319,15 @@ function Next({
         limit={fc.needed}
         limitLabel={`Safe level ${fc.needed}`}
       />
-      <ForecastChart
+      {/* Only worth a second picture when events are actually expected to stop updating. */}
+      {fc.stalePeak > 0 && <ForecastChart
         title="Events that stop updating"
         unit="events"
         horizonMin={fc.horizonMin}
         at={at}
         lowerIsBetter
         points={fc.points.map((p) => ({ min: p.min, likely: p.staleExpected, worst: p.staleHold }))}
-      />
+      />}
     </section>
   );
 }
@@ -410,7 +339,7 @@ interface StaleRow {
   peak: number; events: number; reason: string; why: string[];
 }
 
-function StaleHistory({ rows, limit, minutes }: { rows: StaleRow[]; limit: number; minutes: number }) {
+function StaleHistory({ rows }: { rows: StaleRow[] }) {
   const day = (iso: string) =>
     new Date(iso).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
   return (
@@ -419,15 +348,12 @@ function StaleHistory({ rows, limit, minutes }: { rows: StaleRow[]; limit: numbe
       style={{ boxShadow: `0 1px 2px rgba(16,20,24,.04), inset 0 0 0 1px ${HAIRLINE}` }}
     >
       <h2 className="text-[15px] font-semibold" style={{ color: INK }}>When events stopped updating</h2>
-      <p className="text-[13px] mt-1 leading-relaxed" style={{ color: MUTED }}>
-        A record is kept every time {limit} or more events go {minutes} minutes without an update, with the cause seen at that moment.
-      </p>
 
       {rows.length === 0 ? (
-        <p className="mt-5 text-sm" style={{ color: MUTED }}>Nothing recorded yet. That is good news.</p>
+        <p className="mt-2 text-sm" style={{ color: MUTED }}>Never, since records began.</p>
       ) : (
         <ol className="mt-5 space-y-4">
-          {rows.map((r) => {
+          {rows.slice(0, 5).map((r) => {
             const open = !r.endedAt;
             const { Icon, fg } = STATUS[open ? 'critical' : 'good'];
             return (
@@ -456,44 +382,34 @@ function StaleHistory({ rows, limit, minutes }: { rows: StaleRow[]; limit: numbe
 
 /** The scrapers at work right now, read off the units they are holding. */
 function Bots({ bots, idle }: { bots: { id: string; units: number }[]; idle: number }) {
+  if (bots.length === 0) {
+    return (
+      <Note status="critical">
+        No bot is holding a unit, so nothing is being updated. Check that the scrapers are running.
+      </Note>
+    );
+  }
   return (
-    <section
-      className="rounded-2xl bg-white p-6"
-      style={{ boxShadow: `0 1px 2px rgba(16,20,24,.04), inset 0 0 0 1px ${HAIRLINE}` }}
+    <Fold
+      title={`${bots.length} bot${bots.length === 1 ? '' : 's'} working`}
+      hint={idle > 0 ? `${idle} unit${idle === 1 ? '' : 's'} waiting for a bot` : 'every unit taken'}
     >
-      <div className="flex items-baseline justify-between gap-3 flex-wrap">
-        <h2 className="text-[15px] font-semibold" style={{ color: INK }}>Bots (the scrapers that update events)</h2>
-        <p className="text-[13px]" style={{ color: MUTED }}>
-          <span className="font-semibold tabular-nums" style={{ color: INK }}>{bots.length}</span> active now
-          {idle > 0 ? ` · ${idle} unit${idle === 1 ? '' : 's'} waiting for a bot` : ' · every unit taken'}
-        </p>
-      </div>
-
-      {bots.length === 0 ? (
-        <p className="mt-4 text-sm" style={{ color: STATUS.critical.fg }}>
-          No bot is holding a unit, so nothing is being updated. Check that the scrapers are running.
-        </p>
-      ) : (
-        <ul className="mt-4 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2">
-          {bots.map((b) => (
-            <li
-              key={b.id}
-              className="flex items-center gap-2 rounded-lg px-3 py-2 text-[13px]"
-              style={{ background: '#f7f8fa', boxShadow: `inset 0 0 0 1px ${HAIRLINE}` }}
-            >
-              <span aria-hidden className="w-2 h-2 rounded-full shrink-0" style={{ background: STATUS.good.bar }} />
-              <span className="truncate font-medium" style={{ color: INK }}>{botName(b.id)}</span>
-              <span className="ml-auto tabular-nums shrink-0" style={{ color: MUTED }}>
-                {b.units} unit{b.units === 1 ? '' : 's'}
-              </span>
-            </li>
-          ))}
-        </ul>
-      )}
-      <p className="text-[12px] mt-3" style={{ color: MUTED }}>
-        A bot only appears while it holds a unit. One that is running but has none cannot be seen from here.
-      </p>
-    </section>
+      <ul className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2">
+        {bots.map((b) => (
+          <li
+            key={b.id}
+            className="flex items-center gap-2 rounded-lg px-3 py-2 text-[13px]"
+            style={{ background: '#f7f8fa', boxShadow: `inset 0 0 0 1px ${HAIRLINE}` }}
+          >
+            <span aria-hidden className="w-2 h-2 rounded-full shrink-0" style={{ background: STATUS.good.bar }} />
+            <span className="truncate font-medium" style={{ color: INK }}>{botName(b.id)}</span>
+            <span className="ml-auto tabular-nums shrink-0" style={{ color: MUTED }}>
+              {b.units} unit{b.units === 1 ? '' : 's'}
+            </span>
+          </li>
+        ))}
+      </ul>
+    </Fold>
   );
 }
 
@@ -533,9 +449,9 @@ function Figures({
 /* ------------------------------ workers ------------------------------ */
 
 function Workers({
-  machines, offlineCount, staleMinutes,
+  machines, offlineCount,
 }: {
-  machines: Machine[]; offlineCount: number; staleMinutes: number;
+  machines: Machine[]; offlineCount: number;
 }) {
   return (
     <section
@@ -543,12 +459,9 @@ function Workers({
       style={{ boxShadow: `0 1px 2px rgba(16,20,24,.04), inset 0 0 0 1px ${HAIRLINE}` }}
     >
       <div className="px-6 pt-5 pb-4 flex items-baseline justify-between gap-3 flex-wrap">
-        <h2 className="text-[15px] font-semibold" style={{ color: INK }}>Workers (the machines that make units)</h2>
+        <h2 className="text-[15px] font-semibold" style={{ color: INK }}>Workers</h2>
         <p className="text-[13px]" style={{ color: MUTED }}>
-          {offlineCount === 0
-            ? `All ${machines.length} running`
-            : `${offlineCount} of ${machines.length} stopped`}
-          {' '}— a worker rests when all its units are good; otherwise {staleMinutes} quiet minutes counts as stopped
+          {offlineCount === 0 ? `All ${machines.length} running` : `${offlineCount} of ${machines.length} stopped`}
         </p>
       </div>
 
@@ -602,28 +515,27 @@ function Workers({
 
 /* ------------------------------ shells ------------------------------ */
 
-function Panel({
-  title, subtitle, icon, children,
+/** A section that stays shut until wanted, so settings do not crowd the readings. */
+function Fold({
+  title, hint, open, children,
 }: {
-  title: string; subtitle?: string; icon?: React.ReactNode; children: React.ReactNode;
+  title: string; hint?: string; open?: boolean; children: React.ReactNode;
 }) {
   return (
-    <section
-      className="rounded-2xl bg-white p-6"
+    <details
+      open={open}
+      className="group rounded-2xl bg-white"
       style={{ boxShadow: `0 1px 2px rgba(16,20,24,.04), inset 0 0 0 1px ${HAIRLINE}` }}
     >
-      <div className="mb-5">
-        <h2 className="text-[15px] font-semibold flex items-center gap-2" style={{ color: INK }}>
-          {icon}{title}
-        </h2>
-        {subtitle && (
-          <p className="text-[13px] mt-1 max-w-prose leading-relaxed" style={{ color: MUTED }}>
-            {subtitle}
-          </p>
-        )}
-      </div>
-      <div className="space-y-5">{children}</div>
-    </section>
+      <summary className="flex items-center justify-between gap-3 px-6 py-4 cursor-pointer select-none list-none [&::-webkit-details-marker]:hidden">
+        <span className="text-[15px] font-semibold" style={{ color: INK }}>{title}</span>
+        <span className="flex items-center gap-2 text-[13px]" style={{ color: MUTED }}>
+          {hint}
+          <ChevronDown className="w-4 h-4 transition-transform group-open:rotate-180" aria-hidden />
+        </span>
+      </summary>
+      <div className="px-6 pb-6 space-y-5">{children}</div>
+    </details>
   );
 }
 
