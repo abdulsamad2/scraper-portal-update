@@ -48,7 +48,15 @@ const HAIRLINE = '#e3e7ed';
 
 interface Machine {
   machineId: string; jars: number; healthy: number; free: number;
-  newestMintedAt: string | null; idleMinutes: number | null; minting: boolean;
+  newestMintedAt: string | null; idleMinutes: number | null; minting: boolean; idle: boolean;
+}
+
+interface Outlook {
+  outlook: 'short' | 'falling' | 'depends' | 'secure';
+  runwayMin: number | null; shortInMin: number | null; horizonMin: number; needed: number;
+  mintsLastHour: number; retiredLastHour: number; expiringNextHour: number;
+  settle: number; lifeMin: number | null;
+  points: { min: number; hold: number; expected: number }[];
 }
 
 export default async function CoveragePage() {
@@ -67,31 +75,28 @@ export default async function CoveragePage() {
   const needed: number = cap.jarsNeeded;
   const surplus: number = cap.surplus;
   const inUse: number = cap.jarsInUse;
-  const free: number = cap.jarsFree;
 
+  const fc = health.forecast as Outlook;
+  const staleAlarm = health.stale.staleCount >= settings.staleEventCount;
+
+  // Outcome first, then what is coming, then margin. Events not updating is the failure
+  // this page exists to catch, so it outranks any amount of spare capacity.
   const status: StatusKey =
-    cap.state === 'short' ? 'critical'
-    : cap.state === 'exact' ? 'serious'
-    : cap.state === 'thin' ? 'warning'
+    cap.state === 'short' || staleAlarm ? 'critical'
+    : fc.outlook === 'falling' || cap.state === 'exact' ? 'serious'
+    : cap.state === 'thin' || (fc.outlook === 'depends' && fc.settle - fc.needed <= cap.config.surplusThinAt) ? 'warning'
     : 'good';
 
   const pillLabel =
-    cap.state === 'short' ? 'Action needed'
-    : cap.state === 'exact' ? 'At the limit'
-    : cap.state === 'thin' ? 'Low margin'
+    status === 'critical' ? 'Action needed'
+    : fc.outlook === 'falling' ? 'Running short soon'
+    : status === 'serious' ? 'At the limit'
+    : status === 'warning' ? 'Low margin'
     : 'Healthy';
-
-  const alertMessage =
-    cap.state === 'short'
-      ? `Capacity is below what is needed — some events will stop updating. There ${have === 1 ? 'is' : 'are'} ${have} usable capacity unit${have === 1 ? '' : 's'} but the ${activeEvents.toLocaleString()} live events need ${needed}. Check that every worker is online.`
-      : cap.state === 'exact' || cap.state === 'thin'
-        ? `Running close to the limit. ${have} capacity unit${have === 1 ? '' : 's'} for ${activeEvents.toLocaleString()} events, and ${needed} are needed. If one worker stops, events will start falling behind.`
-        : null;
 
   const machines: Machine[] = pool.machines ?? [];
   const offline = machines.filter((m) => !m.minting);
   const connecting = wa.enabled && ['starting', 'qr', 'authenticated'].includes(wa.state);
-  const staleAlarm = health.stale.staleCount >= settings.staleEventCount;
 
   return (
     <div className="min-h-full" style={{ background: '#f7f8fa' }}>
@@ -104,16 +109,18 @@ export default async function CoveragePage() {
           status={status}
           demand={activeEvents}
           capacity={canCover}
-          message={alertMessage}
+          message={health.next}
         />
+
+        <Next status={status} fc={fc} spent={cap.jarsSpent} />
 
         <Figures
           items={[
-            { label: 'Capacity units', value: have.toLocaleString() },
+            { label: 'Usable units', value: have.toLocaleString() },
             { label: 'Units needed', value: needed.toLocaleString() },
             { label: 'Spare', value: `${surplus > 0 ? '+' : ''}${surplus}`, tone: STATUS[status].fg },
             { label: 'In use now', value: inUse.toLocaleString() },
-            { label: 'Idle', value: free.toLocaleString() },
+            { label: 'Sustained at this rate', value: fc.settle.toLocaleString() },
             {
               label: 'Not updating',
               value: health.stale.staleCount.toLocaleString(),
@@ -121,6 +128,14 @@ export default async function CoveragePage() {
             },
           ]}
         />
+
+        <p className="text-[13px] leading-relaxed -mt-3 px-1" style={{ color: MUTED }}>
+          {cap.scrapersWorking.toLocaleString()} scraper{cap.scrapersWorking === 1 ? ' is' : 's are'} holding
+          the {inUse.toLocaleString()} unit{inUse === 1 ? '' : 's'} in use.{' '}
+          {cap.jarsFree === 0
+            ? 'None are idle: every new unit is taken as soon as it arrives, so more units would mean faster updates.'
+            : `${cap.jarsFree.toLocaleString()} more ${cap.jarsFree === 1 ? 'is' : 'are'} idle and ready for a scraper to pick up.`}
+        </p>
 
         {health.stale.staleCount > 0 && (
           <Note status={staleAlarm ? 'critical' : 'warning'}>
@@ -130,7 +145,7 @@ export default async function CoveragePage() {
             {health.stale.oldest.length > 0 && (
               <> — longest waiting is {health.stale.oldest[0].name}
                 {health.stale.oldest[0].minutesAgo != null && ` at ${health.stale.oldest[0].minutesAgo} minutes`}</>
-            )}.
+            )}. {health.stale.reason}
           </Note>
         )}
 
@@ -256,7 +271,7 @@ function Header({ pillLabel, status, at }: { pillLabel: string; status: StatusKe
 function Headroom({
   status, demand, capacity, message,
 }: {
-  status: StatusKey; demand: number; capacity: number; message: string | null;
+  status: StatusKey; demand: number; capacity: number; message: string;
 }) {
   const { bar, fg, tint, line, Icon } = STATUS[status];
   const used = capacity > 0 ? Math.min(100, (demand / capacity) * 100) : 100;
@@ -320,6 +335,71 @@ function Headroom({
   );
 }
 
+/* ------------------------------ what happens next ------------------------------ */
+
+/**
+ * Usable units over the coming hours against the number needed.
+ *
+ * Two lines because they carry different certainty: what we hold if nothing new arrives is
+ * a fact read off each unit's expiry; the expected line adds the last hour's arrivals and
+ * is only as good as that hour. The gap between them is how much we lean on new arrivals.
+ */
+function Next({ status, fc, spent }: { status: StatusKey; fc: Outlook; spent: number }) {
+  const W = 600, H = 120;
+  const top = Math.max(fc.needed, ...fc.points.map((p) => Math.max(p.hold, p.expected))) + 1;
+  const x = (min: number) => (min / fc.horizonMin) * W;
+  const y = (v: number) => H - (v / top) * H;
+  const path = (key: 'hold' | 'expected') =>
+    fc.points.map((p, i) => `${i ? 'L' : 'M'}${x(p.min).toFixed(1)},${y(p[key]).toFixed(1)}`).join(' ');
+  const hours = Array.from({ length: Math.floor(fc.horizonMin / 60) + 1 }, (_, h) => h);
+  const end = fc.points[fc.points.length - 1];
+
+  return (
+    <section
+      className="rounded-2xl bg-white p-6"
+      style={{ boxShadow: `0 1px 2px rgba(16,20,24,.04), inset 0 0 0 1px ${HAIRLINE}` }}
+    >
+      <h2 className="text-[15px] font-semibold" style={{ color: INK }}>What happens next</h2>
+      <p className="text-[13px] mt-1 leading-relaxed" style={{ color: MUTED }}>
+        Usable units over the next {Math.round(fc.horizonMin / 60)} hours. In the last hour{' '}
+        {fc.mintsLastHour} arrived and {fc.retiredLastHour} were retired after being refused
+        {fc.lifeMin != null && <>; a new unit typically lasts {friendlySpan(fc.lifeMin)}</>}
+        {spent > 0 && <>; {spent} more can no longer be moved to a new address and are not counted</>}.
+      </p>
+
+      <svg
+        viewBox={`0 0 ${W} ${H}`}
+        className="w-full mt-5 overflow-visible"
+        role="img"
+        aria-label={`Expected usable units fall from ${fc.points[0].expected} to ${end.expected} over ${Math.round(fc.horizonMin / 60)} hours; ${end.hold} remain if none arrive; ${fc.needed} needed.`}
+      >
+        <line x1={0} x2={W} y1={y(fc.needed)} y2={y(fc.needed)} stroke={STATUS.critical.bar} strokeWidth={1.5} strokeDasharray="2 4" />
+        <path d={path('hold')} fill="none" stroke={MUTED} strokeWidth={1.5} strokeDasharray="5 4" />
+        <path d={path('expected')} fill="none" stroke={STATUS[status].bar} strokeWidth={2.5} strokeLinejoin="round" />
+      </svg>
+
+      <div className="flex justify-between mt-2 text-[12px] tabular-nums" style={{ color: MUTED }}>
+        {hours.map((h) => <span key={h}>{h === 0 ? 'Now' : `+${h}h`}</span>)}
+      </div>
+
+      <div className="flex flex-wrap gap-x-5 gap-y-1 mt-4 text-[13px]" style={{ color: MUTED }}>
+        <Key color={STATUS[status].bar}>Expected, at the last hour&apos;s arrival rate</Key>
+        <Key color={MUTED} dashed>If no new units arrive</Key>
+        <Key color={STATUS.critical.bar} dashed>Needed ({fc.needed})</Key>
+      </div>
+    </section>
+  );
+}
+
+function Key({ color, dashed, children }: { color: string; dashed?: boolean; children: React.ReactNode }) {
+  return (
+    <span className="inline-flex items-center gap-2">
+      <span aria-hidden className="inline-block w-5" style={{ borderTop: `2px ${dashed ? 'dashed' : 'solid'} ${color}` }} />
+      {children}
+    </span>
+  );
+}
+
 /* ------------------------------ figures ------------------------------ */
 
 /**
@@ -379,7 +459,7 @@ function Workers({
           {offlineCount === 0
             ? `All ${machines.length} responding`
             : `${offlineCount} of ${machines.length} not responding`}
-          {' '}— quiet for {staleMinutes} minutes counts as offline
+          {' '}— a worker whose units are all good stands by; otherwise {staleMinutes} quiet minutes counts as offline
         </p>
       </div>
 
@@ -397,6 +477,7 @@ function Workers({
         <tbody>
           {machines.map((m, i) => {
             const st: StatusKey = m.minting ? 'good' : 'critical';
+            const label = m.idle ? 'Standing by' : m.minting ? 'Online' : 'Offline';
             const { Icon, fg } = STATUS[st];
             return (
               <tr key={m.machineId} style={{ borderTop: i === 0 ? undefined : `1px solid ${HAIRLINE}` }}>
@@ -411,7 +492,7 @@ function Workers({
                 <td className="px-6 py-3.5">
                   <span className="flex items-center justify-end gap-1.5 font-medium" style={{ color: fg }}>
                     <Icon className="w-4 h-4 shrink-0" aria-hidden />
-                    {m.minting ? 'Online' : 'Offline'}
+                    {label}
                   </span>
                 </td>
               </tr>
@@ -611,6 +692,11 @@ function SendingLimits({ safety }: { safety: WaStatus['safety'] }) {
 function friendlyName(id: string) {
   const base = id.split('-')[0] || id;
   return base.replace(/^DESKTOP/i, 'Desktop ').trim();
+}
+
+function friendlySpan(minutes: number) {
+  if (minutes < 90) return `${minutes} minutes`;
+  return `${(minutes / 60).toFixed(1).replace(/\.0$/, '')} hours`;
 }
 
 function friendlyAgo(minutes: number) {
