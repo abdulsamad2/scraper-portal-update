@@ -1,11 +1,12 @@
 import { CheckCircle2, AlertTriangle, XCircle, AlertCircle } from 'lucide-react';
 
-import { currentHealth } from '@/lib/farmHealth.js';
+import { currentHealth, staleHistory } from '@/lib/farmHealth.js';
 import { alertConfig } from '@/lib/farmAlerts.js';
 import { whatsAppStatus, refreshWhatsAppSettings } from '@/lib/whatsappClient.js';
 
 import { ActionRow } from './Controls';
 import { AutoRefresh } from './AutoRefresh';
+import { ForecastChart } from './ForecastChart';
 import { AlertSettingsForm } from './AlertSettingsForm';
 import {
   checkNowAction, previewCleanupAction, cleanupAction, testAlertAction,
@@ -62,7 +63,7 @@ interface Outlook {
 }
 
 export default async function CoveragePage() {
-  const health = await currentHealth();
+  const [health, history] = await Promise.all([currentHealth(), staleHistory(10).catch(() => [])]);
   // Warm the settings cache BEFORE reading status/config — both are synchronous and would
   // otherwise report the environment defaults on the first render after an edit.
   const settings = await refreshWhatsAppSettings();
@@ -103,14 +104,17 @@ export default async function CoveragePage() {
   const connecting = wa.enabled && ['starting', 'qr', 'authenticated'].includes(wa.state);
 
   return (
-    <div className="min-h-full" style={{ background: '#f7f8fa' }}>
+    // `relative` keeps hidden screen-reader text (position: absolute) inside this scrolling
+    // area; without it that text stretches the whole window, which then scrolls as well.
+    <div className="relative min-h-full" style={{ background: '#f7f8fa' }}>
       <div className="mx-auto max-w-4xl px-6 py-8 space-y-7">
         <AutoRefresh fast={!!connecting} />
 
-        <Header pillLabel={pillLabel} status={status} at={health.at} />
+        <Header at={health.at} />
 
         <Headroom
           status={status}
+          label={pillLabel}
           demand={activeEvents}
           capacity={canCover}
           message={health.next}
@@ -133,7 +137,7 @@ export default async function CoveragePage() {
             {
               label: 'Being used',
               value: `${inUse.toLocaleString()} of ${have.toLocaleString()}`,
-              hint: `by ${cap.scrapersWorking.toLocaleString()} scraper${cap.scrapersWorking === 1 ? '' : 's'}`,
+              hint: `by ${cap.scrapersWorking.toLocaleString()} bot${cap.scrapersWorking === 1 ? '' : 's'}`,
             },
             {
               label: 'Lasts for',
@@ -160,7 +164,7 @@ export default async function CoveragePage() {
           ]}
         />
 
-        <Next status={status} fc={fc} staleNext={health.staleNext} why={health.why} />
+        <Next fc={fc} staleNext={health.staleNext} why={health.why} at={health.at} />
 
         {health.stale.staleCount > 0 && (
           <Note status={staleAlarm ? 'critical' : 'warning'}>
@@ -173,6 +177,10 @@ export default async function CoveragePage() {
             )}. {health.stale.reason}
           </Note>
         )}
+
+        <StaleHistory rows={history} limit={settings.staleEventCount} minutes={health.stale.afterMinutes} />
+
+        <Bots bots={pool.bots ?? []} idle={cap.jarsFree} />
 
         <Workers machines={machines} offlineCount={offline.length} staleMinutes={cap.config.machineStaleMinutes} />
 
@@ -259,26 +267,16 @@ export default async function CoveragePage() {
 
 /* ------------------------------ header ------------------------------ */
 
-function Header({ pillLabel, status, at }: { pillLabel: string; status: StatusKey; at: string }) {
-  const { Icon, fg, tint, line } = STATUS[status];
+function Header({ at }: { at: string }) {
   return (
-    <header className="flex items-end justify-between gap-4 flex-wrap">
-      <div>
-        <h1 className="text-[26px] font-semibold tracking-tight" style={{ color: INK }}>
-          Service coverage
-        </h1>
-        <p className="text-sm mt-1" style={{ color: MUTED }}>
-          Last checked {new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}.
-          Refreshes every minute.
-        </p>
-      </div>
-      <span
-        className="inline-flex items-center gap-2 pl-2.5 pr-3.5 py-1.5 rounded-full text-sm font-semibold"
-        style={{ color: fg, background: tint, boxShadow: `inset 0 0 0 1px ${line}` }}
-      >
-        <Icon className="w-4 h-4" aria-hidden />
-        {pillLabel}
-      </span>
+    <header>
+      <h1 className="text-[26px] font-semibold tracking-tight" style={{ color: INK }}>
+        Service coverage
+      </h1>
+      <p className="text-sm mt-1" style={{ color: MUTED }}>
+        Last checked {new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}.
+        Refreshes every minute.
+      </p>
     </header>
   );
 }
@@ -286,17 +284,14 @@ function Header({ pillLabel, status, at }: { pillLabel: string; status: StatusKe
 /* ------------------------------ the reading ------------------------------ */
 
 /**
- * Demand against capacity on one track.
- *
- * Filled portion is how much of what we can handle is actually being asked of us, so the
- * empty remainder IS the headroom — the thing an operator wants to see at a glance. When
- * demand exceeds capacity the track saturates and the shortfall is called out in words,
- * because a bar that is merely "full" cannot show by how much it overflowed.
+ * The answer first: one status, in a word and a sentence, large enough to read from across
+ * the room. Under it, demand against capacity on one track — the empty part of the bar is
+ * the room we have left.
  */
 function Headroom({
-  status, demand, capacity, message,
+  status, label, demand, capacity, message,
 }: {
-  status: StatusKey; demand: number; capacity: number; message: string;
+  status: StatusKey; label: string; demand: number; capacity: number; message: string;
 }) {
   const { bar, fg, tint, line, Icon } = STATUS[status];
   const used = capacity > 0 ? Math.min(100, (demand / capacity) * 100) : 100;
@@ -304,58 +299,56 @@ function Headroom({
 
   return (
     <section
-      className="rounded-2xl bg-white p-7"
-      style={{ boxShadow: `0 1px 2px rgba(16,20,24,.04), inset 0 0 0 1px ${HAIRLINE}` }}
-      aria-label="Capacity headroom"
+      className="rounded-2xl bg-white overflow-hidden"
+      style={{ boxShadow: '0 1px 2px rgba(16,20,24,.04)', border: `1px solid ${line}` }}
+      aria-label="Status"
     >
-      <div className="flex items-baseline gap-3 flex-wrap">
+      <div
+        className="flex items-start gap-4 p-6 sm:p-7"
+        style={{ background: `linear-gradient(180deg, ${tint} 0%, #ffffff 100%)` }}
+      >
         <span
-          className="text-[54px] leading-none font-semibold tabular-nums"
-          style={{ color: INK, letterSpacing: '-0.03em' }}
+          className="grid place-items-center shrink-0 rounded-full w-14 h-14"
+          style={{ background: '#fff', boxShadow: `inset 0 0 0 2px ${bar}, 0 0 0 6px ${tint}` }}
         >
-          {demand.toLocaleString()}
+          <Icon className="w-7 h-7" style={{ color: fg }} aria-hidden />
         </span>
-        <span className="text-base" style={{ color: MUTED }}>
-          events to keep updated — we can handle {capacity.toLocaleString()}
-        </span>
+        <div className="min-w-0">
+          <h2 className="text-[26px] leading-tight font-semibold tracking-tight" style={{ color: fg }}>
+            {label}
+          </h2>
+          <p className="text-[15px] mt-1.5 leading-relaxed max-w-prose" style={{ color: '#2b3138' }}>{message}</p>
+        </div>
       </div>
 
-      <div className="mt-6">
+      <div className="px-6 sm:px-7 pb-6 sm:pb-7">
+        <div className="flex items-baseline gap-2.5 flex-wrap">
+          <span className="text-[34px] leading-none font-semibold tabular-nums" style={{ color: INK, letterSpacing: '-0.02em' }}>
+            {demand.toLocaleString()}
+          </span>
+          <span className="text-sm" style={{ color: MUTED }}>
+            events to keep updated — we can handle {capacity.toLocaleString()}
+          </span>
+        </div>
+
         <div
-          className="h-3 rounded-full overflow-hidden"
+          className="h-2.5 rounded-full overflow-hidden mt-4"
           style={{ background: '#eef0f4' }}
           role="img"
           aria-label={`${demand.toLocaleString()} events against capacity for ${capacity.toLocaleString()}`}
         >
-          <div
-            className="h-full rounded-full"
-            style={{ width: `${Math.max(used, 1.5)}%`, background: bar }}
-          />
+          <div className="h-full rounded-full" style={{ width: `${Math.max(used, 1.5)}%`, background: bar }} />
         </div>
 
-        <div className="flex justify-between gap-4 mt-2.5 text-[13px]" style={{ color: MUTED }}>
+        <div className="flex justify-between gap-4 mt-2 text-[13px]" style={{ color: MUTED }}>
           <span>
             {over
               ? `${(demand - capacity).toLocaleString()} more events than we can handle`
               : `${Math.round(100 - used)}% of our capacity is still free`}
           </span>
-          {!over && (
-            <span className="text-right">
-              could take {(capacity - demand).toLocaleString()} more events
-            </span>
-          )}
+          {!over && <span className="text-right">could take {(capacity - demand).toLocaleString()} more events</span>}
         </div>
       </div>
-
-      {message && (
-        <div
-          className="mt-6 flex items-start gap-2.5 rounded-xl p-4"
-          style={{ background: tint, boxShadow: `inset 0 0 0 1px ${line}` }}
-        >
-          <Icon className="w-[18px] h-[18px] shrink-0 mt-px" style={{ color: fg }} aria-hidden />
-          <p className="text-sm leading-relaxed" style={{ color: '#2b3138' }}>{message}</p>
-        </div>
-      )}
     </section>
   );
 }
@@ -369,12 +362,10 @@ function Headroom({
  * forecast and the other is a fact read off each unit's expiry.
  */
 function Next({
-  status, fc, staleNext, why,
+  fc, staleNext, why, at,
 }: {
-  status: StatusKey; fc: Outlook; staleNext: string; why: string[];
+  fc: Outlook; staleNext: string; why: string[]; at: string;
 }) {
-  const hours = Array.from({ length: Math.floor(fc.horizonMin / 60) + 1 }, (_, h) => h);
-  const color = STATUS[status].bar;
   return (
     <section
       className="rounded-2xl bg-white p-6"
@@ -391,73 +382,118 @@ function Next({
         </ul>
       )}
 
-      <Chart
+      <ForecastChart
         title="Units we will have"
-        points={fc.points} horizonMin={fc.horizonMin} color={color}
-        likely="expected" worst="hold" mark={fc.needed} markLabel={`safe level ${fc.needed}`}
-        summary={`Likely ${fc.points[0].expected} now and ${fc.settle} in ${Math.round(fc.horizonMin / 60)} hours; safe level ${fc.needed}.`}
+        unit="units"
+        horizonMin={fc.horizonMin}
+        at={at}
+        points={fc.points.map((p) => ({ min: p.min, likely: p.expected, worst: p.hold }))}
+        limit={fc.needed}
+        limitLabel={`Safe level ${fc.needed}`}
       />
-      <Chart
+      <ForecastChart
         title="Events that stop updating"
-        points={fc.points} horizonMin={fc.horizonMin} color={fc.stalePeak > 0 ? STATUS.critical.bar : color}
-        likely="staleExpected" worst="staleHold" ceiling={fc.events}
-        summary={`Likely at most ${fc.stalePeak} of ${fc.events} events stop updating in the next ${Math.round(fc.horizonMin / 60)} hours.`}
+        unit="events"
+        horizonMin={fc.horizonMin}
+        at={at}
+        lowerIsBetter
+        points={fc.points.map((p) => ({ min: p.min, likely: p.staleExpected, worst: p.staleHold }))}
       />
-
-      <div className="flex justify-between mt-2 text-[12px] tabular-nums" style={{ color: MUTED }}>
-        {hours.map((h) => <span key={h}>{h === 0 ? 'Now' : `in ${h}h`}</span>)}
-      </div>
-
-      <div className="flex flex-wrap gap-x-5 gap-y-1 mt-4 text-[13px]" style={{ color: MUTED }}>
-        <Key color={color}>Likely, if workers carry on as they are</Key>
-        <Key color={MUTED} dashed>Worst case, if every worker stopped now</Key>
-      </div>
     </section>
   );
 }
 
-function Chart({
-  title, points, horizonMin, color, likely, worst, mark, markLabel, ceiling, summary,
-}: {
-  title: string; points: Point[]; horizonMin: number; color: string;
-  likely: keyof Point; worst: keyof Point;
-  mark?: number; markLabel?: string; ceiling?: number; summary: string;
-}) {
-  const W = 600, H = 90;
-  const top = Math.max(1, ceiling ?? 0, mark ?? 0, ...points.map((p) => Math.max(p[likely], p[worst]))) * 1.08;
-  const x = (min: number) => (min / horizonMin) * W;
-  const y = (v: number) => H - (v / top) * H;
-  const path = (key: keyof Point) =>
-    points.map((p, i) => `${i ? 'L' : 'M'}${x(p.min).toFixed(1)},${y(p[key]).toFixed(1)}`).join(' ');
-  const peak = Math.max(...points.map((p) => Math.max(p[likely], p[worst])));
+/* ------------------------------ record of stale periods ------------------------------ */
 
+interface StaleRow {
+  id: string; startedAt: string; endedAt: string | null; minutes: number;
+  peak: number; events: number; reason: string; why: string[];
+}
+
+function StaleHistory({ rows, limit, minutes }: { rows: StaleRow[]; limit: number; minutes: number }) {
+  const day = (iso: string) =>
+    new Date(iso).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
   return (
-    <div className="mt-6">
-      <div className="flex items-baseline justify-between text-[13px]" style={{ color: MUTED }}>
-        <span className="font-medium" style={{ color: INK }}>{title}</span>
-        <span className="tabular-nums">up to {Math.round(peak).toLocaleString()}</span>
-      </div>
-      <svg viewBox={`0 0 ${W} ${H}`} className="w-full mt-2 overflow-visible" role="img" aria-label={`${title}. ${summary}`}>
-        <line x1={0} x2={W} y1={H} y2={H} stroke={HAIRLINE} strokeWidth={1} />
-        {mark != null && (
-          <>
-            <line x1={0} x2={W} y1={y(mark)} y2={y(mark)} stroke={STATUS.critical.bar} strokeWidth={1.5} strokeDasharray="2 4" />
-            <text x={W} y={y(mark) - 5} textAnchor="end" fontSize={11} fill={STATUS.critical.fg}>{markLabel}</text>
-          </>
-        )}
-        <path d={path(worst)} fill="none" stroke={MUTED} strokeWidth={1.5} strokeDasharray="5 4" />
-        <path d={path(likely)} fill="none" stroke={color} strokeWidth={2.5} strokeLinejoin="round" />
-      </svg>
-    </div>
+    <section
+      className="rounded-2xl bg-white p-6"
+      style={{ boxShadow: `0 1px 2px rgba(16,20,24,.04), inset 0 0 0 1px ${HAIRLINE}` }}
+    >
+      <h2 className="text-[15px] font-semibold" style={{ color: INK }}>When events stopped updating</h2>
+      <p className="text-[13px] mt-1 leading-relaxed" style={{ color: MUTED }}>
+        A record is kept every time {limit} or more events go {minutes} minutes without an update, with the cause seen at that moment.
+      </p>
+
+      {rows.length === 0 ? (
+        <p className="mt-5 text-sm" style={{ color: MUTED }}>Nothing recorded yet. That is good news.</p>
+      ) : (
+        <ol className="mt-5 space-y-4">
+          {rows.map((r) => {
+            const open = !r.endedAt;
+            const { Icon, fg } = STATUS[open ? 'critical' : 'good'];
+            return (
+              <li key={r.id} className="flex gap-3">
+                <Icon className="w-[18px] h-[18px] shrink-0 mt-0.5" style={{ color: fg }} aria-hidden />
+                <div className="min-w-0 text-sm leading-relaxed">
+                  <div style={{ color: INK }}>
+                    <span className="font-semibold">{day(r.startedAt)}</span>
+                    {' — '}
+                    {open ? `still going, ${shortSpan(r.minutes)} so far` : `lasted ${shortSpan(r.minutes)}`}
+                    {', '}
+                    <span className="tabular-nums">{r.peak.toLocaleString()}</span> of {r.events.toLocaleString()} events at the worst point
+                  </div>
+                  <div style={{ color: MUTED }}>{[r.reason, ...r.why].filter(Boolean).join(' ')}</div>
+                </div>
+              </li>
+            );
+          })}
+        </ol>
+      )}
+    </section>
   );
 }
 
-function Key({ color, dashed, children }: { color: string; dashed?: boolean; children: React.ReactNode }) {
+/* ------------------------------ bots ------------------------------ */
+
+/** The scrapers at work right now, read off the units they are holding. */
+function Bots({ bots, idle }: { bots: { id: string; units: number }[]; idle: number }) {
   return (
-    <span className="inline-flex items-center gap-2">
-      <span aria-hidden className="inline-block w-5" style={{ borderTop: `2px ${dashed ? 'dashed' : 'solid'} ${color}` }} />
-      {children}
-    </span>
+    <section
+      className="rounded-2xl bg-white p-6"
+      style={{ boxShadow: `0 1px 2px rgba(16,20,24,.04), inset 0 0 0 1px ${HAIRLINE}` }}
+    >
+      <div className="flex items-baseline justify-between gap-3 flex-wrap">
+        <h2 className="text-[15px] font-semibold" style={{ color: INK }}>Bots (the scrapers that update events)</h2>
+        <p className="text-[13px]" style={{ color: MUTED }}>
+          <span className="font-semibold tabular-nums" style={{ color: INK }}>{bots.length}</span> active now
+          {idle > 0 ? ` · ${idle} unit${idle === 1 ? '' : 's'} waiting for a bot` : ' · every unit taken'}
+        </p>
+      </div>
+
+      {bots.length === 0 ? (
+        <p className="mt-4 text-sm" style={{ color: STATUS.critical.fg }}>
+          No bot is holding a unit, so nothing is being updated. Check that the scrapers are running.
+        </p>
+      ) : (
+        <ul className="mt-4 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2">
+          {bots.map((b) => (
+            <li
+              key={b.id}
+              className="flex items-center gap-2 rounded-lg px-3 py-2 text-[13px]"
+              style={{ background: '#f7f8fa', boxShadow: `inset 0 0 0 1px ${HAIRLINE}` }}
+            >
+              <span aria-hidden className="w-2 h-2 rounded-full shrink-0" style={{ background: STATUS.good.bar }} />
+              <span className="truncate font-medium" style={{ color: INK }}>{botName(b.id)}</span>
+              <span className="ml-auto tabular-nums shrink-0" style={{ color: MUTED }}>
+                {b.units} unit{b.units === 1 ? '' : 's'}
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+      <p className="text-[12px] mt-3" style={{ color: MUTED }}>
+        A bot only appears while it holds a unit. One that is running but has none cannot be seen from here.
+      </p>
+    </section>
   );
 }
 
@@ -538,7 +574,7 @@ function Workers({
                   {friendlyName(m.machineId)}
                 </th>
                 <td className="px-3 py-3.5 text-right tabular-nums font-semibold" style={{ color: INK }}>{m.healthy}</td>
-                <td className="px-3 py-3.5 text-right tabular-nums" style={{ color: MUTED }}>{m.rate}</td>
+                <td className="px-3 py-3.5 text-right tabular-nums" style={{ color: MUTED }}>{m.minting ? m.rate : '—'}</td>
                 <td className="px-3 py-3.5 text-right tabular-nums" style={{ color: MUTED }}>
                   {m.idleMinutes == null ? 'Never' : friendlyAgo(m.idleMinutes)}
                 </td>
@@ -745,6 +781,12 @@ function SendingLimits({ safety }: { safety: WaStatus['safety'] }) {
 function friendlyName(id: string) {
   const base = id.split('-')[0] || id;
   return base.replace(/^DESKTOP/i, 'Desktop ').trim();
+}
+
+/** Bot ids look like "m:1926330" (machine : process) — "m" is the unnamed default. */
+function botName(id: string) {
+  const [machine, pid] = id.split(':');
+  return machine && machine !== 'm' ? `${machine} · ${pid}` : `Bot ${pid ?? id}`;
 }
 
 function shortSpan(minutes: number) {
