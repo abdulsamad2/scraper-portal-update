@@ -54,8 +54,8 @@ import {
   EventRowBuffer,
   type DominatedEventOverride,
 } from '@/lib/dominatedListings';
-import { loadPriceGuardHolds, judgePriceGuard, recordPriceGuardHolds, type PriceGuardRow } from '@/lib/priceGuardHolds';
-import { priceGuardPctFor } from '@/lib/priceGuard';
+import { loadPriceGuardHolds, judgePriceGuard, recordPriceGuardHolds, priceGuardDefaultsFrom, eventPriceGuardOf, type PriceGuardRow } from '@/lib/priceGuardHolds';
+import { priceGuardPctsFor, type PriceGuardPcts, type EventPriceGuard } from '@/lib/priceGuard';
 import { calculateSplitConfiguration } from '@/lib/csvSplits';
 
 /**
@@ -113,7 +113,7 @@ async function findEventDetailsBothSources(eventMappingIds: string[]) {
   const projection = {
     mapping_id: 1, URL: 1, standardMarkupAdjustment: 1, resaleMarkupAdjustment: 1,
     brokerMarkupAdjustment: 1, priceIncreasePercentage: 1,
-    includeStandardSeats: 1, includeResaleSeats: 1, priceGuardPct: 1,
+    includeStandardSeats: 1, includeResaleSeats: 1, priceGuardPct: 1, priceGuardStandardPct: 1,
   };
   const [tmDocs, evDocs, tcDocs] = await Promise.all([
     Event.find({ mapping_id: { $in: eventMappingIds } }, projection).lean(),
@@ -338,7 +338,7 @@ async function buildDropQuarantineFilter(mappingIds: string[]): Promise<Exclusio
 
 /**
  * ── Price Guard ──────────────────────────────────────────────────────────────
- * Withholds resale listings Ticketmaster shows far below the seats around them
+ * Withholds listings Ticketmaster shows far below the seats around them
  * (see lib/priceGuard). The streaming export uses this, which reads the prices
  * in a pass of its own; the non-streaming export holds every listing in memory
  * anyway and judges those instead (same rule, lib/priceGuardHolds).
@@ -347,14 +347,14 @@ async function buildDropQuarantineFilter(mappingIds: string[]): Promise<Exclusio
  */
 async function buildPriceGuardFilter(
   mappingIds: string[],
-  // lean() docs from three rosters; only mapping_id and priceGuardPct are read.
+  // lean() docs from three rosters; only mapping_id and the two Price Guard settings are read.
   eventDocs: Array<Record<string, any>>,
-  defaultPct: number,
+  defaults: PriceGuardPcts,
 ): Promise<ExclusionFilter> {
   if (mappingIds.length === 0) return ALLOW_ALL;
   try {
-    const pctByMappingId = new Map(eventDocs.map((e) => [String(e.mapping_id), e.priceGuardPct]));
-    const holds = await loadPriceGuardHolds(mappingIds, pctByMappingId, defaultPct);
+    const pctByMappingId = new Map(eventDocs.map((e) => [String(e.mapping_id), eventPriceGuardOf(e)]));
+    const holds = await loadPriceGuardHolds(mappingIds, pctByMappingId, defaults);
     if (holds.length === 0) return ALLOW_ALL;
     const held = new Set(holds.map((h) => `${h.mappingId}|${h.inventoryId}`));
     console.log(`[CSV] Price Guard: ${holds.length} listing(s) held on ${new Set(holds.map((h) => h.mappingId)).size} event(s)`);
@@ -787,7 +787,7 @@ export async function generateInventoryCsv(eventUpdateFilterMinutes: number = 0)
         buildDropQuarantineFilter(eventMappingIds),
         // Price Guard judges Ticketmaster events only, so its settings come from
         // that roster alone. A failed read leaves the guard off for this run.
-        Event.find({ mapping_id: { $in: eventMappingIds } }, { mapping_id: 1, priceGuardPct: 1 }).lean()
+        Event.find({ mapping_id: { $in: eventMappingIds } }, { mapping_id: 1, priceGuardPct: 1, priceGuardStandardPct: 1 }).lean()
           .catch((error: unknown) => { console.error('[CSV] Price Guard settings could not be read — listing everything:', error); return []; }),
         loadDominatedListingsEvents(eventMappingIds),
         SchedulerSettings.findOne({}).lean() as Promise<any>,
@@ -796,13 +796,16 @@ export async function generateInventoryCsv(eventUpdateFilterMinutes: number = 0)
       // Price Guard needs every listing of an event, of every ticket type and
       // before any other filter, to know a section's middle price. They are
       // noted here as the chunks go by, so the inventory is read only once.
-      const guardDefault = priceGuardPctFor(schedulerSettings?.priceGuardPct);
-      const guardPct = new Map<string, number | null | undefined>();
+      const guardDefault = priceGuardDefaultsFrom(schedulerSettings);
+      const guardPct = new Map<string, EventPriceGuard>();
       const guardJudged: string[] = [];
-      for (const e of guardEvents as Array<{ mapping_id?: string; priceGuardPct?: number | null }>) {
+      for (const e of guardEvents as Array<{ mapping_id?: string; priceGuardPct?: number | null; priceGuardStandardPct?: number | null }>) {
         if (!e.mapping_id) continue;
         guardJudged.push(e.mapping_id);
-        if (priceGuardPctFor(e.priceGuardPct, guardDefault) > 0) guardPct.set(e.mapping_id, e.priceGuardPct);
+        const own = eventPriceGuardOf(e);
+        const pcts = priceGuardPctsFor(own, guardDefault);
+        // Switched off on the Export CSV page: nothing is judged, and the run closes every open hold record.
+        if (schedulerSettings?.priceGuardEnabled !== false && (pcts.resale > 0 || pcts.standard > 0)) guardPct.set(e.mapping_id, own);
       }
       const guardRows = new Map<string, PriceGuardRow[]>();
       const minSeatFilter: number = schedulerSettings?.minSeatFilter ?? 0;
@@ -903,7 +906,7 @@ export async function generateInventoryCsv(eventUpdateFilterMinutes: number = 0)
         return { success: false, message: 'No inventory data found. Check if events exist and have inventory data.' };
       }
 
-      // Price Guard: resale priced far below its section is held until the price
+      // Price Guard: a listing priced far below its section is held until the price
       // is normal again. Before dominated listings and the section min-seat
       // totals, so both see only what actually reaches the file.
       if (guardJudged.length > 0) {
@@ -1353,7 +1356,9 @@ export async function* generateInventoryCsvStream(
     // export with N chunks that was 2N redundant DB round-trips.
     const exclusionFilter = await buildExclusionFilter(eventMappingIds);
     const dropQuarantineFilter = await buildDropQuarantineFilter(eventMappingIds);
-    const priceGuardFilter = await buildPriceGuardFilter(eventMappingIds, eventDocs, priceGuardPctFor(schedulerSettings?.priceGuardPct));
+    const priceGuardFilter = schedulerSettings?.priceGuardEnabled === false
+      ? ALLOW_ALL
+      : await buildPriceGuardFilter(eventMappingIds, eventDocs, priceGuardDefaultsFrom(schedulerSettings));
     const dominatedEvents = await loadDominatedListingsEvents(eventMappingIds);
     let quarantinedCount = 0;
 
@@ -1737,6 +1742,7 @@ export async function updateSchedulerSettings(updates: {
   minSeatFilterMode?: 'row' | 'section';
   dominatedListingsEnabled?: boolean;
   priceGuardPct?: number;
+  priceGuardStandardPct?: number;
 }) {
   await dbConnect();
   try {

@@ -31,7 +31,9 @@ interface ExportSettings {
   minSeatFilter: number;
   minSeatFilterMode: 'row' | 'section';
   dominatedListingsEnabled: boolean;
+  priceGuardEnabled: boolean;
   priceGuardPct: number;
+  priceGuardStandardPct: number;
 }
 
 interface CsvStatus {
@@ -112,7 +114,9 @@ const ExportCsvPage: React.FC = () => {
     minSeatFilter: 0,
     minSeatFilterMode: 'section',
     dominatedListingsEnabled: false,
+    priceGuardEnabled: true,
     priceGuardPct: 30,
+    priceGuardStandardPct: 30,
   });
   const [priceGuard, setPriceGuard] = useState<PriceGuardRecord | null>(null);
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
@@ -259,7 +263,9 @@ const ExportCsvPage: React.FC = () => {
             minSeatFilter: dbSettings.minSeatFilter ?? 0,
             minSeatFilterMode: dbSettings.minSeatFilterMode ?? 'section',
             dominatedListingsEnabled: dbSettings.dominatedListingsEnabled ?? false,
+            priceGuardEnabled: dbSettings.priceGuardEnabled ?? true,
             priceGuardPct: dbSettings.priceGuardPct ?? 30,
+            priceGuardStandardPct: dbSettings.priceGuardStandardPct ?? 30,
           });
           setPriceGuard(data.priceGuard ?? null);
           setSchedulerStatus(dbSettings.isRunning ? 'Running' : 'Stopped');
@@ -666,7 +672,9 @@ const ExportCsvPage: React.FC = () => {
           minSeatFilter: settings.minSeatFilter,
           minSeatFilterMode: settings.minSeatFilterMode,
           dominatedListingsEnabled: settings.dominatedListingsEnabled,
+          priceGuardEnabled: settings.priceGuardEnabled,
           priceGuardPct: settings.priceGuardPct,
+          priceGuardStandardPct: settings.priceGuardStandardPct,
         })
       });
       
@@ -875,6 +883,9 @@ const ExportCsvPage: React.FC = () => {
         </div>
       )}
 
+      {/* What Price Guard is holding, and when each listing goes back on sale */}
+      <PriceGuardRecordList record={priceGuard} />
+
       {/* Two-column layout for main content */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
 
@@ -981,21 +992,51 @@ const ExportCsvPage: React.FC = () => {
 
               {/* Price Guard */}
               <div className="p-3 bg-amber-50/40 border border-amber-100 rounded-lg space-y-2">
-                <label htmlFor="priceGuardPct" className="flex items-center gap-1.5 text-xs font-semibold text-slate-700">
-                  <Shield className="w-3.5 h-3.5 text-amber-500" /> Price Guard
-                </label>
-                <div className="flex items-center gap-2">
-                  <input type="number" id="priceGuardPct" value={settings.priceGuardPct}
-                    onChange={(e) => setSettings(prev => ({ ...prev, priceGuardPct: Math.min(100, Math.max(0, parseInt(e.target.value) || 0)) }))}
-                    min="0" max="100"
-                    className="w-20 px-3 py-2 border border-amber-200 rounded-lg text-sm bg-white focus:outline-none focus:ring-2 focus:ring-amber-400 focus:border-transparent" />
-                  <span className="text-xs text-slate-500">% of the section&apos;s middle price</span>
+                <div className="flex items-center justify-between">
+                  <p className="flex items-center gap-1.5 text-xs font-semibold text-slate-700">
+                    <Shield className="w-3.5 h-3.5 text-amber-500" /> Price Guard
+                  </p>
+                  <button type="button" role="switch" aria-checked={settings.priceGuardEnabled} aria-label="Price Guard"
+                    onClick={() => setSettings(prev => ({ ...prev, priceGuardEnabled: !prev.priceGuardEnabled }))}
+                    className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-amber-400 ${
+                      settings.priceGuardEnabled ? 'bg-amber-500' : 'bg-slate-300'
+                    }`}>
+                    <span className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform shadow-sm ${
+                      settings.priceGuardEnabled ? 'translate-x-6' : 'translate-x-1'
+                    }`} />
+                  </button>
                 </div>
+                {!settings.priceGuardEnabled && (
+                  <p className="text-[11px] font-semibold text-slate-600">Off: nothing is held on any event, including events with their own setting.</p>
+                )}
                 <p className="text-[11px] text-amber-600/70">
-                  A resale listing priced below this is kept out of the CSV until its price is normal again.
-                  Applies to every event without its own setting. 0 = off.
+                  A listing priced below this share of its section&apos;s middle price is kept out of the CSV
+                  until its price is normal again. Applies to every event without its own setting.
                 </p>
-                <PriceGuardRecordList record={priceGuard} />
+                <div className="grid grid-cols-2 gap-2">
+                  {([
+                    ['priceGuardPct', 'Resale (fan and broker)'],
+                    ['priceGuardStandardPct', 'Standard'],
+                  ] as const).map(([key, label]) => (
+                    <div key={key}>
+                      <label htmlFor={key} className="block text-[11px] font-semibold text-slate-600 mb-1">{label}</label>
+                      <div className="flex items-center gap-1.5">
+                        <input type="number" id={key} value={settings[key]}
+                          onChange={(e) => setSettings(prev => ({ ...prev, [key]: Math.min(100, Math.max(0, parseInt(e.target.value) || 0)) }))}
+                          min="0" max="100"
+                          className="w-20 px-3 py-2 border border-amber-200 rounded-lg text-sm bg-white focus:outline-none focus:ring-2 focus:ring-amber-400 focus:border-transparent" />
+                        <span className="text-xs text-slate-500">%{settings[key] === 0 ? ' · off' : ''}</span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+                <ul className="text-[11px] text-slate-600 list-disc pl-4 space-y-0.5">
+                  <li><strong>Example:</strong> at 50%, in a section whose middle price is $100, anything under $50 is not listed. Exactly $50 still is.</li>
+                  <li><strong>Middle price:</strong> half the section&apos;s listings cost more and half cost less. It is not the average or the cheapest seat.</li>
+                  <li><strong>Which price:</strong> Ticketmaster&apos;s price per seat with fees, before our markup.</li>
+                  <li><strong>Off:</strong> 0 turns the guard off for that ticket type.</li>
+                  <li><strong>Small sections:</strong> with fewer than 5 listings, the whole level (all the 100s, all the 200s) is used instead.</li>
+                </ul>
               </div>
 
               {/* Low Seat Auto-Stop */}

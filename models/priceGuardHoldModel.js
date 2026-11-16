@@ -17,6 +17,9 @@ const priceGuardHoldSchema = new mongoose.Schema(
     quantity: { type: Number },
     price: { type: Number },     // Ticketmaster's per-seat price with fees, at the last run that held it
     reason: { type: String },    // e.g. "13% of section median ($193.60)"
+    ticketType: { type: String }, // 'standard' or 'resale'
+    middlePrice: { type: Number },  // the section or level middle price it was compared with
+    releasePrice: { type: Number }, // it lists again once Ticketmaster shows this or more
     firstHeldAt: { type: Date, required: true },
     lastHeldAt: { type: Date, required: true },
     // null while still held. Set by the first run that judges the event and no

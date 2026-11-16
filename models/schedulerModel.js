@@ -87,9 +87,21 @@ const schedulerSettingsSchema = new mongoose.Schema({
     type: Boolean,
     default: false
   },
-  // Price Guard default: a resale listing below this % of its section's middle
-  // price is kept out of the CSV. An event's own setting overrides it. 0 = off.
+  // Price Guard defaults: a listing below this % of its section's middle price
+  // is kept out of the CSV. One for resale (fan and broker), one for standard.
+  // An event's own setting overrides both. 0 = off for that ticket type.
+  // Master switch for Price Guard. Off = nothing is held, whatever the percentages say.
+  priceGuardEnabled: {
+    type: Boolean,
+    default: true
+  },
   priceGuardPct: {
+    type: Number,
+    min: 0,
+    max: 100,
+    default: 30
+  },
+  priceGuardStandardPct: {
     type: Number,
     min: 0,
     max: 100,

@@ -3,13 +3,25 @@ import { ConsecutiveGroup } from '@/models/seatModel';
 import { Event } from '@/models/eventModel';
 import { SchedulerSettings } from '@/models/schedulerModel';
 import { PriceGuardHoldRecord } from '@/models/priceGuardHoldModel';
-import { priceGuard, priceGuardPctFor } from '@/lib/priceGuard';
+import { priceGuard, priceGuardPctFor, priceGuardPctsFor, type PriceGuardPcts, type EventPriceGuard } from '@/lib/priceGuard';
 
-/** The default every event without its own setting uses, as saved on the Export CSV page. */
-export async function getPriceGuardDefault(): Promise<number> {
+/** An event's own Price Guard settings, read off its document. */
+export function eventPriceGuardOf(event: { priceGuardPct?: unknown; priceGuardStandardPct?: unknown } | null | undefined): EventPriceGuard {
+  return { resale: event?.priceGuardPct ?? null, standard: event?.priceGuardStandardPct ?? null };
+}
+
+/** The defaults every event without its own setting uses, as saved on the Export CSV page. */
+export async function getPriceGuardDefault(): Promise<PriceGuardPcts & { enabled: boolean }> {
   await dbConnect();
-  const settings = await SchedulerSettings.findOne({}, { priceGuardPct: 1 }).lean() as { priceGuardPct?: number } | null;
-  return priceGuardPctFor(settings?.priceGuardPct);
+  const settings = await SchedulerSettings.findOne({}, { priceGuardEnabled: 1, priceGuardPct: 1, priceGuardStandardPct: 1 }).lean() as
+    { priceGuardEnabled?: boolean; priceGuardPct?: number; priceGuardStandardPct?: number } | null;
+  // enabled: the master switch on the Export CSV page; off means no event holds anything.
+  return { ...priceGuardDefaultsFrom(settings), enabled: settings?.priceGuardEnabled !== false };
+}
+
+/** The two defaults off a settings document; unset ones fall back to the built-in default. */
+export function priceGuardDefaultsFrom(settings: { priceGuardPct?: unknown; priceGuardStandardPct?: unknown } | null | undefined): PriceGuardPcts {
+  return { resale: priceGuardPctFor(settings?.priceGuardPct), standard: priceGuardPctFor(settings?.priceGuardStandardPct) };
 }
 
 /** A listing Price Guard is keeping out of the CSV right now. */
@@ -23,6 +35,11 @@ export interface PriceGuardHold {
   price: number;
   /** e.g. "13% of section median ($193.60)" */
   reason: string;
+  ticketType: 'standard' | 'resale';
+  /** The middle price it was compared with; null when it is held for having no price. */
+  middlePrice: number | null;
+  /** The price it lists again at: once Ticketmaster shows this or more, the hold ends. */
+  releasePrice: number | null;
 }
 
 /** The fields of an inventory document the guard reads. */
@@ -36,18 +53,21 @@ export interface PriceGuardRow {
  * database now. Nothing is stored: a hold lasts exactly as long as the price
  * stays out of line, and the listing is back in the next CSV once it is not.
  *
- * Ticketmaster inventory only — eVenue and tickets.com carry no resale, which
- * is the only kind the guard judges.
+ * Ticketmaster inventory only, every ticket type — the rule has only been run
+ * on Ticketmaster data, so eVenue and tickets.com are not judged.
  *
- * @param pctByMappingId each event's own setting (Event.priceGuardPct); an event
- *   missing from the map, or with no setting, uses the default. 0 = off.
+ * @param pctByMappingId each event's own settings (eventPriceGuardOf); an event
+ *   missing from the map, or with no setting, uses the defaults. 0 = off.
  */
 export async function loadPriceGuardHolds(
   mappingIds: string[],
-  pctByMappingId: Map<string, number | null | undefined>,
-  defaultPct?: number,
+  pctByMappingId: Map<string, EventPriceGuard>,
+  defaults?: PriceGuardPcts,
 ): Promise<PriceGuardHold[]> {
-  const guarded = mappingIds.filter((id) => priceGuardPctFor(pctByMappingId.get(id), defaultPct) > 0);
+  const guarded = mappingIds.filter((id) => {
+    const pcts = priceGuardPctsFor(pctByMappingId.get(id), defaults);
+    return pcts.resale > 0 || pcts.standard > 0;
+  });
   if (guarded.length === 0) return [];
   await dbConnect();
 
@@ -64,7 +84,7 @@ export async function loadPriceGuardHolds(
     const list = byEvent.get(row.mapping_id);
     if (list) list.push(row); else byEvent.set(row.mapping_id, [row]);
   }
-  return judgePriceGuard(byEvent, pctByMappingId, defaultPct);
+  return judgePriceGuard(byEvent, pctByMappingId, defaults);
 }
 
 /**
@@ -75,19 +95,21 @@ export async function loadPriceGuardHolds(
  */
 export function judgePriceGuard(
   byEvent: Map<string, PriceGuardRow[]>,
-  pctByMappingId: Map<string, number | null | undefined>,
-  defaultPct?: number,
+  pctByMappingId: Map<string, EventPriceGuard>,
+  defaults?: PriceGuardPcts,
 ): PriceGuardHold[] {
+  // Same test the CSV row mapper uses for resale.
+  const isResale = (r: PriceGuardRow) => r.inventory?.splitType !== 'NEVERLEAVEONE';
   const holds: PriceGuardHold[] = [];
   for (const [mappingId, rows] of byEvent) {
+    const pcts = priceGuardPctsFor(pctByMappingId.get(mappingId), defaults);
     const verdicts = priceGuard(
       rows.map((r) => ({
         section: String(r.inventory?.section ?? ''),
         price: Number(r.inventory?.cost),
-        // Same test the CSV row mapper uses for resale.
-        isResale: r.inventory?.splitType !== 'NEVERLEAVEONE',
+        isResale: isResale(r),
       })),
-      priceGuardPctFor(pctByMappingId.get(mappingId), defaultPct),
+      pcts,
     );
     verdicts.forEach((v, i) => {
       if (!v) return;
@@ -102,6 +124,9 @@ export function judgePriceGuard(
         reason: v.ref
           ? `${Math.round((v.ratio ?? 0) * 100)}% of ${v.reason} ($${v.ref.toFixed(2)})`
           : 'no price from Ticketmaster',
+        ticketType: isResale(rows[i]) ? 'resale' : 'standard',
+        middlePrice: v.ref ?? null,
+        releasePrice: v.ref ? Math.ceil(v.ref * (isResale(rows[i]) ? pcts.resale : pcts.standard)) / 100 : null,
       });
     });
   }
@@ -132,7 +157,10 @@ export async function recordPriceGuardHolds(holds: PriceGuardHold[], judgedMappi
         updateOne: {
           filter: { mappingId: h.mappingId, inventoryId: h.inventoryId, releasedAt: null },
           update: {
-            $set: { lastHeldAt: now, price: h.price, reason: h.reason, quantity: h.quantity },
+            $set: {
+              lastHeldAt: now, price: h.price, reason: h.reason, quantity: h.quantity, ticketType: h.ticketType,
+              middlePrice: h.middlePrice, releasePrice: h.releasePrice,
+            },
             $setOnInsert: {
               firstHeldAt: now,
               section: h.section,
@@ -154,45 +182,57 @@ export async function recordPriceGuardHolds(holds: PriceGuardHold[], judgedMappi
   );
 }
 
-/** One line of the record, as the Export CSV page shows it. */
-export interface PriceGuardHoldEntry {
-  id: string;
+/** One event's line in the Export CSV page's summary. */
+export interface PriceGuardEventSummary {
   eventId: string | null;
   eventName: string;
-  section: string;
-  row: string;
-  quantity: number;
-  price: number;
-  reason: string;
-  firstHeldAt: string;
-  releasedAt: string | null;
+  held: number;
+  resale: number;
+  standard: number;
+  /** When the longest-held of its listings was first held. */
+  since: string;
 }
 
-/** The record, still-held listings first, then the most recently held. */
-export async function recentPriceGuardHolds(limit = 30): Promise<{ heldNow: number; entries: PriceGuardHoldEntry[] }> {
+/**
+ * What Price Guard is holding now, one line per event, most held first. The
+ * listings themselves are on each event's page. Counted from the record the CSV
+ * runs keep, so it is as fresh as the last run.
+ */
+export async function priceGuardSummary(limit = 100): Promise<{
+  heldNow: number; eventsHeld: number; releasedRecently: number; events: PriceGuardEventSummary[];
+}> {
   await dbConnect();
-  const [heldNow, docs] = await Promise.all([
-    PriceGuardHoldRecord.countDocuments({ releasedAt: null }),
-    // null sorts first ascending, so open records lead.
-    PriceGuardHoldRecord.find({}).sort({ releasedAt: 1, lastHeldAt: -1 }).limit(limit).lean(),
+  const [groups, releasedRecently] = await Promise.all([
+    PriceGuardHoldRecord.aggregate([
+      { $match: { releasedAt: null } },
+      {
+        $group: {
+          _id: '$mappingId',
+          eventId: { $first: '$eventId' },
+          eventName: { $first: '$eventName' },
+          held: { $sum: 1 },
+          resale: { $sum: { $cond: [{ $eq: ['$ticketType', 'resale'] }, 1, 0] } },
+          standard: { $sum: { $cond: [{ $eq: ['$ticketType', 'standard'] }, 1, 0] } },
+          since: { $min: '$firstHeldAt' },
+        },
+      },
+      { $sort: { held: -1, since: 1 } },
+    ]),
+    PriceGuardHoldRecord.countDocuments({ releasedAt: { $ne: null } }),
   ]);
-  type Doc = {
-    _id: unknown; eventId?: string; eventName?: string; section?: string; row?: string; quantity?: number;
-    price?: number; reason?: string; firstHeldAt: Date; releasedAt?: Date | null;
-  };
+  type Group = { eventId?: string; eventName?: string; held: number; resale: number; standard: number; since: Date };
+  const all = groups as Group[];
   return {
-    heldNow,
-    entries: (docs as unknown as Doc[]).map((d) => ({
-      id: String(d._id),
-      eventId: d.eventId ?? null,
-      eventName: d.eventName ?? '',
-      section: d.section ?? '',
-      row: d.row ?? '',
-      quantity: d.quantity ?? 0,
-      price: d.price ?? 0,
-      reason: d.reason ?? '',
-      firstHeldAt: new Date(d.firstHeldAt).toISOString(),
-      releasedAt: d.releasedAt ? new Date(d.releasedAt).toISOString() : null,
+    heldNow: all.reduce((n, g) => n + g.held, 0),
+    eventsHeld: all.length,
+    releasedRecently,
+    events: all.slice(0, limit).map((g) => ({
+      eventId: g.eventId ?? null,
+      eventName: g.eventName ?? '',
+      held: g.held,
+      resale: g.resale,
+      standard: g.standard,
+      since: new Date(g.since).toISOString(),
     })),
   };
 }
