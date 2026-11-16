@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { currentHealth, cleanupExpiredJars } from '@/lib/farmHealth.js';
+import { currentHealth, cleanupExpiredJars, recordStale } from '@/lib/farmHealth.js';
 import { maybeAlert, sendTestAlert, alertConfig, alertHistory } from '@/lib/farmAlerts.js';
 import { whatsAppStatus, initWhatsApp, stopWhatsApp, logoutWhatsApp } from '@/lib/whatsappClient.js';
 
@@ -60,6 +60,9 @@ async function runCheck() {
   const health = await currentHealth();
   state.lastRunAt = new Date().toISOString();
   state.runCount++;
+
+  // The record must never take the check down with it.
+  await recordStale(health).catch((e: unknown) => console.error('[coverage] stale log failed:', e));
 
   const alert = await maybeAlert(health);
 

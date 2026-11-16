@@ -1,7 +1,7 @@
 'use server';
 
 import { revalidatePath } from 'next/cache';
-import { cleanupExpiredJars, currentHealth } from '@/lib/farmHealth.js';
+import { cleanupExpiredJars, currentHealth, recordStale } from '@/lib/farmHealth.js';
 import { maybeAlert, sendTestAlert } from '@/lib/farmAlerts.js';
 import { initWhatsApp, stopWhatsApp, logoutWhatsApp, refreshWhatsAppSettings } from '@/lib/whatsappClient.js';
 import { saveAlertSettings } from '@/lib/alertSettings.js';
@@ -14,6 +14,7 @@ export type ActionResult = { ok: boolean; message: string };
 export async function checkNowAction(): Promise<ActionResult> {
   try {
     const health = await currentHealth();
+    await recordStale(health).catch(() => {});
     const alert = await maybeAlert(health);
     revalidatePath(PAGE);
     return {
