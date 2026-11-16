@@ -5,6 +5,7 @@ import moment from 'moment';
 import { Download, Upload, Settings, BarChart3, Clock, Trash2, AlertTriangle, Play, Square, RefreshCw, Eye, Zap, Shield, ChevronDown, CheckCircle2, XCircle, Timer, Layers } from 'lucide-react';
 import { deleteStaleInventory } from '../../../actions/seatActions';
 import CsvRunStats from './CsvRunStats';
+import PriceGuardRecordList, { type PriceGuardRecord } from './PriceGuardRecordList';
 
 // Simple toast notification function
 const showMessage = (text: string, type: 'success' | 'error' | 'info' = 'info') => {
@@ -30,6 +31,7 @@ interface ExportSettings {
   minSeatFilter: number;
   minSeatFilterMode: 'row' | 'section';
   dominatedListingsEnabled: boolean;
+  priceGuardPct: number;
 }
 
 interface CsvStatus {
@@ -110,7 +112,9 @@ const ExportCsvPage: React.FC = () => {
     minSeatFilter: 0,
     minSeatFilterMode: 'section',
     dominatedListingsEnabled: false,
+    priceGuardPct: 30,
   });
+  const [priceGuard, setPriceGuard] = useState<PriceGuardRecord | null>(null);
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
   const [schedulerStatus, setSchedulerStatus] = useState<string>('Stopped');
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
@@ -255,7 +259,9 @@ const ExportCsvPage: React.FC = () => {
             minSeatFilter: dbSettings.minSeatFilter ?? 0,
             minSeatFilterMode: dbSettings.minSeatFilterMode ?? 'section',
             dominatedListingsEnabled: dbSettings.dominatedListingsEnabled ?? false,
+            priceGuardPct: dbSettings.priceGuardPct ?? 30,
           });
+          setPriceGuard(data.priceGuard ?? null);
           setSchedulerStatus(dbSettings.isRunning ? 'Running' : 'Stopped');
           setPerformanceMetrics({
             totalRuns: dbSettings.totalRuns,
@@ -660,6 +666,7 @@ const ExportCsvPage: React.FC = () => {
           minSeatFilter: settings.minSeatFilter,
           minSeatFilterMode: settings.minSeatFilterMode,
           dominatedListingsEnabled: settings.dominatedListingsEnabled,
+          priceGuardPct: settings.priceGuardPct,
         })
       });
       
@@ -970,6 +977,25 @@ const ExportCsvPage: React.FC = () => {
                   per-seat price &mdash; anything a better seat matches or beats is dropped.
                   Applies to every event unless its exclusion rules say otherwise.
                 </p>
+              </div>
+
+              {/* Price Guard */}
+              <div className="p-3 bg-amber-50/40 border border-amber-100 rounded-lg space-y-2">
+                <label htmlFor="priceGuardPct" className="flex items-center gap-1.5 text-xs font-semibold text-slate-700">
+                  <Shield className="w-3.5 h-3.5 text-amber-500" /> Price Guard
+                </label>
+                <div className="flex items-center gap-2">
+                  <input type="number" id="priceGuardPct" value={settings.priceGuardPct}
+                    onChange={(e) => setSettings(prev => ({ ...prev, priceGuardPct: Math.min(100, Math.max(0, parseInt(e.target.value) || 0)) }))}
+                    min="0" max="100"
+                    className="w-20 px-3 py-2 border border-amber-200 rounded-lg text-sm bg-white focus:outline-none focus:ring-2 focus:ring-amber-400 focus:border-transparent" />
+                  <span className="text-xs text-slate-500">% of the section&apos;s middle price</span>
+                </div>
+                <p className="text-[11px] text-amber-600/70">
+                  A resale listing priced below this is kept out of the CSV until its price is normal again.
+                  Applies to every event without its own setting. 0 = off.
+                </p>
+                <PriceGuardRecordList record={priceGuard} />
               </div>
 
               {/* Low Seat Auto-Stop */}

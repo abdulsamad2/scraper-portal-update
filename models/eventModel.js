@@ -70,6 +70,14 @@ const eventSchema = new mongoose.Schema(
       type: Boolean,
       default: true, // Include RESALE seats in CSV export
     },
+    // Price Guard: a resale listing below this % of its section's middle price is
+    // kept out of the CSV. null = use the default (lib/priceGuard), 0 = off.
+    priceGuardPct: {
+      type: Number,
+      default: null,
+      min: 0,
+      max: 100,
+    },
     Last_Updated: {
       type: Date,
       default: Date.now,

@@ -846,6 +846,32 @@ export async function deleteEvent(eventId: string) {
 /**
  * Toggle CSV export setting (includeStandardSeats or includeResaleSeats) for an event.
  */
+/**
+ * Set one event's Price Guard percentage. null puts it back on the default,
+ * 0 switches the guard off for that event. Ticketmaster events only: the guard
+ * judges resale listings, which the other rosters do not carry.
+ */
+export async function setPriceGuardPct(eventId: string, pct: number | null) {
+  if (!eventId || typeof eventId !== 'string') {
+    return { error: 'Invalid event ID provided' };
+  }
+  if (pct !== null && !(Number.isInteger(pct) && pct >= 0 && pct <= 100)) {
+    return { error: 'Price Guard must be a whole number from 0 to 100' };
+  }
+
+  await dbConnect();
+  try {
+    const updated = await Event
+      .findByIdAndUpdate(eventId, { priceGuardPct: pct }, { new: true, runValidators: true })
+      .maxTimeMS(5000);
+    if (!updated) return { error: 'Price Guard applies to Ticketmaster events only' };
+    return { priceGuardPct: updated.priceGuardPct ?? null };
+  } catch (error) {
+    console.error('Error saving Price Guard setting:', error);
+    return { error: (error as Error).message || 'Failed to save Price Guard setting' };
+  }
+}
+
 export async function toggleCsvExportSetting(
   eventId: string,
   field: 'includeStandardSeats' | 'includeResaleSeats',

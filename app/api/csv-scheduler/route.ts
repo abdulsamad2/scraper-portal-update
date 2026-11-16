@@ -9,6 +9,8 @@ import { generateInventoryCsv, uploadCsvToSyncService } from '@/actions/csvActio
 import { createErrorLog } from '@/actions/errorLogActions';
 import { NextRequest, NextResponse } from 'next/server';
 import { requireFeatureFlag } from '@/lib/featureFlags';
+import { recentPriceGuardHolds } from '@/lib/priceGuardHolds';
+import { priceGuardPctFor } from '@/lib/priceGuard';
 import { startCsvRun, getCsvRunSummary, CSV_RUN_SOURCE_LABELS, type CsvRunStats } from '@/lib/csvRunLock';
 
 // Scheduler metrics for monitoring
@@ -327,7 +329,10 @@ interface SchedulerResponse {
     minSeatFilter: number;
     minSeatFilterMode: 'row' | 'section';
     dominatedListingsEnabled: boolean;
+    priceGuardPct: number;
   };
+  /** What Price Guard is holding and has recently held. */
+  priceGuard?: Awaited<ReturnType<typeof recentPriceGuardHolds>>;
   /** The run in progress (any worker, any source) and averages over recent runs. */
   csvRuns?: Awaited<ReturnType<typeof getCsvRunSummary>>;
   metrics?: {
@@ -372,7 +377,9 @@ export async function GET(request: Request) {
         minSeatFilter: settings.minSeatFilter ?? 0,
         minSeatFilterMode: settings.minSeatFilterMode ?? 'section',
         dominatedListingsEnabled: settings.dominatedListingsEnabled ?? false,
+        priceGuardPct: priceGuardPctFor(settings.priceGuardPct),
       },
+      priceGuard: await recentPriceGuardHolds().catch(() => undefined),
       csvRuns: await getCsvRunSummary().catch(() => undefined),
     };
 
@@ -501,6 +508,7 @@ export async function POST(req: NextRequest) {
         minSeatFilter?: number;
         minSeatFilterMode?: 'row' | 'section';
         dominatedListingsEnabled?: boolean;
+        priceGuardPct?: number;
       } = {};
       if (intervalMinutes !== undefined) updates.scheduleRateMinutes = intervalMinutes;
       if (uploadToSync !== undefined) updates.uploadToSync = uploadToSync;
@@ -510,6 +518,7 @@ export async function POST(req: NextRequest) {
       if (typeof body.minSeatFilter === 'number') updates.minSeatFilter = Math.min(Math.max(body.minSeatFilter, 0), 100);
       if (body.minSeatFilterMode === 'row' || body.minSeatFilterMode === 'section') updates.minSeatFilterMode = body.minSeatFilterMode;
       if (typeof body.dominatedListingsEnabled === 'boolean') updates.dominatedListingsEnabled = body.dominatedListingsEnabled;
+      if (typeof body.priceGuardPct === 'number' && Number.isFinite(body.priceGuardPct)) updates.priceGuardPct = Math.min(Math.max(Math.round(body.priceGuardPct), 0), 100);
 
       await updateSchedulerSettings(updates);
 

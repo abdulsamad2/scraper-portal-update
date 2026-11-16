@@ -11,6 +11,9 @@ import {
 import EventDetailActions from './EventDetailActions';
 import PriceEditor from './PriceEditor';
 import CsvExportToggles from './CsvExportToggles';
+import PriceGuardCard from './PriceGuardCard';
+import { loadPriceGuardHolds, getPriceGuardDefault } from '@/lib/priceGuardHolds';
+import { DEFAULT_PRICE_GUARD_PCT } from '@/lib/priceGuard';
 
 interface EventDetailsProps {
   params: Promise<{ id: string }>;
@@ -34,6 +37,7 @@ interface EventType {
   brokerMarkupAdjustment?: number;
   includeStandardSeats?: boolean;
   includeResaleSeats?: boolean;
+  priceGuardPct?: number | null;
   Last_Updated?: string;
   createdAt?: string;
   updatedAt?: string;
@@ -67,6 +71,15 @@ export default async function EventDetailsPage({ params }: EventDetailsProps) {
   const inventoryPromise = event.mapping_id
     ? getInventoryCountsByType([event.mapping_id])
     : Promise.resolve({} as Record<string, { standard: number; resale: number; broker: number; standardRows: number; resaleRows: number; brokerRows: number; standardAvgCost: number | null; resaleAvgCost: number | null; brokerAvgCost: number | null }>);
+
+  // What Price Guard is holding right now. A failed read shows an empty list, not a broken page.
+  const priceGuardPct = event.priceGuardPct ?? null;
+  const priceGuardPromise = getPriceGuardDefault().catch(() => DEFAULT_PRICE_GUARD_PCT).then(async (defaultPct) => ({
+    defaultPct,
+    holds: event.mapping_id
+      ? await loadPriceGuardHolds([event.mapping_id], new Map([[event.mapping_id, priceGuardPct]]), defaultPct).catch(() => [])
+      : [],
+  }));
 
   const isActive = !event.Skip_Scraping;
   const lastUpdated = event.Last_Updated || event.updatedAt;
@@ -342,6 +355,11 @@ export default async function EventDetailsPage({ params }: EventDetailsProps) {
             initialStandardAdj={stdAdj}
             initialResaleAdj={resAdj}
             initialBrokerAdj={brkAdj}
+          />
+          <PriceGuardCard
+            eventId={id}
+            eventPct={priceGuardPct}
+            {...await priceGuardPromise}
           />
         </div>
       </div>
