@@ -18,7 +18,6 @@ import {
   Search,
   Shield,
   Users,
-  Bell,
   ChevronsLeft,
   ChevronsRight, Zap,
   Gauge,
@@ -188,11 +187,6 @@ const DashboardLayout = ({ children }: { children: React.ReactNode }) => {
       label: 'Export CSV',
       icon: <Download className="w-5 h-5" />,
       flagKey: 'exportCsv' as keyof FeatureFlags,
-    },
-    {
-      path: '/dashboard/inventory-watcher',
-      label: 'Inventory Alerts',
-      icon: <Bell className="w-5 h-5" />,
     },
     {
       path: '/dashboard/drops',

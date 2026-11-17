@@ -8,7 +8,7 @@ import { whatsAppStatus, initWhatsApp, stopWhatsApp, logoutWhatsApp } from '@/li
  * POST /api/coverage              → { action: 'check-now' | 'cleanup' | 'cleanup-dry-run'
  *                                            | 'test-alert' | 'start' | 'stop' }
  *
- * The scheduler runs in-process on the portal, the same way the inventory watcher does.
+ * The scheduler runs in-process on the portal.
  * That is deliberate: the farm cannot be trusted to alarm about its own death, and the
  * portal is the one process that is up whenever anyone would look at a dashboard.
  */
