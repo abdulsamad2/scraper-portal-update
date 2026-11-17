@@ -39,5 +39,7 @@ const errorLogSchema = new mongoose.Schema(
 
 // Indexes
 errorLogSchema.index({ eventUrl: 1, createdAt: -1 });
+// Entries expire after 30 days. Without this the log grew to 3.1 million rows.
+errorLogSchema.index({ createdAt: 1 }, { expireAfterSeconds: 30 * 24 * 3600 });
 
 export const ErrorLog = mongoose.models.ErrorLog || mongoose.model("ErrorLog", errorLogSchema);
