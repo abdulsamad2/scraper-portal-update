@@ -1,4 +1,4 @@
-// Tests for the underpriced-listing detector in lib/inventoryWatcher.
+// Tests for the underpriced-listing detector in lib/underpriced.
 //
 // These drive the real findUnderpricedRows export rather than a copy of the
 // arithmetic, so a change to the rule is actually caught. The module imports

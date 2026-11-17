@@ -22,7 +22,7 @@ interface Bargain {
 }
 
 /**
- * The buy-list, polled from the inventory watcher.
+ * The buy-list, polled from /api/underpriced.
  *
  * Lives beside seat drops because it answers the same question — what should I
  * go and buy right now — and because a drop is one of the things that creates a
@@ -58,7 +58,7 @@ export default function UnderpricedView() {
       setRows(list);
       setError(null);
     } catch {
-      setError('Could not reach the inventory watcher.');
+      setError('Could not load the underpriced listings.');
     }
   }, []);
 

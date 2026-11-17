@@ -14,12 +14,8 @@ import {
 /**
  * ── The buy-list, computed from the database ─────────────────────────────────
  *
- * Deliberately not read from the inventory watcher's in-memory state. That
- * state belongs to whichever process happens to serve the request, so with more
- * than one instance the answer depends on which one you reach, it empties on a
- * restart, and it is only as current as the last watch cycle. The listings
- * themselves are in MongoDB, so the buy-list is derived from them on demand and
- * is the same for everyone.
+ * The listings are in MongoDB, so the buy-list is derived from them on demand
+ * and is the same for everyone, whichever instance serves the request.
  *
  * Recomputing costs one projected scan of live inventory, so the result is held
  * briefly: the page polls every few seconds and the underlying prices move on
