@@ -11,9 +11,6 @@ import {
 import EventDetailActions from './EventDetailActions';
 import PriceEditor from './PriceEditor';
 import CsvExportToggles from './CsvExportToggles';
-import PriceGuardCard from './PriceGuardCard';
-import { loadPriceGuardHolds, getPriceGuardDefault, eventPriceGuardOf } from '@/lib/priceGuardHolds';
-import { DEFAULT_PRICE_GUARD_PCT } from '@/lib/priceGuard';
 
 interface EventDetailsProps {
   params: Promise<{ id: string }>;
@@ -37,8 +34,6 @@ interface EventType {
   brokerMarkupAdjustment?: number;
   includeStandardSeats?: boolean;
   includeResaleSeats?: boolean;
-  priceGuardPct?: number | null;
-  priceGuardStandardPct?: number | null;
   Last_Updated?: string;
   createdAt?: string;
   updatedAt?: string;
@@ -72,16 +67,6 @@ export default async function EventDetailsPage({ params }: EventDetailsProps) {
   const inventoryPromise = event.mapping_id
     ? getInventoryCountsByType([event.mapping_id])
     : Promise.resolve({} as Record<string, { standard: number; resale: number; broker: number; standardRows: number; resaleRows: number; brokerRows: number; standardAvgCost: number | null; resaleAvgCost: number | null; brokerAvgCost: number | null }>);
-
-  // What Price Guard is holding right now. A failed read shows an empty list, not a broken page.
-  const priceGuardOwn = { resale: event.priceGuardPct ?? null, standard: event.priceGuardStandardPct ?? null };
-  const priceGuardPromise = getPriceGuardDefault().catch(() => ({ resale: DEFAULT_PRICE_GUARD_PCT, standard: DEFAULT_PRICE_GUARD_PCT, enabled: true })).then(async ({ enabled, ...defaults }) => ({
-    defaults,
-    enabled,
-    holds: enabled && event.mapping_id
-      ? await loadPriceGuardHolds([event.mapping_id], new Map([[event.mapping_id, eventPriceGuardOf(event)]]), defaults).catch(() => [])
-      : [],
-  }));
 
   const isActive = !event.Skip_Scraping;
   const lastUpdated = event.Last_Updated || event.updatedAt;
@@ -357,11 +342,6 @@ export default async function EventDetailsPage({ params }: EventDetailsProps) {
             initialStandardAdj={stdAdj}
             initialResaleAdj={resAdj}
             initialBrokerAdj={brkAdj}
-          />
-          <PriceGuardCard
-            eventId={id}
-            own={priceGuardOwn}
-            {...await priceGuardPromise}
           />
         </div>
       </div>

@@ -87,26 +87,6 @@ const schedulerSettingsSchema = new mongoose.Schema({
     type: Boolean,
     default: false
   },
-  // Price Guard defaults: a listing below this % of its section's middle price
-  // is kept out of the CSV. One for resale (fan and broker), one for standard.
-  // An event's own setting overrides both. 0 = off for that ticket type.
-  // Master switch for Price Guard. Off = nothing is held, whatever the percentages say.
-  priceGuardEnabled: {
-    type: Boolean,
-    default: true
-  },
-  priceGuardPct: {
-    type: Number,
-    min: 0,
-    max: 100,
-    default: 30
-  },
-  priceGuardStandardPct: {
-    type: Number,
-    min: 0,
-    max: 100,
-    default: 30
-  },
   // The CSV run lock (lib/csvRunLock.ts). Held in Mongo, not memory, because
   // every PM2 worker runs its own scheduler interval and only one generation
   // may run at a time across all of them.
