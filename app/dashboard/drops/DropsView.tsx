@@ -1,7 +1,7 @@
 import Link from 'next/link';
 import {
   Zap, CheckCheck, Search, Ticket, ExternalLink, ArrowUpDown, CalendarDays,
-  ChevronLeft, ChevronRight, Timer,
+  ChevronLeft, ChevronRight, Timer, TrendingDown, BellRing, BellOff,
 } from 'lucide-react';
 
 import { fetchDrops } from '@/lib/drops';
@@ -44,6 +44,10 @@ const SORT_OPTIONS: { value: DropSort; label: string }[] = [
 ];
 
 const HOLD_PRESETS: number[] = [15, 30, 45, 60, 120, 240];
+
+// Shared looks for the hold-rule controls
+const FIELD = 'px-3 py-2 text-sm rounded-lg border border-slate-200 bg-white focus:outline-none focus:ring-2 focus:ring-purple-200 focus:border-purple-300';
+const SAVE = 'px-3.5 py-2 text-sm font-semibold rounded-lg bg-purple-600 text-white hover:bg-purple-700 transition-colors';
 
 const STATUSES = [
   { value: 'all', label: 'All' },
@@ -180,116 +184,127 @@ export default async function DropsView({
         {' '}Drops for events that have already started are removed automatically.
       </p>
 
-      {/* The one tunable: how long a drop is withheld from the CSV. Stored in
-          the database and read by the scraper too, so this moves both halves of
-          the rule — when the record is deleted, and when the listing exports. */}
-      <div className="bg-white rounded-xl border border-slate-200 p-4 flex flex-wrap items-center gap-x-6 gap-y-3">
-        <div className="flex items-center gap-2">
-          <Timer className="w-5 h-5 text-purple-600" />
-          <div>
-            <p className="text-sm font-semibold text-slate-800">CSV hold</p>
-            <p className="text-xs text-slate-500">
-              A drop joins the CSV once it has been on sale this long
-            </p>
+      {/* What is held out of the CSV, and for how long. Stored in the database
+          and read by the scraper too, so each control moves both halves of the
+          rule: what the scraper records, and what the CSV withholds. */}
+      <section aria-label="Hold rules" className="bg-white rounded-xl border border-slate-200 overflow-hidden grid lg:grid-cols-2 divide-y lg:divide-y-0 lg:divide-x divide-slate-200">
+        {/* How long */}
+        <div className="p-5">
+          <div className="flex items-start gap-3">
+            <span className="w-9 h-9 rounded-lg bg-purple-50 flex items-center justify-center shrink-0">
+              <Timer className="w-5 h-5 text-purple-600" />
+            </span>
+            <div>
+              <h2 className="text-sm font-semibold text-slate-800">CSV hold</h2>
+              <p className="text-xs text-slate-500 mt-0.5">
+                A drop or price cut joins the CSV once it has been on sale this long.
+              </p>
+            </div>
           </div>
-        </div>
 
-        <form action={setDropHoldMinutes} className="flex items-center gap-2">
-          <input
-            type="number"
-            name="holdMinutes"
-            defaultValue={holdMinutes}
-            min={1}
-            max={1440}
-            className="w-24 px-3 py-2 text-sm rounded-lg border border-slate-200 focus:outline-none focus:ring-2 focus:ring-purple-200"
-          />
-          <span className="text-sm text-slate-500">minutes</span>
-          <button
-            type="submit"
-            className="px-3 py-2 text-sm font-semibold rounded-lg bg-purple-600 text-white hover:bg-purple-700"
-          >
-            Save
-          </button>
-        </form>
+          <form action={setDropHoldMinutes} className="flex items-center gap-2 mt-4">
+            <label htmlFor="holdMinutes" className="sr-only">Hold, in minutes</label>
+            <input
+              id="holdMinutes"
+              type="number"
+              name="holdMinutes"
+              defaultValue={holdMinutes}
+              min={1}
+              max={1440}
+              className={FIELD + ' w-24'}
+            />
+            <span className="text-sm text-slate-500">minutes</span>
+            <button type="submit" className={SAVE}>Save</button>
+          </form>
 
-        <div className="flex items-center gap-1.5">
-          {HOLD_PRESETS.map((m) => (
-            <form key={m} action={setDropHoldMinutes}>
-              <input type="hidden" name="holdMinutes" value={m} />
-              <button
-                type="submit"
-                className={`px-2.5 py-1.5 text-xs rounded-lg border ${
-                  holdMinutes === m
-                    ? 'bg-purple-50 border-purple-300 text-purple-800 font-semibold'
-                    : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
-                }`}
-              >
-                {m < 60 ? `${m}m` : `${m / 60}h`}
-              </button>
-            </form>
-          ))}
-        </div>
+          <div className="flex flex-wrap items-center gap-1.5 mt-3">
+            {HOLD_PRESETS.map((m) => (
+              <form key={m} action={setDropHoldMinutes}>
+                <input type="hidden" name="holdMinutes" value={m} />
+                <button
+                  type="submit"
+                  aria-pressed={holdMinutes === m}
+                  className={`px-2.5 py-1 text-xs rounded-full border transition-colors ${
+                    holdMinutes === m
+                      ? 'bg-purple-600 border-purple-600 text-white font-semibold'
+                      : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
+                  }`}
+                >
+                  {m < 60 ? `${m}m` : `${m / 60}h`}
+                </button>
+              </form>
+            ))}
+          </div>
 
-        <p className="text-xs text-slate-400 ml-auto">
-          Applies to the scraper too — it deletes a drop at the same moment.
-        </p>
-      </div>
-
-      {/* Price cuts: detected and announced by the scraper, held like any drop */}
-      <form action={setPriceDropSettings} className="bg-white rounded-xl border border-slate-200 p-4 flex flex-wrap items-end gap-x-6 gap-y-3">
-        <div className="max-w-xs">
-          <p className="text-sm font-semibold text-slate-800">Price cuts</p>
-          <p className="text-xs text-slate-500">
-            A listing whose price falls this much between two scrapes is held like a drop. 0 turns it off.
+          <p className="text-xs text-slate-400 mt-3">
+            The scraper releases a held listing at the same moment.
           </p>
         </div>
-        <div>
-          <label htmlFor="priceDropPct" className="block text-xs font-medium text-slate-600 mb-1">Hold a fall of at least</label>
-          <div className="flex items-center gap-2">
-            <input
-              id="priceDropPct"
-              type="number"
-              name="priceDropPct"
-              defaultValue={priceDropPct}
-              min={0}
-              max={95}
-              className="w-20 px-3 py-2 text-sm rounded-lg border border-slate-200 focus:outline-none focus:ring-2 focus:ring-purple-200"
-            />
-            <span className="text-sm text-slate-500">%</span>
+
+        {/* Price cuts: detected and announced by the scraper, held like any drop */}
+        <form action={setPriceDropSettings} className="p-5">
+          <div className="flex items-start justify-between gap-3">
+            <div className="flex items-start gap-3">
+              <span className="w-9 h-9 rounded-lg bg-orange-50 flex items-center justify-center shrink-0">
+                <TrendingDown className="w-5 h-5 text-orange-600" />
+              </span>
+              <div>
+                <h2 className="text-sm font-semibold text-slate-800">Price cuts</h2>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  A listing whose price falls sharply between two scrapes is held like a drop.
+                </p>
+              </div>
+            </div>
+            <span className={`shrink-0 text-[11px] font-semibold px-2 py-1 rounded-full ${
+              priceDropPct > 0 ? 'bg-green-100 text-green-700' : 'bg-slate-100 text-slate-500'
+            }`}>
+              {priceDropPct > 0 ? `Holding ${priceDropPct}%+` : 'Off'}
+            </span>
           </div>
-        </div>
-        <div>
-          <label htmlFor="priceDropAlertPct" className="block text-xs font-medium text-slate-600 mb-1">Alert from</label>
-          <div className="flex items-center gap-2">
-            <input
-              id="priceDropAlertPct"
-              type="number"
-              name="priceDropAlertPct"
-              defaultValue={priceDropAlertPct}
-              min={0}
-              max={95}
-              className="w-20 px-3 py-2 text-sm rounded-lg border border-slate-200 focus:outline-none focus:ring-2 focus:ring-purple-200"
-            />
-            <span className="text-sm text-slate-500">%</span>
+
+          <div className="grid grid-cols-2 gap-4 mt-4">
+            <div>
+              <label htmlFor="priceDropPct" className="block text-xs font-medium text-slate-600 mb-1">Hold a fall of at least</label>
+              <div className="flex items-center gap-2">
+                <input id="priceDropPct" type="number" name="priceDropPct" defaultValue={priceDropPct} min={0} max={95} className={FIELD + ' w-20'} />
+                <span className="text-sm text-slate-500">%</span>
+              </div>
+              <p className="text-[11px] text-slate-400 mt-1">0 turns price cuts off.</p>
+            </div>
+            <div>
+              <label htmlFor="priceDropAlertPct" className="block text-xs font-medium text-slate-600 mb-1">Alert on Discord from</label>
+              <div className="flex items-center gap-2">
+                <input id="priceDropAlertPct" type="number" name="priceDropAlertPct" defaultValue={priceDropAlertPct} min={0} max={95} className={FIELD + ' w-20'} />
+                <span className="text-sm text-slate-500">%</span>
+              </div>
+              <p className="text-[11px] text-slate-400 mt-1">Deeper cuts only, to keep the channel quiet.</p>
+            </div>
           </div>
-        </div>
-        <div className="flex-1 min-w-[260px]">
-          <label htmlFor="discordWebhookUrl" className="block text-xs font-medium text-slate-600 mb-1">
-            Discord webhook for alerts {discordWebhookUrl ? '' : '(none set — no alerts are sent)'}
-          </label>
-          <input
-            id="discordWebhookUrl"
-            type="url"
-            name="discordWebhookUrl"
-            defaultValue={discordWebhookUrl}
-            placeholder="https://discord.com/api/webhooks/…"
-            className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 focus:outline-none focus:ring-2 focus:ring-purple-200"
-          />
-        </div>
-        <button type="submit" className="px-3 py-2 text-sm font-semibold rounded-lg bg-purple-600 text-white hover:bg-purple-700">
-          Save
-        </button>
-      </form>
+
+          <div className="mt-4">
+            <label htmlFor="discordWebhookUrl" className="flex items-center gap-1.5 text-xs font-medium text-slate-600 mb-1">
+              {discordWebhookUrl
+                ? <BellRing className="w-3.5 h-3.5 text-green-600" aria-hidden />
+                : <BellOff className="w-3.5 h-3.5 text-slate-400" aria-hidden />}
+              Discord webhook
+              <span className={discordWebhookUrl ? 'text-green-700' : 'text-slate-400'}>
+                {discordWebhookUrl ? '· alerts on' : '· none saved, no alerts are sent'}
+              </span>
+            </label>
+            <div className="flex items-center gap-2">
+              <input
+                id="discordWebhookUrl"
+                type="url"
+                name="discordWebhookUrl"
+                defaultValue={discordWebhookUrl}
+                placeholder="https://discord.com/api/webhooks/…"
+                className={FIELD + ' flex-1 min-w-0'}
+              />
+              <button type="submit" className={SAVE}>Save</button>
+            </div>
+          </div>
+        </form>
+      </section>
 
       {/* Filters — links, resolved on the server */}
       <div className="flex flex-wrap items-center gap-3">
@@ -645,7 +660,8 @@ function DropRow({ drop, holdMinutes }: { drop: DropRecord; holdMinutes: number 
             </span>
           )}
           {priceCut && (
-            <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-orange-100 text-orange-800 uppercase">
+            <span className="inline-flex items-center gap-1 text-[10px] font-semibold px-1.5 py-0.5 rounded bg-orange-100 text-orange-800 uppercase">
+              <TrendingDown className="w-3 h-3" aria-hidden />
               Price cut{cutPct != null ? ` −${cutPct}%` : ''}
             </span>
           )}
@@ -658,7 +674,7 @@ function DropRow({ drop, holdMinutes }: { drop: DropRecord; holdMinutes: number 
 
         <div className="flex flex-wrap items-center gap-2 mt-2">
           <span className={`text-xs font-bold px-2 py-1 rounded-md shrink-0 ${
-            gone ? 'bg-slate-200 text-slate-600' : 'bg-green-600 text-white'
+            gone ? 'bg-slate-200 text-slate-600' : priceCut ? 'bg-orange-500 text-white' : 'bg-green-600 text-white'
           }`}>
             {priceCut ? '' : '+'}{drop.newSeatCount} seat{drop.newSeatCount === 1 ? '' : 's'}
           </span>
@@ -692,7 +708,12 @@ function DropRow({ drop, holdMinutes }: { drop: DropRecord; holdMinutes: number 
       </div>
 
       <div className="w-24 shrink-0 text-right">
-        <p className={`font-semibold ${gone ? 'text-slate-400' : 'text-slate-800'}`}>
+        {priceCut && drop.oldPrice != null && (
+          <p className="text-xs text-slate-400 line-through">
+            <span className="sr-only">was </span>${drop.oldPrice.toFixed(2)}
+          </p>
+        )}
+        <p className={`font-semibold ${gone ? 'text-slate-400' : priceCut ? 'text-orange-700' : 'text-slate-800'}`}>
           {drop.listPrice != null ? `$${drop.listPrice.toFixed(2)}` : '—'}
         </p>
         <p className="text-xs text-slate-400">per seat</p>
