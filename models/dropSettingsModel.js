@@ -12,6 +12,13 @@ const dropSettingsSchema = new mongoose.Schema(
   {
     key: { type: String, required: true, unique: true, default: "singleton" },
     holdMinutes: { type: Number, required: true, default: 45, min: 1, max: 1440 },
+    // A listing whose price falls by this % or more between two scrapes is held
+    // like a drop ("price cut"). 0 = off. Read by the scraper, which detects it.
+    priceDropPct: { type: Number, default: 35, min: 0, max: 95 },
+    // Only cuts at least this deep are announced on Discord.
+    priceDropAlertPct: { type: Number, default: 50, min: 0, max: 95 },
+    // Discord webhook the scraper announces price cuts on. Empty = no alerts.
+    discordWebhookUrl: { type: String, default: "" },
     updatedBy: { type: String },
   },
   { timestamps: true, collection: "drop_settings" }

@@ -29,6 +29,32 @@ export async function acknowledgeDrop(formData: FormData) {
   }
 }
 
+/**
+ * Change what counts as a price cut and where cuts are announced. Both are read
+ * by the scraper, which does the detecting and the announcing.
+ */
+export async function setPriceDropSettings(formData: FormData) {
+  const pct = Number(formData.get('priceDropPct'));
+  const alertPct = Number(formData.get('priceDropAlertPct'));
+  const valid = (n: number) => Number.isFinite(n) && n >= 0 && n <= 95;
+  if (!valid(pct) || !valid(alertPct)) return;
+  const webhook = String(formData.get('discordWebhookUrl') ?? '').trim();
+  // Only a Discord webhook: the scraper posts to whatever is saved here.
+  if (webhook && !/^https:\/\/(discord|discordapp)\.com\/api\/webhooks\/\S+$/.test(webhook)) return;
+
+  await dbConnect();
+  try {
+    await DropSettings.updateOne(
+      { key: 'singleton' },
+      { $set: { priceDropPct: Math.round(pct), priceDropAlertPct: Math.round(alertPct), discordWebhookUrl: webhook } },
+      { upsert: true }
+    );
+    revalidatePath(PAGE);
+  } catch (error) {
+    console.error('Error saving price-cut settings:', error);
+  }
+}
+
 /** Acknowledge every outstanding drop. */
 export async function acknowledgeAllDrops() {
   await dbConnect();

@@ -6,7 +6,7 @@ import {
 
 import { fetchDrops } from '@/lib/drops';
 import type { DropDateRange, DropSort, DropRecord } from '@/lib/drops';
-import { acknowledgeDrop, acknowledgeAllDrops, setDropHoldMinutes } from '@/actions/dropActions';
+import { acknowledgeDrop, acknowledgeAllDrops, setDropHoldMinutes, setPriceDropSettings } from '@/actions/dropActions';
 import DropsLive from './DropsLive';
 
 /**
@@ -94,7 +94,7 @@ export default async function DropsView({
   const date = sp.date;
   const page = Math.max(1, parseInt(sp.page ?? '1', 10) || 1);
 
-  const { stats, drops, resolvedDate, total, totalPages, pageSize, freshCount, holdMinutes } = await fetchDrops({
+  const { stats, drops, resolvedDate, total, totalPages, pageSize, freshCount, holdMinutes, priceDropPct, priceDropAlertPct, discordWebhookUrl } = await fetchDrops({
     status, search, dateRange: range, sort, date, page, pageSize: 25,
   });
 
@@ -234,6 +234,62 @@ export default async function DropsView({
           Applies to the scraper too — it deletes a drop at the same moment.
         </p>
       </div>
+
+      {/* Price cuts: detected and announced by the scraper, held like any drop */}
+      <form action={setPriceDropSettings} className="bg-white rounded-xl border border-slate-200 p-4 flex flex-wrap items-end gap-x-6 gap-y-3">
+        <div className="max-w-xs">
+          <p className="text-sm font-semibold text-slate-800">Price cuts</p>
+          <p className="text-xs text-slate-500">
+            A listing whose price falls this much between two scrapes is held like a drop. 0 turns it off.
+          </p>
+        </div>
+        <div>
+          <label htmlFor="priceDropPct" className="block text-xs font-medium text-slate-600 mb-1">Hold a fall of at least</label>
+          <div className="flex items-center gap-2">
+            <input
+              id="priceDropPct"
+              type="number"
+              name="priceDropPct"
+              defaultValue={priceDropPct}
+              min={0}
+              max={95}
+              className="w-20 px-3 py-2 text-sm rounded-lg border border-slate-200 focus:outline-none focus:ring-2 focus:ring-purple-200"
+            />
+            <span className="text-sm text-slate-500">%</span>
+          </div>
+        </div>
+        <div>
+          <label htmlFor="priceDropAlertPct" className="block text-xs font-medium text-slate-600 mb-1">Alert from</label>
+          <div className="flex items-center gap-2">
+            <input
+              id="priceDropAlertPct"
+              type="number"
+              name="priceDropAlertPct"
+              defaultValue={priceDropAlertPct}
+              min={0}
+              max={95}
+              className="w-20 px-3 py-2 text-sm rounded-lg border border-slate-200 focus:outline-none focus:ring-2 focus:ring-purple-200"
+            />
+            <span className="text-sm text-slate-500">%</span>
+          </div>
+        </div>
+        <div className="flex-1 min-w-[260px]">
+          <label htmlFor="discordWebhookUrl" className="block text-xs font-medium text-slate-600 mb-1">
+            Discord webhook for alerts {discordWebhookUrl ? '' : '(none set — no alerts are sent)'}
+          </label>
+          <input
+            id="discordWebhookUrl"
+            type="url"
+            name="discordWebhookUrl"
+            defaultValue={discordWebhookUrl}
+            placeholder="https://discord.com/api/webhooks/…"
+            className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 focus:outline-none focus:ring-2 focus:ring-purple-200"
+          />
+        </div>
+        <button type="submit" className="px-3 py-2 text-sm font-semibold rounded-lg bg-purple-600 text-white hover:bg-purple-700">
+          Save
+        </button>
+      </form>
 
       {/* Filters — links, resolved on the server */}
       <div className="flex flex-wrap items-center gap-3">
@@ -530,6 +586,10 @@ function maturityProgress(drop: DropRecord, holdMs: number) {
 function DropRow({ drop, holdMinutes }: { drop: DropRecord; holdMinutes: number }) {
   const gone = drop.status === 'gone';
   const maturity = maturityProgress(drop, holdMinutes * 60_000);
+  const priceCut = drop.kind === 'price_cut';
+  const cutPct = priceCut && drop.oldPrice && drop.listPrice != null
+    ? Math.round((1 - drop.listPrice / drop.oldPrice) * 100)
+    : null;
   const partiallyGone =
     !gone && (drop.seatsRemaining?.length ?? 0) > 0 && drop.seatsRemaining!.length < drop.newSeatCount;
 
@@ -573,6 +633,22 @@ function DropRow({ drop, holdMinutes }: { drop: DropRecord; holdMinutes: number 
           <span className={`font-semibold ${gone ? 'text-slate-500' : 'text-slate-800'}`}>
             Section {drop.section} · Row {drop.row}
           </span>
+          {drop.tags && (
+            <span className={`text-[10px] font-semibold px-1.5 py-0.5 rounded uppercase ${
+              /broker/i.test(drop.tags) ? 'bg-red-100 text-red-700'
+                : /resale/i.test(drop.tags) ? 'bg-amber-100 text-amber-800'
+                : 'bg-blue-100 text-blue-700'
+            }`}>
+              {/resale/i.test(drop.tags)
+                ? `Resale${/broker/i.test(drop.tags) ? ' · Broker' : /fan/i.test(drop.tags) ? ' · Fan' : ''}`
+                : 'Standard'}
+            </span>
+          )}
+          {priceCut && (
+            <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-orange-100 text-orange-800 uppercase">
+              Price cut{cutPct != null ? ` −${cutPct}%` : ''}
+            </span>
+          )}
           {drop.isNewListing && (
             <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-purple-100 text-purple-700 uppercase">
               New listing
@@ -584,7 +660,7 @@ function DropRow({ drop, holdMinutes }: { drop: DropRecord; holdMinutes: number 
           <span className={`text-xs font-bold px-2 py-1 rounded-md shrink-0 ${
             gone ? 'bg-slate-200 text-slate-600' : 'bg-green-600 text-white'
           }`}>
-            +{drop.newSeatCount} seat{drop.newSeatCount === 1 ? '' : 's'}
+            {priceCut ? '' : '+'}{drop.newSeatCount} seat{drop.newSeatCount === 1 ? '' : 's'}
           </span>
           <div className="flex flex-wrap gap-1.5">
             {drop.newSeats.map((seat) => (
@@ -598,10 +674,14 @@ function DropRow({ drop, holdMinutes }: { drop: DropRecord; holdMinutes: number 
         </div>
 
         <p className="text-xs text-slate-500 mt-1.5">
-          {drop.totalSeatsInRow != null
-            ? `Row went ${Math.max(0, drop.totalSeatsInRow - drop.newSeatCount)} → ${drop.totalSeatsInRow} seats`
-            : 'Row size unknown'}
-          {drop.listPrice != null && ` · $${drop.listPrice.toFixed(2)} per seat`}
+          {priceCut
+            ? `Price fell${drop.oldPrice != null ? ` from $${drop.oldPrice.toFixed(2)}` : ''}${drop.listPrice != null ? ` to $${drop.listPrice.toFixed(2)}` : ''} per seat`
+            : <>
+                {drop.totalSeatsInRow != null
+                  ? `Row went ${Math.max(0, drop.totalSeatsInRow - drop.newSeatCount)} → ${drop.totalSeatsInRow} seats`
+                  : 'Row size unknown'}
+                {drop.listPrice != null && ` · $${drop.listPrice.toFixed(2)} per seat`}
+              </>}
         </p>
 
         {partiallyGone && (

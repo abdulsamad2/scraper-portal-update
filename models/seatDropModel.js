@@ -29,6 +29,13 @@ const seatDropSchema = new mongoose.Schema(
     newSeatCount: { type: Number, required: true },
     totalSeatsInRow: { type: Number },
     listPrice: { type: Number },
+    // "standard", "resale fan", "resale broker" or "resale" (not classified)
+    tags: { type: String },
+    // "new_seats", or "price_cut": a listing already on sale whose price fell by
+    // the configured %. newSeats are then the repriced listing's seats, so it is
+    // withheld and aged exactly like any other drop. oldPrice is its price before.
+    kind: { type: String, enum: ["new_seats", "price_cut"], default: "new_seats" },
+    oldPrice: { type: Number },
     isNewListing: { type: Boolean, default: false },
 
     detectedAt: { type: Date, required: true, default: Date.now },

@@ -126,6 +126,12 @@ export interface DropRecord {
   newSeatCount: number;
   totalSeatsInRow?: number;
   listPrice?: number;
+  /** "standard" | "resale fan" | "resale broker" | "resale"; absent on drops recorded before this field. */
+  tags?: string | null;
+  /** Absent on older drops, which are all new seats. */
+  kind?: 'new_seats' | 'price_cut';
+  /** Price cuts only: the price on the scrape before. */
+  oldPrice?: number | null;
   isNewListing?: boolean;
   detectedAt: string;
   status: 'active' | 'gone';
@@ -368,6 +374,10 @@ export async function fetchDrops(filters: DropFilters = {}) {
   };
 
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
+  const dropSettings = await DropSettings.findOne(
+    { key: 'singleton' },
+    { priceDropPct: 1, priceDropAlertPct: 1, discordWebhookUrl: 1 },
+  ).lean() as { priceDropPct?: number; priceDropAlertPct?: number; discordWebhookUrl?: string } | null;
 
   return {
     stats,
@@ -380,6 +390,12 @@ export async function fetchDrops(filters: DropFilters = {}) {
     freshCount,
     /** Minutes a drop is held out of the CSV — the operator-set value. */
     holdMinutes: holdMs / 60_000,
+    /** Price fall, in %, the scraper holds as a price cut; 0 = off. */
+    priceDropPct: dropSettings?.priceDropPct ?? 35,
+    /** Fall, in %, from which a price cut is also announced on Discord. */
+    priceDropAlertPct: dropSettings?.priceDropAlertPct ?? 50,
+    /** Discord webhook price cuts are announced on; empty = no alerts. */
+    discordWebhookUrl: dropSettings?.discordWebhookUrl ?? '',
     drops: JSON.parse(JSON.stringify(enriched)) as DropRecord[],
   };
 }
