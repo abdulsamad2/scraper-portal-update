@@ -20,7 +20,7 @@ import {
   Users,
   ChevronsLeft,
   ChevronsRight, Zap,
-  Gauge
+  Gauge, Trophy
 } from 'lucide-react';
 
 interface FeatureFlags {
@@ -168,6 +168,11 @@ const DashboardLayout = ({ children }: { children: React.ReactNode }) => {
       label: 'Export CSV',
       icon: <Download className="w-5 h-5" />,
       flagKey: 'exportCsv' as keyof FeatureFlags,
+    },
+    {
+      path: '/dashboard/scorecard',
+      label: 'Scorecard',
+      icon: <Trophy className="w-5 h-5" />,
     },
     {
       path: '/dashboard/drops',
