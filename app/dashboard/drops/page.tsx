@@ -1,8 +1,5 @@
 import { Suspense } from 'react';
-import Link from 'next/link';
-import { Zap, Tag } from 'lucide-react';
 import DropsView from './DropsView';
-import UnderpricedView from './UnderpricedView';
 import type { DropsSearchParams } from './DropsView';
 
 /**
@@ -35,58 +32,12 @@ function DropsSkeleton() {
   );
 }
 
-/**
- * Two views of the same question — what needs attention right now.
- *
- * Seat drops are inventory that just appeared; underpriced listings are
- * inventory that is mispriced against its neighbours. They belong together
- * because a drop is one of the things that creates a bargain: seats landing
- * behind a listing lift the average it is measured against.
- *
- * The tab lives in the URL so it survives a refresh and can be linked to.
- */
-const TABS = [
-  { value: 'drops', label: 'Seat Drops', icon: Zap },
-  { value: 'underpriced', label: 'Underpriced', icon: Tag },
-] as const;
-
-export default async function DropsPage({
-  searchParams,
-}: {
-  searchParams: Promise<DropsSearchParams & { tab?: string }>;
-}) {
-  const params = await searchParams;
-  const tab = params.tab === 'underpriced' ? 'underpriced' : 'drops';
-
+export default async function DropsPage({ searchParams }: { searchParams: Promise<DropsSearchParams> }) {
   return (
     <div className="p-6 max-w-7xl mx-auto space-y-6">
-      <nav className="flex items-center gap-1 border-b border-slate-200">
-        {TABS.map(({ value, label, icon: Icon }) => {
-          const active = tab === value;
-          return (
-            <Link
-              key={value}
-              href={value === 'drops' ? '/dashboard/drops' : `/dashboard/drops?tab=${value}`}
-              className={`inline-flex items-center gap-2 px-4 py-2.5 text-sm font-semibold border-b-2 -mb-px transition-colors ${
-                active
-                  ? 'border-purple-600 text-purple-700'
-                  : 'border-transparent text-slate-500 hover:text-slate-700 hover:border-slate-300'
-              }`}
-            >
-              <Icon className="w-4 h-4" />
-              {label}
-            </Link>
-          );
-        })}
-      </nav>
-
-      {tab === 'underpriced' ? (
-        <UnderpricedView />
-      ) : (
-        <Suspense fallback={<DropsSkeleton />}>
-          <DropsView searchParams={searchParams} />
-        </Suspense>
-      )}
+      <Suspense fallback={<DropsSkeleton />}>
+        <DropsView searchParams={searchParams} />
+      </Suspense>
     </div>
   );
 }

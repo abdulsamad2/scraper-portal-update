@@ -142,8 +142,7 @@ export interface DominatedCandidate {
 
 /**
  * The four row-labelling systems that carry a position, matching what the
- * scraper ranks. Read the label with `rowRankKind` from lib/rowRank, which both
- * this filter and the underpriced buy-list share.
+ * scraper ranks. Read the label with `rowRankKind` from lib/rowRank.
  */
 export type RowRankKind = 'numeric' | 'letter' | 'letter2' | 'letter3';
 
