@@ -1,24 +1,17 @@
 'use server';
 
 import { loadScorecardData } from '@/lib/scorecardData';
-import { scoreEvents, summarize, sortRows, byType, byTiming, insights, RECENT_DAYS } from '@/lib/scorecard';
+import { scoreEvents, summarize, sortRows, RECENT_DAYS } from '@/lib/scorecard';
 
-/** The scorecard in brief, for the dashboard: the headline numbers, the best events and what stands out. */
+/** The scorecard in brief, for the dashboard: the totals, the best sellers and the longest never-sold. */
 export async function getScorecardGlimpse() {
   const data = await loadScorecardData();
   const rows = scoreEvents(data.events, data.listingsByMappingId, data.orders);
-  const summary = summarize(rows);
-  const recent = data.orders.filter((o) => o.order_date && new Date(o.order_date).getTime() >= Date.now() - RECENT_DAYS * 86_400_000);
-  const listingsBy = (status: string) => rows.filter((r) => r.status === status).reduce((n, r) => n + r.listings, 0);
-
+  const pick = (r: (typeof rows)[number]) => ({ id: r.id, name: r.name, orders: r.orders, revenue: r.revenue, daysActive: r.daysActive, listings: r.listings });
   return {
     days: RECENT_DAYS,
-    summary,
-    listings: { selling: listingsBy('selling'), quiet: listingsBy('quiet'), never: listingsBy('never'), fresh: listingsBy('new') },
-    top: sortRows(rows, 'recent').filter((r) => r.revenueRecent > 0).slice(0, 5).map((r) => ({
-      id: r.id, name: r.name, type: r.type, daysOut: r.daysOut, orders: r.ordersRecent, revenue: r.revenueRecent,
-    })),
-    findings: insights(rows, byType(rows), byTiming(rows, recent)).slice(0, 2),
-    ordersSyncedAt: data.ordersSyncedAt,
+    summary: summarize(rows),
+    top: sortRows(rows.filter((r) => r.orders > 0), 'sales').slice(0, 5).map(pick),
+    neverSold: sortRows(rows.filter((r) => r.status === 'never'), 'listedLongest').slice(0, 5).map(pick),
   };
 }

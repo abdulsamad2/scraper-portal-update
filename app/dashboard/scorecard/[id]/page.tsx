@@ -2,7 +2,7 @@ import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { ArrowLeft, ExternalLink } from 'lucide-react';
 import { loadScorecardData, loadEventSections } from '@/lib/scorecardData';
-import { scoreEvents, isFailed, levelOf, byMarketplace, advise } from '@/lib/scorecard';
+import { scoreEvents, isFailed, levelOf, byMarketplace } from '@/lib/scorecard';
 
 /**
  * One event on the scorecard: what it carries section by section, next to what
@@ -56,7 +56,6 @@ export default async function ScorecardEventPage({ params }: { params: Promise<{
   }
   const weeklyTop = Math.max(1, ...weekly);
   const markets = byMarketplace(orders);
-  const tip = advise(row);
 
   return (
     <div className="p-6 max-w-7xl mx-auto space-y-6">
@@ -82,24 +81,19 @@ export default async function ScorecardEventPage({ params }: { params: Promise<{
         </div>
       </div>
 
-      <section aria-label="What to do" className={`rounded-xl border p-5 ${
-        tip.key === 'keep' ? 'border-green-200 bg-green-50/70' : tip.key === 'stop' || tip.key === 'pause' ? 'border-amber-200 bg-amber-50/70' : 'border-slate-200 bg-white'
-      }`}>
-        <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Suggestion</p>
-        <h2 className="text-lg font-semibold text-slate-900 mt-1">{tip.label}</h2>
-        <p className="text-sm text-slate-700 mt-1 leading-relaxed max-w-3xl">
-          {tip.reason}{' '}
-          {listedSections > 0 && <>We list tickets in {num(listedSections)} sections here, and {soldSections === 0 ? 'none has sold yet' : `${num(soldSections)} of them ${soldSections === 1 ? 'has' : 'have'} sold`}.</>}
-          {' '}This is worked out from the numbers only; use your own judgement.
-        </p>
-      </section>
+      <p className="text-sm text-slate-700">
+        {row.orders === 0
+          ? `No sale in ${row.daysActive ?? 0} days of listing.`
+          : `${row.orders} sale${row.orders === 1 ? '' : 's'} since it was listed, the last ${row.lastOrderAt ? date(row.lastOrderAt) : '—'}.`}
+        {listedSections > 0 && <> We list tickets in {num(listedSections)} sections; {soldSections === 0 ? 'none has sold yet' : `${num(soldSections)} ${soldSections === 1 ? 'has' : 'have'} sold`}.</>}
+      </p>
 
       <section aria-label="Summary" className="grid grid-cols-2 lg:grid-cols-5 gap-4">
-        <Tile label="Money made" value={money(row.revenue)} note={`from ${num(row.orders)} sale${row.orders === 1 ? '' : 's'}`} />
-        <Tile label="Typical sale" value={row.orders ? money(row.avgOrder) : '—'} note={row.lastOrderAt ? `last sale ${date(row.lastOrderAt)}` : 'no sales yet'} />
+        <Tile label="Sales" value={num(row.orders)} note={row.lastOrderAt ? `last ${date(row.lastOrderAt)}` : 'none yet'} />
+        <Tile label="Average sale" value={row.orders ? money(row.avgSale) : '—'} note={row.orders ? `about ${(row.seats / row.orders).toFixed(1)} seats` : 'no sales yet'} />
         <Tile label="Listed now" value={num(row.listings)} note={`groups of seats, ${num(inventory.reduce((n, s) => n + s.seats, 0))} seats in all`} />
         <Tile label="Sections that sold" value={`${soldSections} of ${listedSections}`} note="sections we list tickets in" />
-        <Tile label="Failed sales" value={num(row.failed)} note={row.failed > 0 ? 'sold but could not deliver' : 'none'} tone={row.failed > 0 ? 'border-red-200 bg-red-50/60' : undefined} />
+        <Tile label="Sales that failed" value={row.failed ? `${Math.round(row.failRate)}%` : '0'} note={row.failed > 0 ? `${row.failed} could not be delivered` : 'none'} tone={row.failed > 0 ? 'border-red-200 bg-red-50/60' : undefined} />
       </section>
 
       <div className="grid lg:grid-cols-3 gap-4">
@@ -132,7 +126,7 @@ export default async function ScorecardEventPage({ params }: { params: Promise<{
                 <li key={m.key}>
                   <div className="flex items-baseline justify-between gap-2 text-sm">
                     <span className="font-medium text-slate-700">{m.key}</span>
-                    <span className="tabular-nums text-slate-600">{m.orders} · {money(m.revenue)}{m.failed > 0 && <span className="text-red-600"> · {m.failed} failed</span>}</span>
+                    <span className="tabular-nums text-slate-600">{Math.round(m.orderShare)}% · {m.orders} sale{m.orders === 1 ? '' : 's'}{m.failed > 0 && <span className="text-red-600"> · {m.failed} failed</span>}</span>
                   </div>
                   <div className="h-1.5 rounded-full bg-slate-100 mt-1 overflow-hidden" aria-hidden>
                     <div className="h-full rounded-full bg-purple-500" style={{ width: `${m.orderShare}%` }} />
@@ -163,7 +157,6 @@ export default async function ScorecardEventPage({ params }: { params: Promise<{
                 <th scope="col" className="px-4 py-3 text-right whitespace-nowrap">Our price per seat</th>
                 <th scope="col" className="px-4 py-3 text-right">Sales</th>
                 <th scope="col" className="px-4 py-3 text-right whitespace-nowrap">Seats sold</th>
-                <th scope="col" className="px-4 py-3 text-right whitespace-nowrap">Money made</th>
                 <th scope="col" className="px-4 py-3 text-right whitespace-nowrap">Sold for, per seat</th>
                 <th scope="col" className="px-4 py-3 whitespace-nowrap">Last sale</th>
               </tr>
@@ -189,13 +182,12 @@ export default async function ScorecardEventPage({ params }: { params: Promise<{
                     {s.failed > 0 && <span className="text-xs font-normal text-red-600"> +{s.failed} failed</span>}
                   </td>
                   <td className="px-4 py-2.5 text-right tabular-nums text-slate-700">{s.seatsSold || '—'}</td>
-                  <td className="px-4 py-2.5 text-right tabular-nums text-slate-800">{s.revenue ? money(s.revenue) : '—'}</td>
                   <td className="px-4 py-2.5 text-right tabular-nums text-slate-700">{s.seatsSold ? money(s.revenue / s.seatsSold) : '—'}</td>
                   <td className="px-4 py-2.5 text-xs text-slate-600 whitespace-nowrap">{s.last ? date(new Date(s.last)) : '—'}</td>
                 </tr>
               ))}
               {sections.length === 0 && (
-                <tr><td colSpan={9} className="px-4 py-10 text-center text-sm text-slate-500">No listings and no orders for this event.</td></tr>
+                <tr><td colSpan={8} className="px-4 py-10 text-center text-sm text-slate-500">No listings and no orders for this event.</td></tr>
               )}
             </tbody>
           </table>
@@ -217,7 +209,6 @@ export default async function ScorecardEventPage({ params }: { params: Promise<{
                   <th scope="col" className="px-4 py-3">Section · Row</th>
                   <th scope="col" className="px-4 py-3 text-right">Seats</th>
                   <th scope="col" className="px-4 py-3 text-right">Per seat</th>
-                  <th scope="col" className="px-4 py-3 text-right">Total</th>
                   <th scope="col" className="px-4 py-3">Website</th>
                   <th scope="col" className="px-4 py-3">Status</th>
                 </tr>
@@ -229,7 +220,6 @@ export default async function ScorecardEventPage({ params }: { params: Promise<{
                     <td className="px-4 py-2.5 text-slate-800 whitespace-nowrap">{o.section || '—'} · {o.row || '—'}</td>
                     <td className="px-4 py-2.5 text-right tabular-nums text-slate-700">{o.quantity ?? '—'}</td>
                     <td className="px-4 py-2.5 text-right tabular-nums text-slate-700">{o.unit_price != null ? money(o.unit_price) : '—'}</td>
-                    <td className="px-4 py-2.5 text-right tabular-nums font-semibold text-slate-800">{money(o.total ?? 0)}</td>
                     <td className="px-4 py-2.5 text-slate-700">{o.marketplace || '—'}</td>
                     <td className="px-4 py-2.5">
                       <span className={`text-xs font-semibold px-2 py-0.5 rounded-full ${isFailed(o.status) ? 'bg-red-100 text-red-700' : 'bg-green-100 text-green-800'}`}>

@@ -4,78 +4,72 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { scoreEvents, summarize, sortRows, filterRows, byType, byTiming, byLevel, byMarketplace, levelOf, insights, toCsv, periodOf, advise, outOfTen, speedWords, kpis, salesSeries, totalsBetween, bucketDays } from '../lib/scorecard.ts';
+import { scoreEvents, summarize, sortRows, filterRows, levelOf, byMarketplace, toCsv, saleSizes, periodOf, totalsIn, monthly } from '../lib/scorecard.ts';
 
 const NOW = Date.parse('2026-11-18T12:00:00Z');
 const daysAgo = (n) => new Date(NOW - n * 86_400_000).toISOString();
 const event = (id, extra = {}) => ({ _id: id, mapping_id: `m-${id}`, Event_Name: `Event ${id}`, createdAt: daysAgo(60), Event_DateTime: daysAgo(-10), ...extra });
 const order = (id, total, ago, extra = {}) => ({ pos_event_id: `m-${id}`, total, order_date: daysAgo(ago), status: 'delivered', section: '101', ...extra });
 
-const events = [event('a'), event('b'), event('c'), event('d', { createdAt: daysAgo(2) })];
+const events = [event('a'), event('b'), event('c', { createdAt: daysAgo(90) }), event('d', { createdAt: daysAgo(2) })];
 const listings = new Map([['m-a', 500], ['m-b', 2000], ['m-c', 1500], ['m-d', 100]]);
 const orders = [
   order('a', 400, 3), order('a', 600, 5, { section: '205' }), order('a', 900, 5, { status: 'rejected' }),
-  order('b', 300, 90),
+  order('b', 300, 45), order('b', 200, 50, { status: 'delivery_problem' }), order('b', 100, 51, { status: 'problem' }),
   { pos_event_id: null, total: 999, order_date: daysAgo(1), status: 'delivered' }, // no event link: ignored
 ];
 const rows = scoreEvents(events, listings, orders, NOW);
 const row = (id) => rows.find((r) => r.id === id);
 
-test('an event with an order in the last 30 days is selling; failed orders are not revenue', () => {
+test('sales since listing are counted per event; failed ones are kept apart with their value', () => {
   const a = row('a');
-  assert.equal(a.status, 'selling');
   assert.equal(a.orders, 2);
-  assert.equal(a.failed, 1);
   assert.equal(a.revenue, 1000);
-  assert.equal(a.revenueRecent, 1000);
-  assert.equal(a.revenuePerThousand, 2000); // $1,000 from 500 listings
+  assert.equal(a.failed, 1);
+  assert.equal(a.failedValue, 900);
+  assert.equal(Math.round(a.failRate), 33); // 1 failed of 3 attempted
+  assert.equal(a.avgSale, 500);
   assert.deepEqual(a.sections.map((s) => s.section).sort(), ['101', '205']);
 });
 
-test('older orders only make an event quiet; none makes it never sold, unless it is new', () => {
-  assert.equal(row('b').status, 'quiet');
-  assert.equal(row('b').ordersRecent, 0);
-  assert.equal(row('c').status, 'never');
-  assert.equal(row('d').status, 'new');
-  assert.equal(row('c').daysOut, 10);
+test('each event knows when it was listed and how long ago', () => {
+  assert.equal(row('a').addedAt.slice(0, 10), '2026-09-19');
+  assert.equal(row('a').daysActive, 60);
+  assert.equal(row('c').daysActive, 90);
+  assert.equal(row('a').daysOut, 10);
 });
 
-test('the summary counts what never-sold events cost, and how few events earn half', () => {
+test('status: selling now, sold before, never sold, or too new to judge', () => {
+  assert.deepEqual(['a', 'b', 'c', 'd'].map((id) => row(id).status), ['selling', 'quiet', 'never', 'new']);
+});
+
+test('the summary adds up sales, failures and what never-sold events carry', () => {
   const s = summarize(rows);
-  assert.deepEqual([s.events, s.selling, s.quiet, s.never, s.fresh], [4, 1, 1, 1, 1]);
+  assert.deepEqual([s.events, s.sold, s.sellingNow, s.never, s.fresh], [4, 2, 1, 1, 1]);
+  assert.equal(s.orders, 3);
+  assert.equal(s.revenue, 1300);
+  assert.equal(s.failed, 3);
+  assert.equal(s.failedValue, 1200);
   assert.equal(s.listings, 4100);
   assert.equal(s.listingsNeverSold, 1500); // the new event is not blamed
-  assert.equal(s.revenueRecent, 1000);
-  assert.equal(s.halfRevenueEvents, 1);
+  assert.equal(Math.round(s.avgSale), 433); // $1,300 over 3 sales
+  assert.equal(s.failRate, 50);               // 3 failed of 6 attempted
 });
 
-test('sorting: best revenue first, and "worst" puts the biggest unsold event first', () => {
-  assert.equal(sortRows(rows, 'revenue')[0].id, 'a');
-  assert.equal(sortRows(rows, 'worst')[0].id, 'c'); // no revenue, most listings among the unsold
-  assert.equal(sortRows(rows, 'listings')[0].id, 'b');
-});
-
-test('the recent window follows the chosen period, and an event knows how long it has been active', () => {
-  const wide = scoreEvents(events, listings, orders, NOW, 365);
-  assert.equal(wide.find((r) => r.id === 'b').status, 'selling'); // its 90-day-old order now counts
-  assert.equal(row('a').daysActive, 60);
-  assert.equal(row('a').addedAt.slice(0, 10), '2026-09-19');
-  assert.equal(periodOf('90'), 90);
-  assert.equal(periodOf('7'), 30); // not an offered period
-});
-
-test('orders land in the right week of the trend, newest last', () => {
-  const t = row('a').trend;
-  assert.equal(t.length, 8);
-  assert.equal(t.at(-1), 2); // both of its good orders were placed within the last 7 days
-  assert.equal(t.reduce((x, y) => x + y, 0), 2);
-});
-
-test('filters match the page: status, type and a search of name or venue', () => {
-  assert.deepEqual(filterRows(rows, { status: 'never' }).map((r) => r.id), ['c']);
+test('tabs and search pick the right events', () => {
+  assert.deepEqual(filterRows(rows, { view: 'sold' }).map((r) => r.id).sort(), ['a', 'b']);
+  assert.deepEqual(filterRows(rows, { view: 'never' }).map((r) => r.id), ['c']);
+  assert.deepEqual(filterRows(rows, { view: 'failed' }).map((r) => r.id).sort(), ['a', 'b']);
   assert.deepEqual(filterRows(rows, { q: 'event B' }).map((r) => r.id), ['b']);
-  assert.equal(filterRows(rows, { type: 'NFL' }).length, 0);
-  assert.deepEqual(filterRows(rows, { advice: 'stop' }).map((r) => r.id), ['c']);
+  assert.equal(filterRows(rows, {}).length, 4);
+});
+
+test('sorting: most money, most failures, listed longest', () => {
+  assert.equal(sortRows(rows, 'money')[0].id, 'a');
+  assert.equal(sortRows(rows, 'average')[0].id, 'a'); // $500 a sale against $300
+  assert.equal(sortRows(rows, 'failed')[0].id, 'b');      // 2 failures
+  assert.equal(sortRows(rows, 'listedLongest')[0].id, 'c');
+  assert.equal(sortRows(rows, 'lastSale')[0].id, 'a');
 });
 
 test('section names are read into levels', () => {
@@ -87,106 +81,65 @@ test('section names are read into levels', () => {
   assert.equal(levelOf('BRAZOS'), 'Other names');
 });
 
-test('breakdowns: shares add up, failed orders are kept apart, timing compares orders with listings', () => {
-  const types = byType(rows);
-  assert.equal(types.length, 1);
-  assert.equal(types[0].events, 4);
-  assert.equal(Math.round(types[0].listingShare), 100);
-
-  const timed = [
-    { order_date: daysAgo(10), occurs_at: daysAgo(9), total: 100, status: 'delivered' },  // 1 day before
-    { order_date: daysAgo(40), occurs_at: daysAgo(0), total: 300, status: 'delivered' },  // 40 days before
-    { order_date: daysAgo(10), occurs_at: daysAgo(9), total: 50, status: 'rejected' },
-  ];
-  const timing = byTiming(rows, timed);
-  assert.deepEqual(timing.map((t) => t.key), ['0-2 days', '3-6 days', '1-4 weeks', 'Over a month']);
-  assert.equal(timing[0].orders, 1);
-  assert.equal(timing[0].failed, 1);
-  assert.equal(timing[3].orders, 1);
-  assert.equal(timing[2].listings, 4100); // every test event is 10 days away
-  assert.equal(Math.round(timing[0].orderShare), 50);
-
-  const levels = byLevel(new Map([['127', 600], ['128', 400], ['224', 1000]]), [{ section: '127', total: 10, status: 'delivered' }]);
-  assert.equal(levels.find((l) => l.key === '100 level').listings, 1000);
-  assert.equal(levels.find((l) => l.key === '100 level').ordersPerTenThousand, 10);
-
-  const markets = byMarketplace([{ marketplace: 'viagogo', total: 5, status: 'delivered' }, { marketplace: 'viagogo', status: 'problem' }, { total: 1, status: 'delivered' }]);
-  assert.equal(markets.find((m) => m.key === 'viagogo').failed, 1);
-  assert.ok(markets.find((m) => m.key === 'unknown'));
+test('sales by marketplace keep failures apart and share adds to 100', () => {
+  const m = byMarketplace([{ marketplace: 'viagogo', total: 5, status: 'delivered' }, { marketplace: 'viagogo', status: 'problem' }, { total: 1, status: 'delivered' }]);
+  assert.equal(m.find((x) => x.key === 'viagogo').failed, 1);
+  assert.equal(m.reduce((n, x) => n + x.orderShare, 0), 100);
+  assert.ok(m.find((x) => x.key === 'unknown'));
 });
 
-test('findings say what the numbers mean and what to do, in plain words', () => {
-  const found = insights(rows, byType(rows), byTiming(rows, []));
-  assert.match(found[0].text, /1 of your 4 events has never sold a single ticket\. It holds 4 in 10 of everything you list/);
-  assert.ok(found.every((f) => f.text && f.action));
-  assert.equal(outOfTen(81), '8 in 10');
-  assert.equal(outOfTen(3), 'almost none');
-  assert.equal(outOfTen(97), 'almost all');
-  assert.equal(speedWords(3), '3 times faster than average');
-  assert.equal(speedWords(14.2), '14 times faster than average');
-  assert.equal(speedWords(1), 'about average');
-  assert.equal(speedWords(0.5), 'about half as fast as average');
-  assert.equal(speedWords(0.2), '5 times slower than average');
-  assert.equal(speedWords(0), 'no sales');
-});
-
-test('each event gets a suggestion that follows from its own numbers', () => {
-  assert.equal(advise(row('a')).key, 'keep');
-  assert.equal(advise(row('b')).key, 'watch');
-  assert.equal(advise(row('d')).key, 'new');
-  assert.equal(advise(row('c')).key, 'stop'); // 60 days active, no sale, 10 days away
-  const far = scoreEvents([event('f', { Event_DateTime: daysAgo(-90) })], new Map(), [], NOW)[0];
-  assert.equal(advise(far).key, 'pause');
-  assert.match(advise(far).reason, /still 90 days away/);
-  const young = scoreEvents([event('y', { createdAt: daysAgo(12) })], new Map(), [], NOW)[0];
-  assert.equal(advise(young).key, 'wait');
-});
-
-test('a group that sells faster than the rest says so', () => {
-  const levels = byLevel(new Map([['127', 1000], ['224', 1000]]), [
-    { section: '127', total: 1, status: 'delivered' }, { section: '127', total: 1, status: 'delivered' }, { section: '127', total: 1, status: 'delivered' },
-    { section: '224', total: 1, status: 'delivered' },
-  ]);
-  assert.equal(levels.find((l) => l.key === '100 level').vsAverage, 1.5);
-  assert.equal(levels.find((l) => l.key === '200 level').vsAverage, 0.5);
-});
-
-test('the CSV carries every row, with its suggestion', () => {
+test('the CSV carries every row and escapes commas and quotes', () => {
   const csv = toCsv([{ ...row('a'), name: 'Jets, Giants "derby"' }]);
-  assert.match(csv.split('\n')[0], /^event,venue,type,/);
-  assert.match(csv.split('\n')[0], /suggestion/);
-  assert.match(csv, /"Jets, Giants ""derby"""/); // commas and quotes are escaped
-  assert.match(csv, /,Keep,/);
+  assert.match(csv.split('\n')[0], /^event,venue,type,event_date,listed_since,days_listed/);
+  assert.doesNotMatch(csv.split('\n')[0], /money|revenue/); // shares and averages, not totals
+  assert.match(csv, /"Jets, Giants ""derby"""/);
   assert.equal(csv.trim().split('\n').length, 2);
 });
 
-test('headline numbers come with the period before, and the change between them', () => {
-  const sold = [
-    order('a', 400, 3), order('a', 600, 5),                 // this 30 days: $1,000 from 2
-    order('b', 500, 40),                                     // the 30 days before: $500 from 1
-    order('a', 100, 4, { status: 'rejected' }),              // failed, this period
-    { pos_event_id: 'gone', total: 250, order_date: daysAgo(2), status: 'delivered' }, // an event no longer listed still counts as a sale
-  ];
-  const k = kpis(sold, events, 30, NOW);
-  assert.equal(k.revenue.current, 1250);
-  assert.equal(k.revenue.previous, 500);
-  assert.equal(k.revenue.change, 150);
-  assert.equal(k.orders.current, 3);
-  assert.equal(k.failRate.current, 25);       // 1 failed of 4 attempted
-  assert.equal(k.failRate.change, null);      // nothing failed before, so nothing to compare
-  assert.equal(k.eventsEarning.current, 1);   // only event a is listed and sold
-  assert.equal(k.eventsEarning.previous, 1);  // event b sold in the period before
-  assert.equal(totalsBetween(sold, NOW - 30 * 86_400_000, NOW + 1).average, 1250 / 3);
+test('sales are split into small, medium and big by seats bought at once', () => {
+  const sizes = saleSizes([
+    { quantity: 1, total: 100, status: 'delivered' }, { quantity: 2, total: 200, status: 'delivered' },
+    { quantity: 4, total: 800, status: 'delivered' }, { quantity: 8, total: 1600, status: 'delivered' },
+    { quantity: 6, total: 999, status: 'rejected' }, // failed sales are not counted
+  ]);
+  assert.deepEqual(sizes.map((z) => z.sales), [2, 1, 1]);
+  assert.deepEqual(sizes.map((z) => z.share), [50, 25, 25]);
+  assert.deepEqual(sizes.map((z) => z.avgSale), [150, 800, 1600]);
 });
 
-test('the trend is drawn daily for a month, weekly for a quarter, monthly for a year', () => {
-  assert.deepEqual([30, 90, 365].map(bucketDays), [1, 7, 30]);
-  const daily = salesSeries([order('a', 100, 0.5), order('a', 50, 0.5, { status: 'problem' }), order('a', 70, 29.5), order('a', 999, 31)], 30, NOW);
-  assert.equal(daily.length, 30);
-  assert.equal(daily.at(-1).revenue, 100);
-  assert.equal(daily.at(-1).failed, 1);
-  assert.equal(daily[0].revenue, 70);
-  assert.equal(daily.reduce((n, b) => n + b.revenue, 0), 170); // the sale 31 days ago is outside
-  assert.equal(salesSeries([], 90, NOW).length, 13);
-  assert.equal(salesSeries([], 365, NOW).length, 13);
+test('periods: since listed, the last 3 or 6 calendar months, or one month', () => {
+  assert.equal(periodOf(undefined, NOW).key, 'all');
+  assert.equal(periodOf('nonsense', NOW).key, 'all');
+  const three = periodOf('3m', NOW);
+  assert.equal(new Date(three.from).toISOString().slice(0, 10), '2026-09-01');
+  assert.equal(three.label, 'Last 3 months (September – November)');
+  assert.equal(new Date(periodOf('6m', NOW).from).toISOString().slice(0, 10), '2026-06-01');
+  const oct = periodOf('2026-10', NOW);
+  assert.equal(oct.label, 'October 2026');
+  assert.equal(new Date(oct.from).toISOString(), '2026-10-01T00:00:00.000Z');
+  assert.equal(new Date(oct.to).toISOString(), '2026-11-01T00:00:00.000Z');
+});
+
+test('in a period, only its sales count, but an event that sold before is not "never sold"', () => {
+  const nov = periodOf('2026-11', NOW);
+  const b = scoreEvents(events, listings, orders, NOW, nov).find((r) => r.id === 'b');
+  assert.equal(b.orders, 0);          // its one sale was in early October
+  assert.equal(b.failed, 0);
+  assert.equal(b.status, 'quiet');    // still has sold before
+  assert.ok(b.lastOrderAt);           // and still knows when
+  const a = scoreEvents(events, listings, orders, NOW, nov).find((r) => r.id === 'a');
+  assert.equal(a.orders, 2);
+  assert.equal(a.failed, 1);
+});
+
+test('totals count every order in a window, and months run calendar to calendar', () => {
+  const t = totalsIn(orders, periodOf('2026-11', NOW).from, periodOf('2026-11', NOW).to);
+  assert.equal(t.orders, 4);   // 3 for event a, plus one with no event link: all orders count here
+  assert.equal(t.failed, 1);
+  assert.equal(t.failRate, 25);
+  const months = monthly(orders, 3, NOW);
+  assert.deepEqual(months.map((m) => m.key), ['2026-11', '2026-10', '2026-09']);
+  assert.equal(months[0].current, true);
+  assert.deepEqual(months.map((m) => m.orders), [4, 1, 2]); // event b: one sale on Oct 4, two failed on Sep 28-29
+  assert.equal(months[2].failed, 2);
 });
