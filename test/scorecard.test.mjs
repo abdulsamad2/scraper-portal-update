@@ -4,7 +4,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { scoreEvents, summarize, sortRows, filterRows, levelOf, byMarketplace, toCsv, saleSizes, periodOf, totalsIn, monthly } from '../lib/scorecard.ts';
+import { isFailed, scoreEvents, summarize, sortRows, filterRows, levelOf, byMarketplace, toCsv, saleSizes, periodOf, totalsIn, monthly } from '../lib/scorecard.ts';
 
 const NOW = Date.parse('2026-11-18T12:00:00Z');
 const daysAgo = (n) => new Date(NOW - n * 86_400_000).toISOString();
@@ -15,7 +15,7 @@ const events = [event('a'), event('b'), event('c', { createdAt: daysAgo(90) }), 
 const listings = new Map([['m-a', 500], ['m-b', 2000], ['m-c', 1500], ['m-d', 100]]);
 const orders = [
   order('a', 400, 3), order('a', 600, 5, { section: '205' }), order('a', 900, 5, { status: 'rejected' }),
-  order('b', 300, 45), order('b', 200, 50, { status: 'delivery_problem' }), order('b', 100, 51, { status: 'problem' }),
+  order('b', 300, 45), order('b', 200, 50, { status: 'rejected' }), order('b', 100, 51, { status: 'rejected' }),
   { pos_event_id: null, total: 999, order_date: daysAgo(1), status: 'delivered' }, // no event link: ignored
 ];
 const rows = scoreEvents(events, listings, orders, NOW);
@@ -82,7 +82,7 @@ test('section names are read into levels', () => {
 });
 
 test('sales by marketplace keep failures apart and share adds to 100', () => {
-  const m = byMarketplace([{ marketplace: 'viagogo', total: 5, status: 'delivered' }, { marketplace: 'viagogo', status: 'problem' }, { total: 1, status: 'delivered' }]);
+  const m = byMarketplace([{ marketplace: 'viagogo', total: 5, status: 'delivered' }, { marketplace: 'viagogo', status: 'rejected' }, { total: 1, status: 'delivered' }]);
   assert.equal(m.find((x) => x.key === 'viagogo').failed, 1);
   assert.equal(m.reduce((n, x) => n + x.orderShare, 0), 100);
   assert.ok(m.find((x) => x.key === 'unknown'));
@@ -108,7 +108,8 @@ test('sales are split into small, medium and big by seats bought at once', () =>
 });
 
 test('periods: since listed, the last 3 or 6 calendar months, or one month', () => {
-  assert.equal(periodOf(undefined, NOW).key, 'all');
+  assert.equal(periodOf(undefined, NOW).key, '2026-11'); // opens on this month
+  assert.equal(periodOf('all', NOW).key, 'all');
   assert.equal(periodOf('nonsense', NOW).key, 'all');
   const three = periodOf('3m', NOW);
   assert.equal(new Date(three.from).toISOString().slice(0, 10), '2026-09-01');
@@ -142,4 +143,9 @@ test('totals count every order in a window, and months run calendar to calendar'
   assert.equal(months[0].current, true);
   assert.deepEqual(months.map((m) => m.orders), [4, 1, 2]); // event b: one sale on Oct 4, two failed on Sep 28-29
   assert.equal(months[2].failed, 2);
+});
+
+test('only a rejected sale is failed; a delivery problem still counts as a sale', () => {
+  assert.equal(isFailed('rejected'), true);
+  for (const st of ['delivery_problem', 'problem', 'delivered', 'pending', undefined]) assert.equal(isFailed(st), false);
 });

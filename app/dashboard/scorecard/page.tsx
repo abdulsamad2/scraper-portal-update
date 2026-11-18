@@ -2,7 +2,7 @@ import Link from 'next/link';
 import { Trophy, Search, ChevronLeft, ChevronRight, Download, Clock, TrendingUp, XCircle, CircleSlash, ArrowRight, Tag, ShoppingCart } from 'lucide-react';
 import { loadScorecardData } from '@/lib/scorecardData';
 import {
-  scoreEvents, summarize, sortRows, filterRows, inView, saleSizes, periodOf, totalsIn, monthly, VIEWS, SORTS,
+  scoreEvents, summarize, sortRows, filterRows, inView, saleSizes, periodOf, monthKey, totalsIn, monthly, VIEWS, SORTS,
   type ScoreRow, type ScoreSort, type ScoreView, type ScoreStatus,
 } from '@/lib/scorecard';
 
@@ -63,7 +63,7 @@ export default async function ScorecardPage({ searchParams }: { searchParams: Pr
   const sort: ScoreSort = (SORTS as string[]).includes(params.sort ?? '') ? (params.sort as ScoreSort) : 'sales';
   const q = (params.q ?? '').trim();
   const href = (change: Partial<Params>) => {
-    const next: Params = { period: period.key === 'all' ? undefined : period.key, view: view === 'all' ? undefined : view, sort: sort === 'sales' ? undefined : sort, q: q || undefined, ...change };
+    const next: Params = { period: period.key === monthKey(Date.now()) ? undefined : period.key, view: view === 'all' ? undefined : view, sort: sort === 'sales' ? undefined : sort, q: q || undefined, ...change };
     const qs = new URLSearchParams(Object.entries(next).filter(([, v]) => v) as [string, string][]).toString();
     return qs ? `/dashboard/scorecard?${qs}` : '/dashboard/scorecard';
   };
@@ -103,7 +103,7 @@ export default async function ScorecardPage({ searchParams }: { searchParams: Pr
         <div className="flex flex-wrap items-center gap-2">
           <nav aria-label="Period" className="inline-flex rounded-lg bg-slate-100 p-1">
             {([['all', 'Since listed'], ['6m', 'Last 6 months'], ['3m', 'Last 3 months'], [thisMonth, 'This month']] as const).map(([k, label]) => (
-              <Link key={k} href={href({ period: k === 'all' ? undefined : k, page: undefined })} aria-current={period.key === k ? 'page' : undefined}
+              <Link key={k} href={href({ period: k === thisMonth ? undefined : k, page: undefined })} aria-current={period.key === k ? 'page' : undefined}
                 className={`px-3 py-1.5 text-sm rounded-md whitespace-nowrap transition ${period.key === k ? 'bg-white text-slate-900 font-medium shadow-sm' : 'text-slate-600 hover:text-slate-900'}`}>
                 {label}
               </Link>
@@ -125,7 +125,7 @@ export default async function ScorecardPage({ searchParams }: { searchParams: Pr
         <Stat icon={<Tag className="w-4 h-4" />} tone="text-sky-600 bg-sky-50" label="Average sale" value={money(s.avgSale)}
           note={`about ${s.orders ? (s.seats / s.orders).toFixed(1) : '0'} seats per sale`} />
         <Stat icon={<XCircle className="w-4 h-4" />} tone="text-rose-600 bg-rose-50" label="Sales that failed" value={`${s.failRate.toFixed(1)}%`}
-          note={`${num(s.failed)} rejected or not delivered`} />
+          note={`${num(s.failed)} rejected`} />
         <Stat icon={<CircleSlash className="w-4 h-4" />} tone="text-amber-600 bg-amber-50" label="Never sold" value={num(s.never)}
           note={`events, holding ${Math.round(neverShare)}% of our listings`} />
       </section>
@@ -215,7 +215,7 @@ export default async function ScorecardPage({ searchParams }: { searchParams: Pr
           line={(r) => `${num(r.orders)} sale${r.orders === 1 ? '' : 's'} · ${money(r.avgSale)} average · listed ${days(r.daysActive)}`}
           value={(r) => <span className="text-slate-900">{pct(share(r.orders))}</span>}
           bar={(r) => r.orders / (topSellers[0]?.orders || 1)} barCls="bg-emerald-500" />
-        <Highlight title="Most failed sales" subtitle={`Rejected or not delivered · ${period.key === 'all' ? 'since listed' : period.label}`} more={href({ view: 'failed', sort: 'failed', page: undefined })}
+        <Highlight title="Most failed sales" subtitle={`Rejected · ${period.key === 'all' ? 'since listed' : period.label}`} more={href({ view: 'failed', sort: 'failed', page: undefined })}
           empty="No failed sales." rows={mostFailed}
           line={(r) => `${r.failed} of ${r.orders + r.failed} sales failed`}
           value={(r) => <span className="text-rose-600">{Math.round(r.failRate)}% failed</span>}
@@ -242,7 +242,7 @@ export default async function ScorecardPage({ searchParams }: { searchParams: Pr
             })}
           </nav>
           <form action="/dashboard/scorecard" className="relative w-full sm:w-72">
-            {period.key !== 'all' && <input type="hidden" name="period" value={period.key} />}
+            {period.key !== monthKey(Date.now()) && <input type="hidden" name="period" value={period.key} />}
             {view !== 'all' && <input type="hidden" name="view" value={view} />}
             {sort !== 'sales' && <input type="hidden" name="sort" value={sort} />}
             <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" aria-hidden />

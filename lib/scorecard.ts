@@ -18,7 +18,8 @@ export const RECENT_DAYS = 30;
 /** An event added this recently has not had a fair chance to sell yet. */
 export const NEW_EVENT_DAYS = 7;
 const DAY = 86_400_000;
-const FAILED = new Set(['rejected', 'delivery_problem', 'problem']);
+// Only a rejected sale failed; a delivery problem is still a sale (owner's rule, 2026-11-18).
+const FAILED = new Set(['rejected']);
 
 export const isFailed = (status?: string | null) => FAILED.has(status ?? '');
 
@@ -69,7 +70,7 @@ export interface ScoreRow {
   /** Seats sold, and the typical price of one sale. */
   seats: number;
   avgSale: number;
-  /** Sales that failed (rejected or not delivered), and what they were worth. */
+  /** Sales that were rejected, and what they were worth. */
   failed: number;
   failedValue: number;
   /** Failed sales as a share of every sale attempted, 0-100. */
@@ -252,6 +253,7 @@ const monthName = (t: number, withYear = true) =>
  * it; "YYYY-MM" is one calendar month. Months run in UTC.
  */
 export function periodOf(key: string | null | undefined, now: number = Date.now()): Period {
+  if (!key) key = monthKey(now); // opens on this month; 'all' asks for since-listed
   const d = new Date(now);
   const y = d.getUTCFullYear(), m = d.getUTCMonth();
   const months = key === '3m' ? 3 : key === '6m' ? 6 : 0;
