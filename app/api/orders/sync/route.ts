@@ -4,14 +4,13 @@ import dbConnect from '@/lib/dbConnect';
 import { Order } from '@/models/orderModel';
 import { Event } from '@/models/eventModel';
 import { Purchase } from '@/models/purchaseModel';
+import { SYNC_API_BASE, upsertApiOrders } from '@/lib/orderSync';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
 
-const SYNC_API_BASE = 'https://app.sync.automatiq.com/sync/api';
-const CONFIRMED_STATUSES = new Set(['confirmed', 'confirmed_delay', 'delivery_problem']);
 
 // Concurrency lock — prevent overlapping syncs from flooding the external API
 let _syncInProgress = false;
@@ -361,102 +360,10 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ synced: 0, newOrderIds: [], newOrders: [], unacknowledgedCount, unacknowledgedProblemCount });
     }
 
-    // Get existing order_ids to detect new orders
-    const incomingOrderIds = dedupedOrders.map((o: any) => o.order_id);
-    const existingOrders = await Order.find(
-      { order_id: { $in: incomingOrderIds } },
-      { order_id: 1, status: 1, confirmedAt: 1 }
-    ).lean();
-    const existingMap = new Map<string, { status: string; confirmedAt?: Date }>();
-    for (const e of existingOrders) {
-      const doc = e as any;
-      existingMap.set(doc.order_id, { status: doc.status, confirmedAt: doc.confirmedAt });
-    }
-    const existingSet = new Set(existingOrders.map((e: any) => e.order_id));
-
-    // Upsert all orders
-    const bulkOps = dedupedOrders.map((o: any) => {
-      const incomingStatus = o.status || 'pending';
-      const existing = existingMap.get(o.order_id);
-
-      // Set confirmedAt only once: when status first transitions to a confirmed state
-      const shouldSetConfirmedAt =
-        CONFIRMED_STATUSES.has(incomingStatus) &&
-        (!existing || (!existing.confirmedAt && !CONFIRMED_STATUSES.has(existing.status)));
-
-      const $set: Record<string, any> = {
-        sync_id: o.id || null,
-        external_id: o.external_id || '',
-        event_name: o.event_name || '',
-        venue: o.venue || o.venue_name || '',
-        city: o.city || '',
-        state: o.state || '',
-        country: o.country || '',
-        occurs_at: o.occurs_at ? new Date(o.occurs_at) : null,
-        section: o.section || '',
-        row: o.row || '',
-        // Only update seat data if API provides non-null values;
-        // otherwise we'd overwrite seats fetched from /transfers
-        ...(o.low_seat != null ? { low_seat: o.low_seat } : {}),
-        ...(o.high_seat != null ? { high_seat: o.high_seat } : {}),
-        quantity: o.quantity ?? 0,
-        status: incomingStatus,
-        delivery: o.delivery || '',
-        marketplace: o.marketplace || '',
-        total: parseFloat(o.total) || 0,
-        unit_price: parseFloat(o.unit_price) || 0,
-        order_date: o.order_date ? new Date(o.order_date) : null,
-        transfer_count: o.transfer_count ?? 0,
-        pos_event_id: o.pos_event_id || '',
-        pos_inventory_id: o.pos_inventory_id || '',
-        pos_invoice_id: o.pos_invoice_id || '',
-        from_csv: o.from_csv ?? false,
-        last_seen_internal_notes: o.last_seen_internal_notes || '',
-        public_notes: o.public_notes || '',
-        reason: o.error_reason || o.reason || '',
-        in_hand_date: o.in_hand_date ? new Date(o.in_hand_date) : null,
-        inventory_tags: o.inventory_tags || '',
-        customer_name: o.customer_name || '',
-        customer_email: o.customer_email || '',
-        customer_phone: o.customer_phone || '',
-        transfer_to_email: o.transfer_to_email || '',
-      };
-
-      if (shouldSetConfirmedAt) {
-        $set.confirmedAt = new Date();
-      }
-
-      // Auto-acknowledge: if an order's status moved out of invoiced/pending/problem
-      // (i.e. someone handled it via the remote API), mark it acknowledged so the bell stops
-      const NEEDS_ACTION_STATUSES = new Set(['invoiced', 'pending', 'problem']);
-      const isHandled = !NEEDS_ACTION_STATUSES.has(incomingStatus);
-
-      if (isHandled) {
-        // Order was handled remotely — auto-acknowledge
-        $set.acknowledged = true;
-        if (!existing) {
-          // New order arriving already handled — also set acknowledgedAt
-          $set.acknowledgedAt = new Date();
-        }
-      }
-
-      return {
-        updateOne: {
-          filter: { order_id: o.order_id },
-          update: {
-            $set,
-            ...(!isHandled ? { $setOnInsert: { acknowledged: false } } : {}),
-          },
-          upsert: true,
-        },
-      };
-    });
-
-    await Order.bulkWrite(bulkOps);
+    // Insert or update them, with the same rules the background sweep uses
+    const { incomingOrderIds, newOrderIds } = await upsertApiOrders(dedupedOrders);
     console.log(`[sync] bulkWrite: ${Date.now() - t0}ms`);
 
-    // Detect new order IDs
-    const newOrderIds = incomingOrderIds.filter((id: string) => !existingSet.has(id));
 
     // Cross-reference only NEW orders that lack a URL (skip already-matched ones)
     const unmatchedQuery: Record<string, any> = {

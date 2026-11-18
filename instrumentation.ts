@@ -1,0 +1,10 @@
+/**
+ * Runs once when the server process starts. Jobs that must run with no page
+ * open start here; anything started from a page or a route only runs once
+ * someone visits it.
+ */
+export async function register() {
+  if (process.env.NEXT_RUNTIME !== 'nodejs') return;
+  const { startOrderSweep } = await import('./lib/orderSync');
+  startOrderSweep();
+}
