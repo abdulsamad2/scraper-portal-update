@@ -34,6 +34,7 @@ import { ConsecutiveGroup } from '../models/seatModel';
 import { SeatDrop } from '../models/seatDropModel';
 import { getHoldMs } from '@/lib/drops';
 import { Event } from '../models/eventModel';
+import { logEventActivity } from '@/lib/eventHistory';
 import { TcEvent } from '../models/tcEventModel';
 import { SchedulerSettings } from '../models/schedulerModel';
 import { AutoDeleteSettings } from '../models/autoDeleteModel';
@@ -645,6 +646,8 @@ export async function stopLowSeatEvents(): Promise<{ stopped: number; eventIds: 
       { _id: { $in: eventIds } },
       { $set: { Skip_Scraping: true } }
     );
+
+    await logEventActivity(lowSeatEvents as Array<{ _id: unknown; mapping_id?: string; Event_ID?: string; Event_Name?: string }>, 'stop', 'low-seat');
 
     // Clear inventory
     await deleteConsecutiveGroupsByEventIds(eventIds);

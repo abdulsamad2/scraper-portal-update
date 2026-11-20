@@ -37,6 +37,11 @@ const eventSchema = new mongoose.Schema(
       type: Boolean,
       default: true,
     },
+    // When scraping was last switched on; the scorecard measures an event from here
+    scrapingStartedAt: {
+      type: Date,
+      default: null,
+    },
     eventType: {
       type: String,
       enum: ["NFL", "MLB", "NHL", "NBA", "WNBA", "MLS", "College Football", "Tennis", "WWE", "Monster Jam", "Disney", "Other", null],

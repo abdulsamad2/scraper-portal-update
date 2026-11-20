@@ -26,6 +26,7 @@ import { ConsecutiveGroup } from '@/models/seatModel';
 import { SeatDrop } from '@/models/seatDropModel';
 import { deleteConsecutiveGroupsByEventIds } from './seatActions';
 import { createErrorLog } from './errorLogActions';
+import { logEventActivity, archiveEvents } from '@/lib/eventHistory';
 import { shouldStopEvent, shouldStopEventAsync, detectTimezoneFromVenue, getTimezoneAbbr, getCurrentTimeInTimezone } from '@/lib/timezone';
 
 // When a venue's timezone is unknown, stop on Eastern rather than not at all.
@@ -107,7 +108,7 @@ export async function deleteExpiredEvents(stopBeforeMinutes: number = 120, lowSe
     // Only fetch events that are still active (not already stopped)
     // Since we no longer delete events, stopped events would be re-processed every cycle
     const allEvents = await Event.find({ Skip_Scraping: { $ne: true } })
-      .select('_id Event_ID Event_Name Event_DateTime Venue Skip_Scraping');
+      .select('_id Event_ID Event_Name Event_DateTime Venue Skip_Scraping mapping_id');
 
     stats.totalEventsChecked = allEvents.length;
 
@@ -176,6 +177,7 @@ export async function deleteExpiredEvents(stopBeforeMinutes: number = 120, lowSe
           { $set: { Skip_Scraping: true } }
         );
         console.log(`Auto-delete: Stopped scraping for ${notYetStopped.length} events`);
+        await logEventActivity(notYetStopped.map((e) => e.event), 'stop', 'event-passed');
       } catch (error) {
         const errorMsg = `Failed to stop scraping: ${(error as Error).message}`;
         stats.errors.push(errorMsg);
@@ -331,6 +333,7 @@ export async function deleteExpiredEvents(stopBeforeMinutes: number = 120, lowSe
                 { $set: { Skip_Scraping: true } }
               );
               console.log(`Auto-delete (low-seat): Stopped scraping for ${lowSeatEvents.length} events`);
+              await logEventActivity(lowSeatEvents, 'stop', 'low-seat');
             } catch (error) {
               const errorMsg = `Low-seat stop failed: ${(error as Error).message}`;
               stats.errors.push(errorMsg);
@@ -577,9 +580,12 @@ export async function deletePassedEvents(hoursAfter: number = 12): Promise<PostE
       console.error('Post-event cleanup:', msg);
     }
 
-    // 2. Delete Event documents (last — so retries are safe if above fail)
+    // 2. Delete Event documents (last — so retries are safe if above fail).
+    // A full copy goes to event_archive first; if that fails nothing is deleted and the next run retries.
     try {
+      await archiveEvents(await Event.find({ _id: { $in: mongoIds } }).lean() as unknown as Array<Record<string, unknown> & { _id: unknown }>, 'post-event-cleanup');
       const evResult = await Event.deleteMany({ _id: { $in: mongoIds } });
+      await logEventActivity(expiredEvents, 'deleted', 'post-event-cleanup');
       stats.deleted = evResult.deletedCount;
       stats.eventIds = eventIds;
       console.log(`Post-event cleanup: Deleted ${evResult.deletedCount} event documents`);

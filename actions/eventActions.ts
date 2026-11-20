@@ -22,6 +22,7 @@ import { ConsecutiveGroup } from '@/models/seatModel';
 import { EvenueEvent } from '@/models/evenueEventModel';
 import { deleteConsecutiveGroupsByEventId, deleteConsecutiveGroupsByEventIds } from './seatActions';
 import { isValidEventType, EVENT_TYPES } from '@/lib/venueToSport';
+import { logEventActivity, archiveEvents } from '@/lib/eventHistory';
 import { EVENUE_EVENTS_COLLECTION, EVENUE_GROUPS_COLLECTION, EVENUE_SOURCE, isEvenueUrl } from '@/lib/evenue';
 
 // Escape special regex characters to prevent ReDoS and injection
@@ -118,8 +119,10 @@ export async function createEvent(eventData: Partial<Event>) {
     const newEvent = new Event({
       ...eventData,
       source: 'ticketmaster',
+      ...((eventData as { Skip_Scraping?: boolean }).Skip_Scraping === false ? { scrapingStartedAt: new Date() } : {}),
     });
     const savedEvent = await newEvent.save();
+    if (savedEvent.Skip_Scraping === false) await logEventActivity([savedEvent], 'start', 'created');
     return JSON.parse(JSON.stringify(savedEvent));
   } catch (error:unknown) {
     console.error('Error creating event:', error);
@@ -617,7 +620,7 @@ export async function updateEvent(eventId: string, updateData: Partial<Event> & 
       console.log('Seat deletion result:', seatDeletionResult);
     }
 
-    const updatedEvent = await Event.findByIdAndUpdate(eventId, updateData, {
+    const updatedEvent = await Event.findByIdAndUpdate(eventId, startingScraping ? { ...updateData, scrapingStartedAt: new Date() } : updateData, {
       new: true, // Return the modified document rather than the original
       runValidators: true, // Ensure schema validations are run
     }).maxTimeMS(10000); // 10 second timeout
@@ -625,7 +628,13 @@ export async function updateEvent(eventId: string, updateData: Partial<Event> & 
     if (!updatedEvent) {
       return { error: 'Failed to update event - event may have been deleted' };
     }
-    
+
+    if (startingScraping) await logEventActivity([updatedEvent], 'start', 'manual');
+    if (isStoppingScraping) await logEventActivity([updatedEvent], 'stop', 'manual');
+    if (isUpdatingPercentage) {
+      await logEventActivity([updatedEvent], 'markup', 'manual', { from: currentEvent.priceIncreasePercentage, to: updateData.priceIncreasePercentage });
+    }
+
     const result = JSON.parse(JSON.stringify(updatedEvent));
     if (seatDeletionResult) {
       result.deletedSeatGroups = seatDeletionResult.deletedCount || 0;
@@ -828,8 +837,10 @@ export async function deleteEvent(eventId: string) {
     // Delete all associated consecutive seat groups first using Event_ID (not MongoDB _id)
     const seatDeletionResult = await deleteConsecutiveGroupsByEventId(eventToDelete.Event_ID);
     
-    // Delete the event
+    // Keep a copy for sales analysis, then delete; no copy, no delete
+    await archiveEvents([JSON.parse(JSON.stringify(eventToDelete))], 'manual');
     const deletedEvent = await Event.findByIdAndDelete(eventId);
+    if (deletedEvent) await logEventActivity([deletedEvent], 'deleted', 'manual');
     
     return { 
       message: `Event deleted successfully. Also deleted ${seatDeletionResult.deletedCount || 0} associated seat groups.`, 
