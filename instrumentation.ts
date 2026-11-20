@@ -7,4 +7,6 @@ export async function register() {
   if (process.env.NEXT_RUNTIME !== 'nodejs') return;
   const { startOrderSweep } = await import('./lib/orderSync');
   startOrderSweep();
+  const { startInventorySnapshot } = await import('./lib/inventorySnapshot');
+  startInventorySnapshot();
 }

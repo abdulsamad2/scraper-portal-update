@@ -12,6 +12,6 @@ export async function getScorecardGlimpse() {
     days: RECENT_DAYS,
     summary: summarize(rows),
     top: sortRows(rows.filter((r) => r.orders > 0), 'sales').slice(0, 5).map(pick),
-    neverSold: sortRows(rows.filter((r) => r.status === 'never'), 'listedLongest').slice(0, 5).map(pick),
+    neverSold: sortRows(rows.filter((r) => r.status === 'never' || r.status === 'dead'), 'listedLongest').slice(0, 5).map(pick),
   };
 }

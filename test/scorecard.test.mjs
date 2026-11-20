@@ -4,7 +4,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { isFailed, scoreEvents, summarize, sortRows, filterRows, levelOf, byMarketplace, toCsv, saleSizes, periodOf, totalsIn, monthly } from '../lib/scorecard.ts';
+import { isFailed, scoreEvents, summarize, sortRows, filterRows, levelOf, byMarketplace, toCsv, saleSizes, periodOf, totalsIn, monthly, forMarket, byCategory, ticketTypeOf, byTicketType, byQuantity, compareMarkets, stockChange } from '../lib/scorecard.ts';
 
 const NOW = Date.parse('2026-11-18T12:00:00Z');
 const daysAgo = (n) => new Date(NOW - n * 86_400_000).toISOString();
@@ -40,7 +40,13 @@ test('each event knows when it was listed and how long ago', () => {
 });
 
 test('status: selling now, sold before, never sold, or too new to judge', () => {
-  assert.deepEqual(['a', 'b', 'c', 'd'].map((id) => row(id).status), ['selling', 'quiet', 'never', 'new']);
+  assert.deepEqual(['a', 'b', 'c', 'd'].map((id) => row(id).status), ['selling', 'quiet', 'dead', 'new']);
+  // 7–13 days without a sale is "no sale yet"; 14+ is an exclude candidate
+  const [ten, fourteen] = scoreEvents([event('t', { createdAt: daysAgo(10) }), event('f', { createdAt: daysAgo(14) })], new Map(), [], NOW);
+  assert.equal(ten.status, 'never');
+  assert.equal(fourteen.status, 'dead');
+  assert.deepEqual(filterRows([ten, fourteen], { view: 'exclude' }).map((r) => r.id), ['f']);
+  assert.deepEqual(filterRows([ten, fourteen], { view: 'never' }).map((r) => r.id), ['t', 'f']);
 });
 
 test('the summary adds up sales, failures and what never-sold events carry', () => {
@@ -90,7 +96,7 @@ test('sales by marketplace keep failures apart and share adds to 100', () => {
 
 test('the CSV carries every row and escapes commas and quotes', () => {
   const csv = toCsv([{ ...row('a'), name: 'Jets, Giants "derby"' }]);
-  assert.match(csv.split('\n')[0], /^event,venue,type,event_date,listed_since,days_listed/);
+  assert.match(csv.split('\n')[0], /^event,venue,category,event_date,activated,days_active/);
   assert.doesNotMatch(csv.split('\n')[0], /money|revenue/); // shares and averages, not totals
   assert.match(csv, /"Jets, Giants ""derby"""/);
   assert.equal(csv.trim().split('\n').length, 2);
@@ -148,4 +154,95 @@ test('totals count every order in a window, and months run calendar to calendar'
 test('only a rejected sale is failed; a delivery problem still counts as a sale', () => {
   assert.equal(isFailed('rejected'), true);
   for (const st of ['delivery_problem', 'problem', 'delivered', 'pending', undefined]) assert.equal(isFailed(st), false);
+});
+
+test('activation date wins over createdAt, and a recent activation is new even after a sale', () => {
+  const r = scoreEvents(
+    [event('x', { createdAt: daysAgo(200), scrapingStartedAt: daysAgo(3) })],
+    new Map(), [order('x', 100, 1, { marketplace: 'stubhub' }), order('x', 50, 2, { marketplace: 'vivid' }), order('x', 70, 2, { marketplace: 'stubhub' })], NOW,
+  )[0];
+  assert.equal(r.daysActive, 3);
+  assert.equal(r.isNew, true);
+  assert.equal(r.status, 'selling');
+  assert.deepEqual(r.marketplaces, [{ key: 'stubhub', orders: 2 }, { key: 'vivid', orders: 1 }]);
+  assert.deepEqual(filterRows([r, row('a')], { age: 'new' }).map((x) => x.id), ['x']);
+  assert.deepEqual(filterRows([r, row('a')], { age: 'months' }).map((x) => x.id), ['a']); // 60 days
+  assert.equal(filterRows([r, row('a')], { age: 'bogus' }).length, 2);
+});
+
+test('"30d" is a rolling 30 days ending now', () => {
+  const p = periodOf('30d', NOW);
+  assert.equal(p.from, NOW - 30 * 86_400_000);
+  assert.equal(p.to, Infinity);
+});
+
+test('a market filter keeps only that market, with blanks as unknown', () => {
+  const os = [{ marketplace: 'stubhub' }, { marketplace: 'vivid' }, {}];
+  assert.equal(forMarket(os, 'stubhub').length, 1);
+  assert.equal(forMarket(os, 'unknown').length, 1);
+  assert.equal(forMarket(os, '').length, 3);
+});
+
+test('categories: sales, hit rate and share per category; filter narrows to one', () => {
+  const rs = scoreEvents([event('a', { eventType: 'NFL' }), event('b', { eventType: 'NFL' }), event('c')], listings, orders, NOW);
+  const cats = byCategory(rs);
+  assert.deepEqual(cats.map((c) => c.key), ['NFL', 'Untyped']);
+  assert.equal(cats[0].events, 2);
+  assert.equal(cats[0].hitRate, 100);
+  assert.equal(cats[0].share, 100);
+  assert.equal(cats[1].never, 1);
+  assert.deepEqual(filterRows(rs, { category: 'Untyped' }).map((r) => r.id), ['c']);
+});
+
+test('ticket type reads Automatiq order tags and our listing tags alike', () => {
+  assert.equal(ticketTypeOf('RESALE,BROKER'), 'Resale · broker');
+  assert.equal(ticketTypeOf('Broker'), 'Resale · broker');
+  assert.equal(ticketTypeOf('RESALE,FAN,INVENTORY'), 'Resale · fan');
+  assert.equal(ticketTypeOf('resale fan inventory'), 'Resale · fan');
+  assert.equal(ticketTypeOf('STANDARD'), 'Standard');
+  assert.equal(ticketTypeOf('GA_STANDARD'), 'Standard');
+  assert.equal(ticketTypeOf(''), null);
+  const t = byTicketType([{ tags: 'STANDARD' }, { tags: 'Broker' }, { tags: '' }, { tags: 'STANDARD', status: 'rejected' }],
+    new Map([['Standard', 30], ['Resale · broker', 10]]));
+  assert.equal(t.sales, 3);
+  assert.equal(t.tagged, 2);
+  assert.equal(t.rows[0].saleShare, 50);
+  assert.equal(t.rows[0].listingShare, 75);
+});
+
+test('quantities bucket 8 and up together and compare with what we list', () => {
+  const q = byQuantity([{ quantity: 2, total: 100 }, { quantity: 2, total: 300 }, { quantity: 11, total: 50 }], new Map([[2, 1], [4, 3]]));
+  assert.equal(q[1].sales, 2);
+  assert.equal(q[1].avgSale, 200);
+  assert.equal(q[7].sales, 1);
+  assert.equal(q[3].listingShare, 75);
+});
+
+test('markets compared: size, failures, lead time, and which end of the price range they take', () => {
+  const at = (d) => new Date(NOW - d * 86_400_000).toISOString();
+  const o = (mk, unit, extra = {}) => ({ pos_event_id: 'e1', marketplace: mk, quantity: 2, total: unit * 2, order_date: at(10), occurs_at: at(0), ...extra });
+  const orders = [o('go', 50), o('go', 60), o('vivid', 200), o('vivid', 250), o('vivid', 300), o('go', 55, { status: 'rejected' })];
+  // pricePosition needs 10 ranked sales; repeat the event to get there
+  const many = [0, 1, 2, 3].flatMap((i) => orders.map((x) => ({ ...x, pos_event_id: `e${i}` })));
+  const m = compareMarkets(many, new Map([['e0', 'NBA'], ['e1', 'NBA'], ['e2', 'NHL'], ['e3', 'NBA']]));
+  const go = m.find((x) => x.key === 'go'), vivid = m.find((x) => x.key === 'vivid');
+  assert.equal(go.sales, 8);
+  assert.equal(go.failed, 4);
+  assert.equal(Math.round(go.failRate), 33);
+  assert.equal(go.avgTicket, 55);
+  assert.equal(go.leadDays, 10);
+  assert.equal(go.topCategory, 'NBA');
+  assert.equal(go.pricePosition, null); // 8 ranked sales: too few to say
+  assert.ok(vivid.pricePosition > 70, String(vivid.pricePosition)); // 12 ranked: takes the dearest seats
+});
+
+test('stock change between daily snapshots: down, flat or up, and needs two days', () => {
+  assert.equal(stockChange({ date: '2026-11-21', seats: 100 }, { date: '2026-11-21', seats: 50 }), null);
+  assert.equal(stockChange(null, { date: '2026-11-21', seats: 50 }), null);
+  const down = stockChange({ date: '2026-11-21', seats: 200 }, { date: '2026-11-25', seats: 140 });
+  assert.equal(down.trend, 'down');
+  assert.equal(Math.round(down.pct), -30);
+  assert.equal(down.days, 4);
+  assert.equal(stockChange({ date: '2026-11-21', seats: 100 }, { date: '2026-11-22', seats: 97 }).trend, 'flat');
+  assert.equal(stockChange({ date: '2026-11-21', seats: 100 }, { date: '2026-11-22', seats: 120 }).trend, 'up');
 });

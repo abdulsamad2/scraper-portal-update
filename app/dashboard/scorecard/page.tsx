@@ -1,373 +1,925 @@
 import Link from 'next/link';
-import { Trophy, Search, ChevronLeft, ChevronRight, Download, Clock, TrendingUp, XCircle, CircleSlash, ArrowRight, Tag, ShoppingCart } from 'lucide-react';
-import { loadScorecardData } from '@/lib/scorecardData';
+import { Suspense } from 'react';
+import ScorecardSkeleton from './ScorecardSkeleton';
 import {
-  scoreEvents, summarize, sortRows, filterRows, inView, saleSizes, periodOf, monthKey, totalsIn, monthly, VIEWS, SORTS,
+  Trophy, Search, ChevronLeft, ChevronRight, ChevronDown, Download, ArrowRight, ArrowUpRight, ArrowDownRight,
+  TrendingUp, XCircle, CircleSlash, Tag, Activity, Store, Sparkles, X, CalendarClock, LayoutGrid,
+} from 'lucide-react';
+import { loadScorecardData } from '@/lib/scorecardData';
+import FilterMenu from './FilterMenu';
+import {
+  scoreEvents, summarize, sortRows, byMarketplace, NEW_EVENT_DAYS, filterRows, inView, inAge, forMarket, byCategory, byQuantity, byTicketType, compareMarkets, stockChange, EXCLUDE_DAYS, AGES, periodOf, monthKey, totalsIn, monthly, VIEWS, SORTS,
   type ScoreRow, type ScoreSort, type ScoreView, type ScoreStatus,
 } from '@/lib/scorecard';
 
 /**
- * Event Scorecard — for every event we list: how much it sells since we started
- * listing it, which events have the most failed sales, and which have never
- * sold at all. Shown as counts, shares and averages rather than money totals,
- * so it reads at a glance. Server-rendered; the table's tab, search, sort and
- * page live in the URL.
+ * Event Scorecard — a monitoring view over every event being scraped now:
+ * how the portfolio is doing against the previous period, which events and
+ * marketplaces sell, which fail and which never sold. Stopped events are not
+ * compared. Server-rendered; period, tab, search, sort and page live in the URL.
  */
 export const dynamic = 'force-dynamic';
 
-type Params = { period?: string; view?: string; sort?: string; q?: string; page?: string };
+type Params = { period?: string; view?: string; sort?: string; q?: string; page?: string; market?: string; age?: string; category?: string; size?: string };
 
-const VIEW_LABEL: Record<ScoreView, string> = { all: 'All events', sold: 'Sold', never: 'Never sold', failed: 'Failed sales' };
+const VIEW_LABEL: Record<ScoreView, string> = { all: 'All events', sold: 'Sold', exclude: `No orders · ${EXCLUDE_DAYS}+ days`, never: 'No sale yet', failed: 'Failed sales' };
 const SORT_LABEL: Record<ScoreSort, string> = {
-  sales: 'Most sales', average: 'Biggest average sale', money: 'Most money', failed: 'Most failed', listedLongest: 'Listed longest', soonest: 'Happening soonest', lastSale: 'Latest sale',
+  sales: 'Most sales', average: 'Biggest average sale', money: 'Most money', failed: 'Most failed', listedLongest: 'Active longest', soonest: 'Happening soonest', lastSale: 'Latest sale',
 };
-const STATUS: Record<ScoreStatus, { label: string; cls: string }> = {
-  selling: { label: 'Selling now', cls: 'bg-emerald-50 text-emerald-700 ring-emerald-600/20' },
-  quiet: { label: 'Sold before', cls: 'bg-amber-50 text-amber-700 ring-amber-600/20' },
-  never: { label: 'Never sold', cls: 'bg-rose-50 text-rose-700 ring-rose-600/20' },
-  new: { label: 'New', cls: 'bg-slate-50 text-slate-600 ring-slate-500/20' },
+const STATUS: Record<ScoreStatus, { label: string; badge: string; dot: string; bar: string; link?: Partial<Params> }> = {
+  selling: { label: 'Selling now', badge: 'bg-emerald-50 text-emerald-700 ring-emerald-600/20', dot: 'bg-emerald-500', bar: 'bg-emerald-500' },
+  quiet: { label: 'Sold before', badge: 'bg-amber-50 text-amber-700 ring-amber-600/20', dot: 'bg-amber-500', bar: 'bg-amber-400' },
+  never: { label: 'No sale yet', badge: 'bg-orange-50 text-orange-700 ring-orange-600/20', dot: 'bg-orange-400', bar: 'bg-orange-300', link: { view: 'never' } },
+  dead: { label: 'No orders · 14+ days', badge: 'bg-rose-50 text-rose-700 ring-rose-600/20', dot: 'bg-rose-500', bar: 'bg-rose-500', link: { view: 'exclude' } },
+  new: { label: 'New · too early to judge', badge: 'bg-sky-50 text-sky-700 ring-sky-600/20', dot: 'bg-sky-500', bar: 'bg-sky-400', link: { age: 'new', view: undefined } },
 };
-const PAGE_SIZE = 50;
+const SIZES_PER_PAGE = [25, 50, 100];
+/** What each sort is for, shown in the sort menu. */
+const SORT_HINT: Record<ScoreSort, string> = {
+  sales: 'Events that bring the most orders',
+  average: 'Where one sale is worth the most',
+  money: 'Most money taken',
+  failed: 'Where sales get rejected: fix or stop these',
+  listedLongest: 'Running longest: judge these first',
+  soonest: 'Event date closest: last chance to sell',
+  lastSale: 'Sold most recently',
+};
+/** 1 … 4 5 6 … 20 */
+function pageList(page: number, pages: number): Array<number | '…'> {
+  const want = new Set([1, pages, page - 1, page, page + 1].filter((n) => n >= 1 && n <= pages));
+  const out: Array<number | '…'> = [];
+  [...want].sort((a, b) => a - b).forEach((n, i, a) => { if (i && n - a[i - 1] > 1) out.push('…'); out.push(n); });
+  return out;
+}
+const DAY = 86_400_000;
 
 const money = (n: number) => `$${Math.round(n).toLocaleString('en-US')}`;
 const num = (n: number) => Math.round(n).toLocaleString('en-US');
+const pct = (n: number) => (n > 0 && n < 1 ? '<1%' : `${Math.round(n)}%`);
 const day = (iso: string | null) =>
   iso ? new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', month: 'short', day: 'numeric', year: 'numeric' }).format(new Date(iso)) : '—';
 const days = (n: number | null) => (n == null ? '—' : n === 1 ? '1 day' : `${num(n)} days`);
 function ago(iso: string | null) {
   if (!iso) return 'never';
-  const d = Math.floor((Date.now() - new Date(iso).getTime()) / 86_400_000);
+  const d = Math.floor((Date.now() - new Date(iso).getTime()) / DAY);
   return d <= 0 ? 'today' : d === 1 ? 'yesterday' : d < 60 ? `${d} days ago` : `${Math.round(d / 30)} months ago`;
 }
 function eventWhen(r: ScoreRow) {
   if (r.daysOut == null) return day(r.date);
-  if (r.daysOut < 0) return `${day(r.date)} · played`;
   return `${day(r.date)} · ${r.daysOut === 0 ? 'today' : `in ${days(r.daysOut)}`}`;
 }
+/** Change against the previous period, as a percent; null when there is nothing to compare. */
+const change = (now: number, before: number) => (before > 0 ? ((now - before) / before) * 100 : null);
 
+/**
+ * The page answers at once with a skeleton and streams the scorecard in when
+ * its data (and the live Automatiq read) is ready. Keyed on the filters, so
+ * changing one shows the skeleton again instead of freezing the old page.
+ */
 export default async function ScorecardPage({ searchParams }: { searchParams: Promise<Params> }) {
   const params = await searchParams;
+  return (
+    <Suspense key={JSON.stringify(params)} fallback={<ScorecardSkeleton />}>
+      <Scorecard params={params} />
+    </Suspense>
+  );
+}
+
+async function Scorecard({ params }: { params: Params }) {
   const data = await loadScorecardData();
+  const now = Date.now();
   const period = periodOf(params.period);
-  const all = scoreEvents(data.events, data.listingsByMappingId, data.orders, Date.now(), period);
+  const market = (params.market ?? '').trim();
+  // A picked market narrows every number on the page to sales made there
+  const category = (params.category ?? '').trim();
+  const allCats = scoreEvents(data.events, data.listingsByMappingId, forMarket(data.orders, market), now, period);
+  const categories = byCategory(allCats);
+  // A picked category narrows the page to its events
+  const all = category ? allCats.filter((r) => r.type === category) : allCats;
   const s = summarize(all);
-  // Every order in the period, events listed or not: the number the Orders page gives
-  const total = totalsIn(data.orders, period.from, period.to);
-  const months = monthly(data.orders, 6);
+
+  // Only events being scraped now; stopped events are not compared
+  const listedAll = new Set(data.events.map((e) => String(e.mapping_id)));
+  const listed = new Set(data.events.filter((e) => !category || (e.eventType || 'Untyped') === category).map((e) => String(e.mapping_id)));
+  const everyMarket = data.orders.filter((o) => listed.has(String(o.pos_event_id ?? '')));
+  const activeOrders = forMarket(everyMarket, market);
   const inPeriod = (o: { order_date?: string | Date | null }) => {
     const at = o.order_date ? new Date(o.order_date).getTime() : NaN;
     return at >= period.from && at < period.to;
   };
+  const total = totalsIn(activeOrders, period.from, period.to);
+  // The same length of time just before, so "this month so far" meets the same days of the month before
+  const span = Math.min(period.to, now) - period.from;
+  const prev = Number.isFinite(span) && span > 0 ? totalsIn(activeOrders, period.from - span, period.from) : null;
+  const months = monthly(activeOrders, 6);
+  const qty = byQuantity(activeOrders.filter(inPeriod), data.listingsByQty);
+  const types = byTicketType(activeOrders.filter(inPeriod), data.listingsByType);
+  const markets = byMarketplace(everyMarket.filter(inPeriod));
+  if (market && !markets.some((m) => m.key === market)) markets.push({ key: market, orders: 0, failed: 0, revenue: 0, orderShare: 0 });
+  const thisMonth = months[0].key;
 
   const view: ScoreView = (VIEWS as string[]).includes(params.view ?? '') ? (params.view as ScoreView) : 'all';
   const sort: ScoreSort = (SORTS as string[]).includes(params.sort ?? '') ? (params.sort as ScoreSort) : 'sales';
   const q = (params.q ?? '').trim();
-  const href = (change: Partial<Params>) => {
-    const next: Params = { period: period.key === monthKey(Date.now()) ? undefined : period.key, view: view === 'all' ? undefined : view, sort: sort === 'sales' ? undefined : sort, q: q || undefined, ...change };
+  const age = AGES.some((a) => a.key === params.age) ? params.age! : '';
+  const perPage = SIZES_PER_PAGE.includes(Number(params.size)) ? Number(params.size) : 50;
+  const href = (c: Partial<Params>) => {
+    const next: Params = { period: period.key === monthKey(now) ? undefined : period.key, view: view === 'all' ? undefined : view, sort: sort === 'sales' ? undefined : sort, q: q || undefined, market: market || undefined, age: age || undefined, category: category || undefined, size: perPage === 50 ? undefined : String(perPage), ...c };
     const qs = new URLSearchParams(Object.entries(next).filter(([, v]) => v) as [string, string][]).toString();
     return qs ? `/dashboard/scorecard?${qs}` : '/dashboard/scorecard';
   };
 
-  const rows = sortRows(filterRows(all, { view, q }), sort);
-  const pages = Math.max(1, Math.ceil(rows.length / PAGE_SIZE));
+  const beforeAge = filterRows(all, { view, q });
+  const rows = sortRows(beforeAge.filter((r) => inAge(r, age)), sort);
+  const pages = Math.max(1, Math.ceil(rows.length / perPage));
   const page = Math.min(pages, Math.max(1, Number(params.page) || 1));
-  const shown = rows.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
+  const shown = rows.slice((page - 1) * perPage, page * perPage);
 
-  const topSellers = sortRows(all.filter((r) => r.orders > 0), 'sales').slice(0, 6);
-  const mostFailed = sortRows(all.filter((r) => r.failed > 0), 'failed').slice(0, 6);
-  const neverSold = sortRows(all.filter((r) => r.status === 'never'), 'listedLongest').slice(0, 6);
+  const topSellers = sortRows(all.filter((r) => r.orders > 0), 'sales').slice(0, 8);
+  const mostFailed = sortRows(all.filter((r) => r.failed > 0), 'failed').slice(0, 8);
+  const neverSold = sortRows(all.filter((r) => r.status === 'dead'), 'listedLongest').slice(0, 8);
+  const newSelling = all.filter((r) => r.isNew && r.orders > 0);
+  const stockOf = (r: ScoreRow) => { const s = data.stock.get(r.mappingId); return stockChange(s?.first, s?.last); };
+  const marketsCompared = compareMarkets(everyMarket.filter(inPeriod), new Map(data.events.map((e) => [String(e.mapping_id), e.eventType || 'Untyped'])));
   const share = (n: number) => (s.orders ? (n / s.orders) * 100 : 0);
-  const pct = (n: number) => (n > 0 && n < 1 ? '<1%' : `${Math.round(n)}%`);
-  // Sale sizes over the events we list, so they match everything else on the page
-  const listed = new Set(data.events.map((e) => String(e.mapping_id)));
-  const sizes = saleSizes(data.orders.filter((o) => listed.has(String(o.pos_event_id ?? '')) && inPeriod(o)));
-  const thisMonth = months[0].key;
-  const neverShare = s.listings ? (s.listingsNeverSold / s.listings) * 100 : 0;
-  const syncedHoursAgo = data.ordersSyncedAt ? (Date.now() - data.ordersSyncedAt) / 3_600_000 : null;
+  const deadShare = s.listings ? (s.listingsDead / s.listings) * 100 : 0;
+  const health = (Object.keys(STATUS) as ScoreStatus[]).map((k) => ({ key: k, n: all.filter((r) => r.status === k).length }));
+  const good = total.orders - total.failed;
+  const prevGood = prev ? prev.orders - prev.failed : 0;
+  const syncedHoursAgo = data.ordersSyncedAt ? (now - data.ordersSyncedAt) / 3_600_000 : null;
+  const stale = !data.live;
+  // Every order in the period, whatever its event, split by where the event stands: this is what reconciles with the main dashboard
+  const periodAll = forMarket(data.orders, market).filter(inPeriod);
+  // Where each order's event stands now. Stopped events whose date has passed were played; the rest were stopped early.
+  // For events not in the portal, the order's own event date tells the same.
+  const passed = (o: { pos_event_id?: string | null; occurs_at?: string | Date | null }) => {
+    const k = String(o.pos_event_id ?? '');
+    const at = data.stopped.has(k) ? data.stopped.get(k) : o.occurs_at ? new Date(o.occurs_at).getTime() : null;
+    return at != null && at < now;
+  };
+  const groups = { played: [] as typeof periodAll, stoppedEarly: [] as typeof periodAll, elsewherePlayed: [] as typeof periodAll, elsewhereUpcoming: [] as typeof periodAll };
+  for (const o of periodAll) {
+    const k = String(o.pos_event_id ?? '');
+    if (listedAll.has(k)) continue;
+    if (data.stopped.has(k)) (passed(o) ? groups.played : groups.stoppedEarly).push(o);
+    else (passed(o) ? groups.elsewherePlayed : groups.elsewhereUpcoming).push(o);
+  }
+  const evs = (os: typeof periodAll) => `${num(new Set(os.map((o) => o.pos_event_id)).size)} events`;
+  const over = [...groups.played, ...groups.elsewherePlayed];
+  const split = [
+    { key: 'active', label: 'Active now', n: periodAll.filter((o) => listedAll.has(String(o.pos_event_id ?? ''))).length, cls: 'bg-indigo-500', note: `${evs(periodAll.filter((o) => listedAll.has(String(o.pos_event_id ?? ''))))} · scored below` },
+    // Played events are stopped and then auto-deleted, so most of these are no longer in the portal
+    { key: 'over', label: 'Event date passed', n: over.length, cls: 'bg-slate-400', note: `${evs(over)} already played` },
+    { key: 'stopped', label: 'Stopped, event still ahead', n: groups.stoppedEarly.length, cls: 'bg-amber-400', note: evs(groups.stoppedEarly) },
+    { key: 'elsewhere', label: 'Upcoming, not in the portal', n: groups.elsewhereUpcoming.length, cls: 'bg-slate-200', note: evs(groups.elsewhereUpcoming) },
+  ];
+
+
+  const compareLabel = period.key === 'all' ? null : period.key === thisMonth ? 'vs same days last month' : 'vs previous period';
 
   return (
-    <div className="p-6 max-w-7xl mx-auto space-y-6">
-      {/* Header */}
-      <header className="flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-semibold tracking-tight text-slate-900 flex items-center gap-2">
-            <Trophy className="w-6 h-6 text-indigo-600" aria-hidden /> Event Scorecard
-          </h1>
-          <p className="text-sm text-slate-500 mt-1">How each event we list is selling. Showing: <span className="font-medium text-slate-700">{period.label}</span></p>
-          <p className={`text-xs mt-2 inline-flex items-center gap-1.5 ${syncedHoursAgo == null || syncedHoursAgo >= 2 ? 'text-amber-700' : 'text-slate-400'}`}>
-            <Clock className="w-3.5 h-3.5" aria-hidden />
-            Sales {syncedHoursAgo == null ? 'not synced yet' : `synced ${syncedHoursAgo < 1 ? 'in the last hour' : `${Math.round(syncedHoursAgo)}h ago`}`}
-            {' · '}listings counted {new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit' }).format(new Date(data.at))}
-          </p>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <nav aria-label="Period" className="inline-flex rounded-lg bg-slate-100 p-1">
-            {([['all', 'Since listed'], ['6m', 'Last 6 months'], ['3m', 'Last 3 months'], [thisMonth, 'This month']] as const).map(([k, label]) => (
-              <Link key={k} href={href({ period: k === thisMonth ? undefined : k, page: undefined })} aria-current={period.key === k ? 'page' : undefined}
-                className={`px-3 py-1.5 text-sm rounded-md whitespace-nowrap transition ${period.key === k ? 'bg-white text-slate-900 font-medium shadow-sm' : 'text-slate-600 hover:text-slate-900'}`}>
-                {label}
-              </Link>
-            ))}
-          </nav>
-          <a href={`/dashboard/scorecard/export${href({}).replace('/dashboard/scorecard', '')}`}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-sm font-medium rounded-lg bg-white ring-1 ring-slate-200 text-slate-700 hover:bg-slate-50 shadow-sm">
-            <Download className="w-4 h-4" aria-hidden /> Export CSV
-          </a>
-        </div>
-      </header>
+    <div className="w-full min-w-0">
+      <div className="w-full space-y-5">
+        {/* Header */}
+        <header className="flex flex-wrap items-start justify-between gap-4">
+          <div className="min-w-0">
+            <div className="flex items-center gap-2.5">
+              <span className="w-9 h-9 rounded-xl bg-gradient-to-br from-indigo-500 to-violet-600 text-white flex items-center justify-center shadow-sm shadow-indigo-500/30" aria-hidden>
+                <Trophy className="w-5 h-5" />
+              </span>
+              <div>
+                <h1 className="text-xl font-semibold tracking-tight text-slate-900">Event Scorecard</h1>
+                <p className="text-sm text-slate-500">{num(s.events)} active events · {period.label}{category && <> · <span className="font-medium text-violet-700">{category}</span></>}{market && <> · sold on <span className="capitalize font-medium text-indigo-700">{market}</span></>}</p>
+              </div>
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <span className={`inline-flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs font-medium ring-1 ${stale ? 'bg-amber-50 text-amber-800 ring-amber-200' : 'bg-white text-slate-600 ring-slate-200'}`}>
+              <span className="relative flex w-2 h-2" aria-hidden>
+                {!stale && <span className="absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-60 animate-ping" />}
+                <span className={`relative inline-flex w-2 h-2 rounded-full ${stale ? 'bg-amber-500' : 'bg-emerald-500'}`} />
+              </span>
+              {data.live ? 'Live from Automatiq' : `Automatiq unreachable · stored copy${syncedHoursAgo == null ? '' : ` from ${syncedHoursAgo < 1 ? 'the last hour' : `${Math.round(syncedHoursAgo)}h ago`}`}`}
+            </span>
+            <a href={`/dashboard/scorecard/export${href({}).replace('/dashboard/scorecard', '')}`}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium rounded-lg bg-slate-900 text-white hover:bg-slate-800 shadow-sm">
+              <Download className="w-4 h-4" aria-hidden /> Export
+            </a>
+          </div>
+        </header>
 
-      {/* The headline numbers: counts, averages and shares, not money totals */}
-      <section aria-label="Summary" className="grid grid-cols-2 lg:grid-cols-5 gap-4">
-        <Stat icon={<ShoppingCart className="w-4 h-4" />} tone="text-indigo-600 bg-indigo-50" label="All orders" value={num(total.orders)}
-          note="every order, as on the Orders page" />
-        <Stat icon={<TrendingUp className="w-4 h-4" />} tone="text-emerald-600 bg-emerald-50" label="Sales on events we list" value={num(s.orders)}
-          note={`on ${num(s.sold)} of our ${num(s.events)} events`} />
-        <Stat icon={<Tag className="w-4 h-4" />} tone="text-sky-600 bg-sky-50" label="Average sale" value={money(s.avgSale)}
-          note={`about ${s.orders ? (s.seats / s.orders).toFixed(1) : '0'} seats per sale`} />
-        <Stat icon={<XCircle className="w-4 h-4" />} tone="text-rose-600 bg-rose-50" label="Sales that failed" value={`${s.failRate.toFixed(1)}%`}
-          note={`${num(s.failed)} rejected`} />
-        <Stat icon={<CircleSlash className="w-4 h-4" />} tone="text-amber-600 bg-amber-50" label="Never sold" value={num(s.never)}
-          note={`events, holding ${Math.round(neverShare)}% of our listings`} />
-      </section>
-
-      {/* Month by month */}
-      <section aria-label="Month by month" className="bg-white rounded-xl ring-1 ring-slate-200 shadow-sm overflow-hidden">
-        <div className="px-4 pt-4 pb-2 flex flex-wrap items-baseline justify-between gap-2">
-          <h2 className="text-sm font-semibold text-slate-900">Month by month</h2>
-          <p className="text-xs text-slate-500">Every order, all events. Pick a month to see it on the whole page.</p>
-        </div>
-        <div className="overflow-x-auto">
-          <table className="min-w-full text-sm">
-            <caption className="sr-only">Orders per month for the last six months</caption>
-            <thead>
-              <tr className="text-left text-xs font-medium text-slate-500 bg-slate-50/70">
-                <th scope="col" className="px-4 py-2">Month</th>
-                <th scope="col" className="px-4 py-2 w-1/3">Orders</th>
-                <th scope="col" className="px-4 py-2 text-right whitespace-nowrap">Failed</th>
-                <th scope="col" className="px-4 py-2 text-right whitespace-nowrap">Average sale</th>
-                <th scope="col" className="px-4 py-2 text-right whitespace-nowrap">Seats per sale</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
-              {months.map((mo) => {
-                const picked = period.key === mo.key;
-                const most = Math.max(1, ...months.map((x) => x.orders));
+        {/* Filters: stay in view while scrolling */}
+        <div className="sticky top-0 z-30 -mx-1 px-1 pt-1 pb-3 bg-gradient-to-b from-slate-50 via-slate-50/95 to-slate-50/0 backdrop-blur-[2px]">
+          <div className="bg-white/90 backdrop-blur-md rounded-2xl ring-1 ring-slate-200 shadow-[0_1px_2px_rgba(15,23,42,0.04),0_8px_24px_-12px_rgba(15,23,42,0.12)]">
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-2 px-3 py-2.5">
+              <nav aria-label="Period" className="flex gap-0.5 rounded-xl bg-slate-100/80 p-0.5 overflow-x-auto max-w-full [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+                {([[thisMonth, 'This month'], ['30d', '30 days'], ['3m', '3 months'], ['6m', '6 months'], ['all', 'Since activated']] as const).map(([k, label]) => {
+                  const on = period.key === k;
+                  return (
+                    <Link key={k} href={href({ period: k === thisMonth ? undefined : k, page: undefined })} aria-current={on ? 'page' : undefined}
+                      className={`px-3 py-1.5 text-[13px] rounded-[10px] whitespace-nowrap transition-all ${on ? 'bg-white text-slate-900 font-semibold shadow-sm ring-1 ring-slate-200/70' : 'text-slate-500 hover:text-slate-900'}`}>
+                      {label}
+                    </Link>
+                  );
+                })}
+              </nav>
+              <div className="flex items-center gap-2">
+                <FilterMenu label="Market" icon={<Store className="w-3.5 h-3.5" />} selected={market} tone="indigo" capitalize
+                  options={[
+                    { key: '', label: 'All markets', href: href({ market: undefined, page: undefined }), count: markets.reduce((n, m) => n + m.orders, 0), hint: 'sales' },
+                    ...markets.map((m) => ({ key: m.key, label: m.key, href: href({ market: m.key, page: undefined }), count: m.orders, share: m.orderShare, hint: `${pct(m.orderShare)} of sales` })),
+                  ]} />
+                <FilterMenu label="Category" icon={<LayoutGrid className="w-3.5 h-3.5" />} selected={category} tone="violet"
+                  options={[
+                    { key: '', label: 'All categories', href: href({ category: undefined, page: undefined }), count: allCats.length, hint: 'events' },
+                    ...categories.map((c) => ({ key: c.key, label: c.key, href: href({ category: c.key, page: undefined }), count: c.events, share: c.share, hint: `${pct(c.share)} of sales · ${pct(c.hitRate)} sold` })),
+                  ]} />
+              </div>
+              {(() => {
+                const active = [
+                  age && { k: 'age', label: <><CalendarClock className="w-3 h-3" aria-hidden />{AGES.find((a) => a.key === age)?.label}</>, cls: 'bg-sky-50 text-sky-700 ring-sky-200', clear: { age: undefined } },
+                  view !== 'all' && { k: 'view', label: VIEW_LABEL[view], cls: 'bg-slate-100 text-slate-700 ring-slate-200', clear: { view: undefined } },
+                  q && { k: 'q', label: <><Search className="w-3 h-3" aria-hidden />&ldquo;{q}&rdquo;</>, cls: 'bg-slate-100 text-slate-700 ring-slate-200', clear: { q: undefined } },
+                ].filter(Boolean) as Array<{ k: string; label: React.ReactNode; cls: string; clear: Partial<Params> }>;
+                if (!active.length && !market && !category) return <p className="text-xs text-slate-400 ml-auto hidden md:block">Showing every active event</p>;
                 return (
-                  <tr key={mo.key} className={picked ? 'bg-indigo-50/60' : 'hover:bg-slate-50/70'}>
-                    <th scope="row" className="px-4 py-2.5 text-left font-medium whitespace-nowrap">
-                      <Link href={href({ period: mo.key, page: undefined })} aria-current={picked ? 'page' : undefined}
-                        className={picked ? 'text-indigo-700' : 'text-slate-800 hover:text-indigo-600'}>
-                        {mo.label}
+                  <div className="flex flex-wrap items-center gap-1.5 sm:ml-auto">
+                    {active.map((f) => (
+                      <Link key={f.k} href={href({ ...f.clear, page: undefined })} title="Remove filter"
+                        className={`group inline-flex items-center gap-1 pl-2 pr-1.5 py-1 text-xs font-medium rounded-full ring-1 ring-inset transition hover:brightness-95 ${f.cls}`}>
+                        {f.label}<X className="w-3 h-3 opacity-50 group-hover:opacity-100" aria-hidden />
                       </Link>
-                      {mo.current && <span className="ml-2 text-[11px] font-normal text-slate-400">so far</span>}
-                    </th>
-                    <td className="px-4 py-2.5">
-                      <div className="flex items-center gap-3">
-                        <span className="w-14 text-right tabular-nums font-semibold text-slate-900">{num(mo.orders)}</span>
-                        <div className="flex-1 h-2 rounded-r-full bg-slate-100 overflow-hidden" aria-hidden>
-                          <div className="h-full rounded-r-full bg-indigo-500" style={{ width: `${(mo.orders / most) * 100}%` }} />
-                        </div>
-                      </div>
-                    </td>
-                    <td className="px-4 py-2.5 text-right tabular-nums whitespace-nowrap">
-                      {mo.failed ? <><span className="text-rose-600">{num(mo.failed)}</span><span className="text-xs text-slate-400"> · {mo.failRate.toFixed(1)}%</span></> : <span className="text-slate-300">0</span>}
-                    </td>
-                    <td className="px-4 py-2.5 text-right tabular-nums text-slate-700">{mo.orders ? money(mo.avgSale) : '—'}</td>
-                    <td className="px-4 py-2.5 text-right tabular-nums text-slate-700">{mo.orders ? mo.seatsPerSale.toFixed(1) : '—'}</td>
-                  </tr>
+                    ))}
+                    <Link href={href({ market: undefined, category: undefined, age: undefined, view: undefined, q: undefined, page: undefined })}
+                      className="text-xs font-medium text-slate-500 hover:text-slate-900 px-1.5">Clear all</Link>
+                  </div>
+                );
+              })()}
+            </div>
+          </div>
+          {market && (
+            <p className="mt-2 px-1 text-xs text-indigo-800">
+              Only sales on <span className="font-semibold capitalize">{market}</span>: which events sold there. &ldquo;Never sold&rdquo; here means never sold on {market}.
+            </p>
+          )}
+        </div>
+
+        {/* KPIs */}
+        <section aria-label="Key numbers" className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+          <Kpi icon={<TrendingUp className="w-4 h-4" />} tone="text-emerald-600 bg-emerald-50" label="Sales" value={num(good)}
+            delta={prev ? change(good, prevGood) : null} compare={compareLabel}
+            note={`${num(s.sold)} of ${num(s.events)} events sold`} />
+          <Kpi icon={<Tag className="w-4 h-4" />} tone="text-sky-600 bg-sky-50" label="Average sale" value={good ? money(total.avgSale) : '—'}
+            delta={prev ? change(total.avgSale, prev.avgSale) : null} compare={compareLabel}
+            note={`${total.seatsPerSale.toFixed(1)} seats per sale`} />
+          <Kpi icon={<XCircle className="w-4 h-4" />} tone="text-rose-600 bg-rose-50" label="Fail rate" value={`${total.failRate.toFixed(1)}%`}
+            delta={prev && prev.orders ? total.failRate - prev.failRate : null} points lowerIsBetter compare={compareLabel}
+            note={`${num(total.failed)} rejected of ${num(total.orders)}`} />
+          <Kpi icon={<CircleSlash className="w-4 h-4" />} tone="text-rose-600 bg-rose-50" label={`No orders · ${EXCLUDE_DAYS}+ days`} value={num(s.dead)}
+            note={`events to exclude · ${pct(deadShare)} of our listings`} href={href({ view: 'exclude', sort: 'listedLongest', page: undefined })} />
+        </section>
+
+        <div className="grid xl:grid-cols-2 gap-4 items-stretch">
+        {/* Every order, reconciled */}
+        <section aria-label="All orders" className="bg-white rounded-2xl ring-1 ring-slate-200 shadow-sm p-4 sm:p-5 h-full">
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <h2 className="text-sm font-semibold text-slate-900">
+              {num(periodAll.length)} orders on Automatiq <span className="font-normal text-slate-500">· {period.label}{market && ` · ${market}`}</span>
+            </h2>
+          </div>
+          <div className="flex h-2.5 rounded-full overflow-hidden bg-slate-100 gap-0.5 mt-3" role="img" aria-label={split.map((x) => `${x.label} ${x.n}`).join(', ')}>
+            {split.filter((x) => x.n).map((x) => <span key={x.key} className={x.cls} style={{ width: `${(x.n / Math.max(1, periodAll.length)) * 100}%` }} />)}
+          </div>
+          <dl className="grid grid-cols-2 lg:grid-cols-4 xl:grid-cols-2 2xl:grid-cols-4 gap-3 mt-3">
+            {split.map((x) => (
+              <div key={x.key}>
+                <dt className="text-xs text-slate-500 flex items-center gap-1.5"><span className={`w-2 h-2 rounded-full ${x.cls}`} aria-hidden />{x.label}</dt>
+                <dd className="mt-0.5 flex items-baseline gap-1.5">
+                  <span className="text-lg font-semibold text-slate-900 tabular-nums">{num(x.n)}</span>
+                  <span className="text-xs text-slate-400 tabular-nums">{pct((x.n / Math.max(1, periodAll.length)) * 100)} · {x.note}</span>
+                </dd>
+              </div>
+            ))}
+          </dl>
+        </section>
+
+        {/* Portfolio health */}
+        <Card className="h-full" title="Portfolio health" icon={<Activity className="w-4 h-4" />} subtitle="Every active event by where it stands. New events are not judged yet.">
+          <div className="flex h-3 rounded-full overflow-hidden bg-slate-100 gap-0.5" role="img"
+            aria-label={health.map((h) => `${STATUS[h.key].label} ${h.n}`).join(', ')}>
+            {health.filter((h) => h.n).map((h) => (
+              <span key={h.key} className={STATUS[h.key].bar} style={{ width: `${(h.n / Math.max(1, s.events)) * 100}%` }} />
+            ))}
+          </div>
+          <dl className="grid grid-cols-2 md:grid-cols-4 xl:grid-cols-2 2xl:grid-cols-4 gap-3 mt-4">
+            {health.map((h) => {
+              const inner = (
+                <>
+                  <dt className="flex items-center gap-1.5 text-xs text-slate-500">
+                    <span className={`w-2 h-2 rounded-full ${STATUS[h.key].dot}`} aria-hidden />{STATUS[h.key].label}
+                  </dt>
+                  <dd className="mt-1 flex items-baseline gap-1.5">
+                    <span className="text-lg font-semibold text-slate-900 tabular-nums">{num(h.n)}</span>
+                    <span className="text-xs text-slate-400 tabular-nums">{pct((h.n / Math.max(1, s.events)) * 100)}</span>
+                  </dd>
+                </>
+              );
+              const link = STATUS[h.key].link;
+              return link
+                ? <Link key={h.key} href={href({ ...link, page: undefined })} className="rounded-lg p-2 -m-2 hover:bg-slate-50 transition">{inner}</Link>
+                : <div key={h.key} className="p-2 -m-2">{inner}</div>;
+            })}
+          </dl>
+          {all.some((r) => r.isNew) && (
+            <p className="mt-4 flex items-start gap-2 text-xs text-sky-800 bg-sky-50 ring-1 ring-sky-100 rounded-lg px-3 py-2">
+              <Sparkles className="w-3.5 h-3.5 mt-px shrink-0" aria-hidden />
+              <span>
+                {num(all.filter((r) => r.isNew).length)} activated in the last {NEW_EVENT_DAYS} days:{' '}
+                {newSelling.length > 0 && <Link href={href({ age: 'new', view: 'sold', page: undefined })} className="font-semibold text-emerald-700 hover:underline">{num(newSelling.length)} already selling</Link>}
+                {newSelling.length > 0 && s.fresh > 0 && ', '}
+                {s.fresh > 0 && <>{num(s.fresh)} too early to judge</>}
+              </span>
+            </p>
+          )}
+        </Card>
+        </div>
+
+        {/* Trend + marketplaces */}
+        <div className="grid lg:grid-cols-5 2xl:grid-cols-3 gap-4">
+          <Card className="lg:col-span-3 2xl:col-span-2" title="Sales by month" icon={<TrendingUp className="w-4 h-4" />} subtitle="Active events · click a month">
+            <MonthChart months={[...months].reverse()} picked={period.key} now={now} href={(k) => href({ period: k === thisMonth ? undefined : k, page: undefined })} />
+          </Card>
+          <Card className="lg:col-span-2 2xl:col-span-1" title="Where it sells" icon={<Store className="w-4 h-4" />} subtitle={`${period.label} · click one to filter`}>
+            {!markets.some((m) => m.orders || m.failed) ? <Empty>No sales in this period.</Empty> : (
+              <ul className="space-y-2">
+                {markets.filter((m) => m.orders || m.failed).map((m) => (
+                  <li key={m.key}>
+                    <Link href={href({ market: market === m.key ? undefined : m.key, page: undefined })} aria-current={market === m.key ? 'page' : undefined}
+                      className={`block rounded-lg -mx-2 px-2 py-1 transition ${market === m.key ? 'bg-indigo-50 ring-1 ring-indigo-200' : market ? 'opacity-50 hover:opacity-100 hover:bg-slate-50' : 'hover:bg-slate-50'}`}>
+                    <div className="flex items-baseline justify-between gap-2 text-sm">
+                      <span className="capitalize font-medium text-slate-800 truncate">{m.key}</span>
+                      <span className="tabular-nums text-slate-900 shrink-0">{num(m.orders)} <span className="text-xs text-slate-400">· {pct(m.orderShare)}</span></span>
+                    </div>
+                    <div className="mt-1.5 h-1.5 rounded-full bg-slate-100 overflow-hidden" aria-hidden>
+                      <div className="h-full rounded-full bg-gradient-to-r from-indigo-500 to-violet-500" style={{ width: `${Math.max(2, m.orderShare)}%` }} />
+                    </div>
+                    {m.failed > 0 && <p className="text-[11px] text-rose-600 mt-1">{num(m.failed)} failed</p>}
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </Card>
+        </div>
+
+        {/* Markets side by side: what each one buys */}
+        <section aria-label="Markets compared" className="bg-white rounded-2xl ring-1 ring-slate-200 shadow-sm overflow-hidden">
+          <div className="px-4 sm:px-5 pt-4 pb-3 flex flex-wrap items-baseline justify-between gap-2">
+            <h2 className="text-sm font-semibold text-slate-900 flex items-center gap-1.5"><Store className="w-4 h-4 text-slate-400" aria-hidden />Markets compared</h2>
+            <p className="text-xs text-slate-500">{period.label}{category && ` · ${category}`}</p>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="min-w-full text-sm">
+              <caption className="sr-only">Each marketplace: sales, sale size, price, failures, how early it buys, and which seats it takes</caption>
+              <thead className="border-y border-slate-100">
+                <tr className="text-left text-[11px] uppercase tracking-wide font-medium text-slate-500 bg-slate-50/70">
+                  <th scope="col" className="px-4 py-2">Market</th>
+                  <th scope="col" className="px-4 py-2 text-right">Sales</th>
+                  <th scope="col" className="px-4 py-2 text-right whitespace-nowrap">Avg sale</th>
+                  <th scope="col" className="hidden md:table-cell px-4 py-2 text-right whitespace-nowrap">Per ticket</th>
+                  <th scope="col" className="hidden lg:table-cell px-4 py-2 text-right whitespace-nowrap">Seats</th>
+                  <th scope="col" className="px-4 py-2 text-right whitespace-nowrap">Failed</th>
+                  <th scope="col" className="hidden md:table-cell px-4 py-2 text-right whitespace-nowrap">Buys ahead</th>
+                  <th scope="col" className="px-4 py-2 whitespace-nowrap min-w-[11rem]" title="Where its sales sit among all sales of the same events: left = our cheapest seats, right = our dearest">Seats it takes</th>
+                  <th scope="col" className="hidden xl:table-cell px-4 py-2 whitespace-nowrap">Top category</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {marketsCompared.map((m) => {
+                  const on = market === m.key;
+                  const typicalTicket = marketsCompared.reduce((n, x) => n + x.avgTicket * x.sales, 0) / Math.max(1, marketsCompared.reduce((n, x) => n + x.sales, 0));
+                  return (
+                    <tr key={m.key} className={on ? 'bg-indigo-50/60' : 'hover:bg-slate-50/70'}>
+                      <th scope="row" className="px-4 py-2.5 text-left whitespace-nowrap">
+                        <Link href={href({ market: on ? undefined : m.key, page: undefined })} aria-current={on ? 'page' : undefined}
+                          className={`capitalize font-medium ${on ? 'text-indigo-700' : 'text-slate-800 hover:text-indigo-700'}`}>{m.key.replace(/_/g, ' ')}</Link>
+                      </th>
+                      <td className="px-4 py-2.5 text-right tabular-nums whitespace-nowrap">
+                        <span className="font-semibold text-slate-900">{num(m.sales)}</span><span className="text-xs text-slate-400"> · {pct(m.share)}</span>
+                      </td>
+                      <td className="px-4 py-2.5 text-right tabular-nums text-slate-900">{m.sales ? money(m.avgSale) : '—'}</td>
+                      <td className={`hidden md:table-cell px-4 py-2.5 text-right tabular-nums ${m.sales && m.avgTicket < typicalTicket * 0.8 ? 'text-amber-700 font-medium' : 'text-slate-700'}`}>{m.sales ? money(m.avgTicket) : '—'}</td>
+                      <td className="hidden lg:table-cell px-4 py-2.5 text-right tabular-nums text-slate-700">{m.sales ? m.seatsPerSale.toFixed(1) : '—'}</td>
+                      <td className={`px-4 py-2.5 text-right tabular-nums ${m.failRate >= 2 ? 'text-rose-600 font-medium' : 'text-slate-700'}`}>{m.sales + m.failed ? `${m.failRate.toFixed(1)}%` : '—'}</td>
+                      <td className="hidden md:table-cell px-4 py-2.5 text-right tabular-nums text-slate-700 whitespace-nowrap">{m.leadDays == null ? '—' : `${m.leadDays.toFixed(1)} days`}</td>
+                      <td className="px-4 py-2.5">
+                        {m.pricePosition == null ? <span className="text-xs text-slate-300">too few sales</span> : (
+                          <div className="flex items-center gap-2">
+                            <div className="relative flex-1 h-1.5 rounded-full bg-gradient-to-r from-amber-200 via-slate-200 to-emerald-200" aria-hidden>
+                              <span className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-2.5 h-2.5 rounded-full ring-2 ring-white bg-slate-800" style={{ left: `${m.pricePosition}%` }} />
+                              <span className="absolute left-1/2 -top-0.5 w-px h-2.5 bg-slate-400/60" />
+                            </div>
+                            <span className={`w-16 text-[11px] whitespace-nowrap ${m.pricePosition < 40 ? 'text-amber-700 font-medium' : m.pricePosition > 60 ? 'text-emerald-700 font-medium' : 'text-slate-500'}`}>
+                              {m.pricePosition < 40 ? 'cheapest' : m.pricePosition > 60 ? 'dearest' : 'typical'}
+                            </span>
+                          </div>
+                        )}
+                      </td>
+                      <td className="hidden xl:table-cell px-4 py-2.5 text-slate-600 whitespace-nowrap">{m.topCategory ?? '—'}</td>
+                    </tr>
+                  );
+                })}
+                {marketsCompared.length === 0 && <tr><td colSpan={9}><Empty>No sales in this period.</Empty></td></tr>}
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        {/* What sells: seats per sale and ticket type */}
+        <div className="grid lg:grid-cols-2 gap-4">
+          <Card title="Seats per sale" icon={<Tag className="w-4 h-4" />} subtitle={period.label}>
+            <div className="flex items-center gap-4 text-[11px] text-slate-500 mb-3">
+              <span className="inline-flex items-center gap-1.5"><span className="w-3 h-2 rounded-sm bg-indigo-500" aria-hidden />Sales</span>
+              <span className="inline-flex items-center gap-1.5"><span className="w-0.5 h-3 bg-slate-400" aria-hidden />Our listings</span>
+            </div>
+            <ul className="space-y-2.5">
+              {qty.map((b) => {
+                const ratio = b.listingShare ? b.saleShare / b.listingShare : null;
+                const tone = ratio == null || !b.sales ? null : ratio >= 1.25 ? 'up' : ratio <= 0.75 ? 'down' : null;
+                return (
+                  <li key={b.seats} className="grid grid-cols-[3.5rem_1fr_auto] items-center gap-3 text-sm"
+                    title={`${b.label} seats: ${pct(b.saleShare)} of sales, ${pct(b.listingShare)} of listings`}>
+                    <span className="text-slate-600 tabular-nums">{b.label} {b.seats === 1 ? 'seat' : 'seats'}</span>
+                    <span className="relative h-2.5 rounded-full bg-slate-100">
+                      <span className="absolute inset-y-0 left-0 rounded-full bg-indigo-500" style={{ width: `${b.saleShare}%` }} />
+                      {b.listingShare > 0 && <span className="absolute -inset-y-1 w-0.5 rounded bg-slate-400" style={{ left: `${Math.min(99.5, b.listingShare)}%` }} aria-hidden />}
+                    </span>
+                    <span className="flex items-center justify-end gap-2 tabular-nums w-36">
+                      {tone && (
+                        <span className={`inline-flex items-center text-[11px] font-medium px-1 rounded ${tone === 'up' ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700'}`}>
+                          {tone === 'up' ? <ArrowUpRight className="w-3 h-3" aria-hidden /> : <ArrowDownRight className="w-3 h-3" aria-hidden />}
+                          <span className="sr-only">{tone === 'up' ? 'sells above its share of listings' : 'sells below its share of listings'}</span>
+                        </span>
+                      )}
+                      <span className="font-semibold text-slate-900 w-10 text-right">{pct(b.saleShare)}</span>
+                      <span className="text-xs text-slate-400 w-14 text-right">{b.sales ? money(b.avgSale) : '—'}</span>
+                    </span>
+                  </li>
                 );
               })}
-            </tbody>
-          </table>
-        </div>
-      </section>
+            </ul>
+          </Card>
 
-      {/* Big or small sales */}
-      <section aria-label="Big or small sales" className="bg-white rounded-xl ring-1 ring-slate-200 shadow-sm p-4">
-        <div className="flex flex-wrap items-baseline justify-between gap-2">
-          <h2 className="text-sm font-semibold text-slate-900">Big or small sales</h2>
-          <p className="text-xs text-slate-500">How many seats people buy at once, and what that sale is typically worth</p>
-        </div>
-        <div className="flex h-3 rounded-full overflow-hidden mt-3 bg-slate-100" role="img"
-          aria-label={sizes.map((z) => `${z.label} ${pct(z.share)}`).join(', ')}>
-          {sizes.map((z, i) => (
-            <span key={z.key} className={`${['bg-sky-300', 'bg-sky-500', 'bg-indigo-600'][i]} border-r-2 border-white last:border-r-0`} style={{ width: `${z.share}%` }} />
-          ))}
-        </div>
-        <dl className="grid grid-cols-3 gap-4 mt-3">
-          {sizes.map((z, i) => (
-            <div key={z.key}>
-              <dt className="text-xs text-slate-500 flex items-center gap-1.5">
-                <span aria-hidden className={`w-2.5 h-2.5 rounded-full ${['bg-sky-300', 'bg-sky-500', 'bg-indigo-600'][i]}`} />
-                {z.label} · {z.seats}
-              </dt>
-              <dd className="mt-1 text-lg font-semibold text-slate-900 tabular-nums">{pct(z.share)} <span className="text-sm font-normal text-slate-500">of sales</span></dd>
-              <dd className="text-xs text-slate-500 tabular-nums">typically {money(z.avgSale)} a sale</dd>
+          <Card title="Ticket type" icon={<LayoutGrid className="w-4 h-4" />} subtitle={`Type known for ${num(types.tagged)} of ${num(types.sales)} sales`}>
+            <div className="flex items-center gap-4 text-[11px] text-slate-500 mb-3">
+              <span className="inline-flex items-center gap-1.5"><span className="w-3 h-2 rounded-sm bg-indigo-500" aria-hidden />Sales</span>
+              <span className="inline-flex items-center gap-1.5"><span className="w-3 h-2 rounded-sm bg-slate-300" aria-hidden />Our listings</span>
             </div>
-          ))}
-        </dl>
-      </section>
+            <ul className="space-y-4">
+              {types.rows.map((t) => (
+                <li key={t.key}>
+                  <div className="flex items-baseline justify-between gap-2 text-sm">
+                    <span className="font-medium text-slate-800">{t.key}</span>
+                    <span className="tabular-nums text-xs text-slate-500">
+                      <span className="text-sm font-semibold text-slate-900">{types.tagged ? pct(t.saleShare) : '—'}</span> of sales · {pct(t.listingShare)} of listings
+                    </span>
+                  </div>
+                  <div className="mt-1.5 space-y-1" aria-hidden>
+                    <div className="h-2 rounded-full bg-slate-100 overflow-hidden"><div className="h-full rounded-full bg-indigo-500" style={{ width: `${t.saleShare}%` }} /></div>
+                    <div className="h-1 rounded-full bg-slate-100 overflow-hidden"><div className="h-full rounded-full bg-slate-300" style={{ width: `${t.listingShare}%` }} /></div>
+                  </div>
+                </li>
+              ))}
+            </ul>
+            {types.sales > 0 && types.tagged / types.sales < 0.5 && (
+              <p className="mt-4 text-[11px] text-amber-700 bg-amber-50 rounded-lg px-2.5 py-1.5">
+                Automatiq returns a ticket type on only {pct((types.tagged / types.sales) * 100)} of orders.
+              </p>
+            )}
+          </Card>
+        </div>
 
-      {/* The three lists that answer the questions */}
-      <div className="grid lg:grid-cols-3 gap-4">
-        <Highlight title="Top selling events" subtitle={`Their share of our sales · ${period.key === 'all' ? 'since listed' : period.label}`} more={href({ view: 'sold', sort: undefined, page: undefined })}
-          empty="No sales yet." rows={topSellers}
-          line={(r) => `${num(r.orders)} sale${r.orders === 1 ? '' : 's'} · ${money(r.avgSale)} average · listed ${days(r.daysActive)}`}
-          value={(r) => <span className="text-slate-900">{pct(share(r.orders))}</span>}
-          bar={(r) => r.orders / (topSellers[0]?.orders || 1)} barCls="bg-emerald-500" />
-        <Highlight title="Most failed sales" subtitle={`Rejected · ${period.key === 'all' ? 'since listed' : period.label}`} more={href({ view: 'failed', sort: 'failed', page: undefined })}
-          empty="No failed sales." rows={mostFailed}
-          line={(r) => `${r.failed} of ${r.orders + r.failed} sales failed`}
-          value={(r) => <span className="text-rose-600">{Math.round(r.failRate)}% failed</span>}
-          bar={(r) => r.failed / (mostFailed[0]?.failed || 1)} barCls="bg-rose-500" />
-        <Highlight title="Never sold" subtitle="Listed the longest without one sale" more={href({ view: 'never', sort: 'listedLongest', page: undefined })}
-          empty="Every event has sold at least once." rows={neverSold}
-          line={(r) => `since ${day(r.addedAt)} · ${num(r.listings)} listings`}
-          value={(r) => <span className="text-amber-700">{days(r.daysActive)}</span>}
-          bar={(r) => (r.daysActive ?? 0) / (neverSold[0]?.daysActive || 1)} barCls="bg-amber-400" />
-      </div>
+        {/* By category */}
+        <section aria-label="By category" className="bg-white rounded-2xl ring-1 ring-slate-200 shadow-sm overflow-hidden">
+          <div className="px-4 sm:px-5 pt-4 pb-3 flex flex-wrap items-baseline justify-between gap-2">
+            <h2 className="text-sm font-semibold text-slate-900 flex items-center gap-1.5"><LayoutGrid className="w-4 h-4 text-slate-400" aria-hidden />By category</h2>
+            <p className="text-xs text-slate-500">Which kinds of events earn their place · {period.label}{market && ` · ${market}`}. Click one to focus the page.</p>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="min-w-full text-sm">
+              <caption className="sr-only">Sales by event category</caption>
+              <thead>
+                <tr className="text-left text-[11px] uppercase tracking-wide font-medium text-slate-500 bg-slate-50/70">
+                  <th scope="col" className="px-4 py-2">Category</th>
+                  <th scope="col" className="hidden sm:table-cell px-4 py-2 w-1/4">Share of sales</th>
+                  <th scope="col" className="px-4 py-2 text-right">Sales</th>
+                  <th scope="col" className="px-4 py-2 text-right whitespace-nowrap">Events that sold</th>
+                  <th scope="col" className="hidden md:table-cell px-4 py-2 text-right whitespace-nowrap">Avg sale</th>
+                  <th scope="col" className="hidden md:table-cell px-4 py-2 text-right whitespace-nowrap">Fail rate</th>
+                  <th scope="col" className="px-4 py-2 text-right whitespace-nowrap">No orders 14+ d</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {categories.map((c) => {
+                  const on = category === c.key;
+                  return (
+                    <tr key={c.key} className={on ? 'bg-violet-50/60' : 'hover:bg-slate-50/70'}>
+                      <th scope="row" className="px-4 py-2.5 text-left font-medium whitespace-nowrap">
+                        <Link href={href({ category: on ? undefined : c.key, page: undefined })} aria-current={on ? 'page' : undefined}
+                          className={on ? 'text-violet-700' : 'text-slate-800 hover:text-violet-700'}>{c.key}</Link>
+                        <span className="ml-1.5 text-xs font-normal text-slate-400">{num(c.events)} events</span>
+                      </th>
+                      <td className="hidden sm:table-cell px-4 py-2.5">
+                        <div className="flex items-center gap-2">
+                          <div className="flex-1 h-1.5 rounded-full bg-slate-100 overflow-hidden" aria-hidden>
+                            <div className="h-full rounded-full bg-gradient-to-r from-violet-500 to-indigo-500" style={{ width: `${Math.max(c.share ? 2 : 0, c.share)}%` }} />
+                          </div>
+                          <span className="w-10 text-right text-xs tabular-nums text-slate-700">{pct(c.share)}</span>
+                        </div>
+                      </td>
+                      <td className="px-4 py-2.5 text-right tabular-nums font-semibold text-slate-900">{c.orders ? num(c.orders) : <span className="text-slate-300 font-normal">0</span>}</td>
+                      <td className="px-4 py-2.5 text-right tabular-nums whitespace-nowrap">
+                        <span className="text-slate-900">{num(c.sold)}</span><span className="text-xs text-slate-400"> · {pct(c.hitRate)}</span>
+                      </td>
+                      <td className="hidden md:table-cell px-4 py-2.5 text-right tabular-nums text-slate-700">{c.orders ? money(c.avgSale) : '—'}</td>
+                      <td className={`hidden md:table-cell px-4 py-2.5 text-right tabular-nums ${c.failRate >= 10 ? 'text-rose-600 font-medium' : 'text-slate-700'}`}>{c.orders + c.failed ? `${c.failRate.toFixed(1)}%` : '—'}</td>
+                      <td className="px-4 py-2.5 text-right tabular-nums whitespace-nowrap">
+                        {c.dead ? <Link href={href({ category: c.key, view: 'exclude', page: undefined })} className="text-rose-700 font-medium hover:underline">{num(c.dead)}</Link> : <span className="text-slate-300">0</span>}
+                        {c.fresh > 0 && <span className="text-xs text-sky-700"> +{num(c.fresh)} new</span>}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </section>
 
-      {/* Every event */}
-      <section aria-label="Every event" className="bg-white rounded-xl ring-1 ring-slate-200 shadow-sm overflow-hidden">
-        <div className="px-4 pt-4 flex flex-wrap items-center justify-between gap-3">
-          <nav aria-label="Show" className="inline-flex rounded-lg bg-slate-100 p-1">
+        {/* Leaderboards */}
+        <div className="grid lg:grid-cols-3 gap-4">
+          <Board title="Top sellers" subtitle={market ? `Share of sales on ${market}` : 'Share of our sales'} more={href({ view: 'sold', sort: undefined, page: undefined })}
+            empty="No sales yet." rows={topSellers} barCls="bg-emerald-500"
+            line={(r) => `${num(r.orders)} sales · ${money(r.avgSale)} avg${r.marketplaces[0] ? ` · mostly ${r.marketplaces[0].key}` : ''}`}
+            value={(r) => <span className="text-slate-900">{pct(share(r.orders))}</span>}
+            bar={(r) => r.orders / (topSellers[0]?.orders || 1)} />
+          <Board title="Most failed" subtitle="Rejected sales" more={href({ view: 'failed', sort: 'failed', page: undefined })}
+            empty="No failed sales." rows={mostFailed} barCls="bg-rose-500"
+            line={(r) => `${r.failed} of ${r.orders + r.failed} sales failed`}
+            value={(r) => <span className="text-rose-600">{Math.round(r.failRate)}%</span>}
+            bar={(r) => r.failed / (mostFailed[0]?.failed || 1)} />
+          <Board title="Exclude candidates" subtitle={`Active ${EXCLUDE_DAYS}+ days, not one order`} more={href({ view: 'exclude', sort: 'listedLongest', page: undefined })}
+            download={`/dashboard/scorecard/export${href({ view: 'exclude', sort: 'listedLongest', page: undefined }).replace('/dashboard/scorecard', '')}`}
+            empty="No event has gone 14 days without an order." rows={neverSold} barCls="bg-rose-400"
+            line={(r) => {
+              const st = stockOf(r);
+              const stock = !st ? '' : st.trend === 'down' ? ` · stock ${Math.round(st.pct)}%, selling elsewhere` : st.trend === 'flat' ? ' · stock flat, no demand' : ` · stock +${Math.round(st.pct)}%`;
+              return `activated ${day(r.addedAt)} · ${num(r.listings)} listings${stock}`;
+            }}
+            value={(r) => <span className="text-rose-700">{days(r.daysActive)}</span>}
+            bar={(r) => (r.daysActive ?? 0) / (neverSold[0]?.daysActive || 1)} />
+        </div>
+
+        {/* Every event */}
+        <section aria-label="Every event" className="bg-white rounded-2xl ring-1 ring-slate-200 shadow-sm overflow-hidden">
+          {/* Title, search, sort */}
+          <div className="px-4 sm:px-5 pt-4 flex flex-wrap items-center gap-3">
+            <div className="min-w-0 mr-auto">
+              <h2 className="text-base font-semibold text-slate-900">Events</h2>
+              <p className="text-xs text-slate-500">{num(rows.length)} shown · sorted by {SORT_LABEL[sort].toLowerCase()}</p>
+            </div>
+            <form action="/dashboard/scorecard" className="relative w-full sm:w-64 order-last sm:order-none">
+              {Object.entries({ period: period.key !== monthKey(now) ? period.key : '', view: view !== 'all' ? view : '', sort: sort !== 'sales' ? sort : '', market, category, age, size: perPage !== 50 ? String(perPage) : '' })
+                .filter(([, v]) => v).map(([k, v]) => <input key={k} type="hidden" name={k} value={v} />)}
+              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" aria-hidden />
+              <label htmlFor="scorecard-q" className="sr-only">Search events</label>
+              <input id="scorecard-q" name="q" defaultValue={q} placeholder="Search event or venue" type="search"
+                className="w-full h-9 pl-9 pr-3 text-sm rounded-xl ring-1 ring-slate-200 bg-slate-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+            </form>
+            <FilterMenu label="Sort" icon={<TrendingUp className="w-3.5 h-3.5" />} selected={sort === 'sales' ? '' : sort} tone="indigo"
+              options={SORTS.map((o) => ({ key: o === 'sales' ? '' : o, label: SORT_LABEL[o], hint: SORT_HINT[o], href: href({ sort: o === 'sales' ? undefined : o, page: undefined }) }))} />
+          </div>
+
+          {/* Show tabs */}
+          <nav aria-label="Show" className="px-4 sm:px-5 mt-3 flex gap-5 overflow-x-auto border-b border-slate-200 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
             {VIEWS.map((v) => {
-              const active = view === v;
+              const on = view === v;
+              const dot = { all: 'bg-slate-400', sold: 'bg-emerald-500', exclude: 'bg-rose-500', never: 'bg-orange-400', failed: 'bg-rose-300' }[v];
               return (
-                <Link key={v} href={href({ view: v === 'all' ? undefined : v, page: undefined })} aria-current={active ? 'page' : undefined}
-                  className={`px-3 py-1.5 text-sm rounded-md whitespace-nowrap transition ${active ? 'bg-white text-slate-900 font-medium shadow-sm' : 'text-slate-600 hover:text-slate-900'}`}>
-                  {VIEW_LABEL[v]} <span className="ml-1 text-xs text-slate-400 tabular-nums">{num(all.filter((r) => inView(r, v)).length)}</span>
+                <Link key={v} href={href({ view: v === 'all' ? undefined : v, page: undefined })} aria-current={on ? 'page' : undefined}
+                  className={`relative inline-flex items-center gap-2 py-2.5 text-sm whitespace-nowrap transition ${on ? 'text-slate-900 font-semibold' : 'text-slate-500 hover:text-slate-800'}`}>
+                  <span className={`w-1.5 h-1.5 rounded-full ${dot}`} aria-hidden />
+                  {VIEW_LABEL[v]}
+                  <span className={`text-xs tabular-nums px-1.5 py-0.5 rounded-full ${on ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-500'}`}>
+                    {num(all.filter((r) => inView(r, v) && inAge(r, age) && (!q || r.name.toLowerCase().includes(q.toLowerCase()) || r.venue.toLowerCase().includes(q.toLowerCase()))).length)}
+                  </span>
+                  {on && <span className="absolute inset-x-0 -bottom-px h-0.5 rounded-full bg-slate-900" aria-hidden />}
                 </Link>
               );
             })}
           </nav>
-          <form action="/dashboard/scorecard" className="relative w-full sm:w-72">
-            {period.key !== monthKey(Date.now()) && <input type="hidden" name="period" value={period.key} />}
-            {view !== 'all' && <input type="hidden" name="view" value={view} />}
-            {sort !== 'sales' && <input type="hidden" name="sort" value={sort} />}
-            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" aria-hidden />
-            <label htmlFor="scorecard-q" className="sr-only">Search events</label>
-            <input id="scorecard-q" name="q" defaultValue={q} placeholder="Search event or venue"
-              className="w-full pl-9 pr-3 py-2 text-sm rounded-lg ring-1 ring-slate-200 bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500" />
-          </form>
-        </div>
 
-        <nav aria-label="Sort" className="px-4 pt-3 pb-3 flex flex-wrap items-center gap-1.5 border-b border-slate-100">
-          <span className="text-xs text-slate-400 mr-1">Sort by</span>
-          {SORTS.map((o) => (
-            <Link key={o} href={href({ sort: o === 'sales' ? undefined : o, page: undefined })} aria-current={sort === o ? 'page' : undefined}
-              className={`px-2.5 py-1 text-xs rounded-full whitespace-nowrap transition ${sort === o ? 'bg-indigo-600 text-white font-medium' : 'text-slate-600 hover:bg-slate-100'}`}>
-              {SORT_LABEL[o]}
-            </Link>
-          ))}
-        </nav>
-
-        <div className="overflow-x-auto">
-          <table className="min-w-full text-sm">
-            <caption className="sr-only">Events with their sales since listed</caption>
-            <thead>
-              <tr className="text-left text-xs font-medium text-slate-500 bg-slate-50/70">
-                <th scope="col" className="px-4 py-2.5">Event</th>
-                <th scope="col" className="px-4 py-2.5 whitespace-nowrap">Listed since</th>
-                <th scope="col" className="px-4 py-2.5 text-right">Sales</th>
-                <th scope="col" className="px-4 py-2.5 text-right whitespace-nowrap">Share of sales</th>
-                <th scope="col" className="px-4 py-2.5 text-right whitespace-nowrap">Average sale</th>
-                <th scope="col" className="px-4 py-2.5 text-right whitespace-nowrap">Seats per sale</th>
-                <th scope="col" className="px-4 py-2.5 text-right">Failed</th>
-                <th scope="col" className="px-4 py-2.5 whitespace-nowrap">Last sale</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
-              {shown.map((r) => (
-                <tr key={r.id} className="hover:bg-slate-50/70">
-                  <td className="px-4 py-3 max-w-md">
-                    <div className="flex items-center gap-2 min-w-0">
-                      <Link href={`/dashboard/scorecard/${r.id}`} className="font-medium text-slate-900 hover:text-indigo-600 truncate">{r.name || 'Unnamed event'}</Link>
-                      <span className={`shrink-0 text-[11px] font-medium px-1.5 py-0.5 rounded-md ring-1 ring-inset ${STATUS[r.status].cls}`}>{STATUS[r.status].label}</span>
-                    </div>
-                    <p className="text-xs text-slate-500 mt-0.5 truncate">{[r.type, r.venue, eventWhen(r)].filter(Boolean).join(' · ')}</p>
-                  </td>
-                  <td className="px-4 py-3 whitespace-nowrap">
-                    <span className="text-slate-700">{day(r.addedAt)}</span>
-                    <p className="text-xs text-slate-400">{days(r.daysActive)}</p>
-                  </td>
-                  <td className="px-4 py-3 text-right tabular-nums font-medium text-slate-900">{r.orders ? num(r.orders) : <span className="text-slate-300">0</span>}</td>
-                  <td className="px-4 py-3 text-right tabular-nums text-slate-700">{r.orders ? pct(share(r.orders)) : <span className="text-slate-300">—</span>}</td>
-                  <td className="px-4 py-3 text-right tabular-nums text-slate-900">{r.orders ? money(r.avgSale) : <span className="text-slate-300">—</span>}</td>
-                  <td className="px-4 py-3 text-right tabular-nums text-slate-700">{r.orders ? (r.seats / r.orders).toFixed(1) : <span className="text-slate-300">—</span>}</td>
-                  <td className="px-4 py-3 text-right tabular-nums whitespace-nowrap">
-                    {r.failed
-                      ? <><span className="text-rose-600 font-medium">{r.failed}</span><span className="text-xs text-slate-400"> · {Math.round(r.failRate)}%</span></>
-                      : <span className="text-slate-300">0</span>}
-                  </td>
-                  <td className="px-4 py-3 text-slate-600 whitespace-nowrap">{ago(r.lastOrderAt)}</td>
-                </tr>
-              ))}
-              {shown.length === 0 && (
-                <tr><td colSpan={8} className="px-4 py-12 text-center text-sm text-slate-500">No events match.</td></tr>
-              )}
-            </tbody>
-          </table>
-        </div>
-
-        <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 border-t border-slate-100 text-xs text-slate-500">
-          <p>{rows.length === 0 ? 'No events' : `${(page - 1) * PAGE_SIZE + 1}–${Math.min(page * PAGE_SIZE, rows.length)} of ${num(rows.length)}`}</p>
-          {pages > 1 && (
-            <div className="flex items-center gap-2">
-              <PageLink href={href({ page: String(page - 1) })} disabled={page <= 1}><ChevronLeft className="w-4 h-4" aria-hidden /> Previous</PageLink>
-              <span>Page {page} of {pages}</span>
-              <PageLink href={href({ page: String(page + 1) })} disabled={page >= pages}>Next <ChevronRight className="w-4 h-4" aria-hidden /></PageLink>
+          {/* Active for: how sell-through grows with time */}
+          <nav aria-label="Active for" className="px-4 sm:px-5 py-3 border-b border-slate-100 bg-slate-50/50">
+            <div className="flex items-center gap-2 mb-2">
+              <CalendarClock className="w-3.5 h-3.5 text-slate-400" aria-hidden />
+              <p className="text-xs font-medium text-slate-600">Active for</p>
+              <p className="text-[11px] text-slate-400 hidden sm:block">· the bar is how many of those events have sold</p>
             </div>
-          )}
-        </div>
-      </section>
+            <div className="flex gap-2 overflow-x-auto pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+              {[{ key: '', label: 'Any time' }, ...AGES.map((a) => ({ key: a.key, label: a.label }))].map((a) => {
+                const on = age === a.key;
+                const group = a.key ? beforeAge.filter((r) => inAge(r, a.key)) : beforeAge;
+                const sold = group.filter((r) => r.orders > 0).length;
+                const rate = group.length ? (sold / group.length) * 100 : 0;
+                const isNew = a.key === 'new';
+                return (
+                  <Link key={a.key || 'any'} href={href({ age: a.key || undefined, page: undefined })} aria-current={on ? 'page' : undefined}
+                    className={`shrink-0 min-w-[9.5rem] flex-1 rounded-xl px-3 py-2 ring-1 transition ${on ? (isNew ? 'bg-sky-50 ring-sky-400' : 'bg-white ring-indigo-400 shadow-sm') : 'bg-white ring-slate-200 hover:ring-slate-300'}`}>
+                    <span className="flex items-baseline justify-between gap-2">
+                      <span className={`text-xs ${on ? 'font-semibold text-slate-900' : 'text-slate-500'}`}>{a.label}</span>
+                      <span className="text-sm font-semibold tabular-nums text-slate-900">{num(group.length)}</span>
+                    </span>
+                    <span className="mt-1.5 block h-1 rounded-full bg-slate-100 overflow-hidden" aria-hidden>
+                      <span className={`block h-full rounded-full ${isNew ? 'bg-sky-400' : 'bg-emerald-500'}`} style={{ width: `${rate}%` }} />
+                    </span>
+                    <span className={`mt-1 block text-[11px] ${isNew ? 'text-sky-700' : 'text-slate-500'}`}>
+                      {isNew ? `${num(sold)} already selling` : `${pct(rate)} sold · ${num(group.length - sold)} not yet`}
+                    </span>
+                  </Link>
+                );
+              })}
+            </div>
+          </nav>
 
-      <p className="text-xs text-slate-400">
-        &ldquo;All orders&rdquo; and &ldquo;Month by month&rdquo; count every order, like the Orders page. Everything else counts only events we list today, so it is smaller.
-        &ldquo;Never sold&rdquo; always means no sale since the event was listed, whatever period is picked. Failed sales are rejected or undelivered orders and are left out of
-        sales and averages. Months run in UTC.
-      </p>
-    </div>
-  );
-}
+          <div className="overflow-x-auto">
+            <table className="min-w-full text-sm">
+              <caption className="sr-only">Active events with their sales in {period.label}</caption>
+              <thead className="border-b border-slate-200">
+                <tr className="text-left text-[11px] uppercase tracking-wide font-medium text-slate-500 bg-white/95 backdrop-blur">
+                  <SortTh label="Event" by="soonest" sort={sort} href={href} />
+                  <SortTh label="Activated" by="listedLongest" sort={sort} href={href} className="hidden sm:table-cell" />
+                  <SortTh label="Sales" by="sales" sort={sort} href={href} right />
+                  <SortTh label="Avg sale" by="average" sort={sort} href={href} right className="hidden md:table-cell" />
+                  <SortTh label="Failed" by="failed" sort={sort} href={href} right />
+                  <th scope="col" className="px-4 py-2.5 whitespace-nowrap">Selling on</th>
+                  <SortTh label="Last sale" by="lastSale" sort={sort} href={href} className="hidden lg:table-cell" />
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {shown.map((r) => (
+                  <tr key={r.id} className="group hover:bg-indigo-50/30 transition-colors">
+                    <td className="px-4 py-3 max-w-md 2xl:max-w-2xl">
+                      <Link href={`/dashboard/scorecard/${r.id}`} className="font-medium text-slate-900 group-hover:text-indigo-700 truncate block">{r.name || 'Unnamed event'}</Link>
+                      <div className="flex items-center gap-2 mt-1 min-w-0">
+                        <span className={`shrink-0 inline-flex items-center gap-1 text-[11px] font-medium px-1.5 py-0.5 rounded-md ring-1 ring-inset ${STATUS[r.status].badge}`}>
+                          <span className={`w-1.5 h-1.5 rounded-full ${STATUS[r.status].dot}`} aria-hidden />{STATUS[r.status].label}
+                        </span>
+                        <span className="shrink-0 text-[11px] font-medium px-1.5 py-0.5 rounded-md bg-violet-50 text-violet-700">{r.type}</span>
+                        <span className="text-xs text-slate-500 truncate">{[r.venue, eventWhen(r)].filter(Boolean).join(' · ')}</span>
+                      </div>
+                    </td>
+                    <td className="hidden sm:table-cell px-4 py-3 whitespace-nowrap">
+                      <span className="text-slate-700">{day(r.addedAt)}</span>
+                      <p className={`text-xs ${r.isNew ? (r.orders ? 'text-emerald-700 font-medium' : 'text-sky-700 font-medium') : 'text-slate-400'}`}>{days(r.daysActive)}{r.isNew && (r.orders ? ' · new, selling' : ' · new')}</p>
+                      <StockChip change={stockOf(r)} />
+                    </td>
+                    <td className="px-4 py-3 text-right">
+                      {r.orders ? (
+                        <>
+                          <span className="tabular-nums font-semibold text-slate-900">{num(r.orders)}</span>
+                          <p className="text-xs text-slate-400 tabular-nums">{pct(share(r.orders))} of sales</p>
+                        </>
+                      ) : <span className="text-slate-300">0</span>}
+                    </td>
+                    <td className="hidden md:table-cell px-4 py-3 text-right tabular-nums whitespace-nowrap">
+                      {r.orders ? <><span className="text-slate-900">{money(r.avgSale)}</span><p className="text-xs text-slate-400">{(r.seats / r.orders).toFixed(1)} seats</p></> : <span className="text-slate-300">—</span>}
+                    </td>
+                    <td className="px-4 py-3 text-right tabular-nums whitespace-nowrap">
+                      {r.failed
+                        ? <><span className="text-rose-600 font-medium">{r.failed}</span><p className="text-xs text-slate-400">{Math.round(r.failRate)}%</p></>
+                        : <span className="text-slate-300">0</span>}
+                    </td>
+                    <td className="px-4 py-3">
+                      {r.marketplaces.length ? (
+                        <div className="flex flex-wrap gap-1 max-w-[14rem]">
+                          {r.marketplaces.slice(0, 3).map((m) => (
+                            <span key={m.key} className="inline-flex items-center gap-1 text-[11px] px-1.5 py-0.5 rounded-md bg-slate-100 text-slate-700 capitalize whitespace-nowrap">
+                              {m.key}<span className="text-slate-400 tabular-nums">{m.orders}</span>
+                            </span>
+                          ))}
+                          {r.marketplaces.length > 3 && <span className="text-[11px] text-slate-400">+{r.marketplaces.length - 3}</span>}
+                        </div>
+                      ) : <span className="text-slate-300">—</span>}
+                    </td>
+                    <td className="hidden lg:table-cell px-4 py-3 text-slate-600 whitespace-nowrap">{ago(r.lastOrderAt)}</td>
+                  </tr>
+                ))}
+                {shown.length === 0 && (
+                  <tr><td colSpan={7} className="px-4 py-16 text-center">
+                    <p className="text-sm font-medium text-slate-700">No events match these filters</p>
+                    <Link href={href({ view: undefined, age: undefined, q: undefined, page: undefined })} className="mt-1 inline-block text-xs font-medium text-indigo-600 hover:text-indigo-800">Clear tab, age and search</Link>
+                  </td></tr>
+                )}
+              </tbody>
+            </table>
+          </div>
 
-function Stat({ icon, tone, label, value, note }: { icon: React.ReactNode; tone: string; label: string; value: string; note: string }) {
-  return (
-    <div className="bg-white rounded-xl ring-1 ring-slate-200 shadow-sm p-4">
-      <div className="flex items-center gap-2">
-        <span className={`w-7 h-7 rounded-lg flex items-center justify-center ${tone}`} aria-hidden>{icon}</span>
-        <p className="text-sm text-slate-500">{label}</p>
+          {/* Pagination */}
+          <div className="flex flex-wrap items-center justify-between gap-3 px-4 sm:px-5 py-3 border-t border-slate-100 bg-slate-50/50 text-xs text-slate-500">
+            <div className="flex items-center gap-3">
+              <p className="tabular-nums">
+                {rows.length === 0 ? 'No events' : <>Showing <span className="font-medium text-slate-800">{num((page - 1) * perPage + 1)}–{num(Math.min(page * perPage, rows.length))}</span> of <span className="font-medium text-slate-800">{num(rows.length)}</span></>}
+              </p>
+              <span className="hidden sm:inline-flex items-center gap-1" aria-label="Rows per page">
+                <span className="text-slate-400">Rows</span>
+                {SIZES_PER_PAGE.map((n) => (
+                  <Link key={n} href={href({ size: n === 50 ? undefined : String(n), page: undefined })} aria-current={perPage === n ? 'page' : undefined}
+                    className={`px-2 py-1 rounded-md tabular-nums ${perPage === n ? 'bg-white ring-1 ring-slate-200 text-slate-900 font-medium shadow-sm' : 'hover:text-slate-900'}`}>{n}</Link>
+                ))}
+              </span>
+            </div>
+            {pages > 1 && (
+              <nav aria-label="Pages" className="flex items-center gap-1">
+                <PageLink href={href({ page: String(page - 1) })} disabled={page <= 1} label="Previous page"><ChevronLeft className="w-4 h-4" aria-hidden /></PageLink>
+                {pageList(page, pages).map((n, i) => n === '…'
+                  ? <span key={`gap${i}`} className="px-1 text-slate-400">…</span>
+                  : <Link key={n} href={href({ page: n === 1 ? undefined : String(n) })} aria-current={n === page ? 'page' : undefined}
+                      className={`min-w-8 h-8 px-2 inline-flex items-center justify-center rounded-lg tabular-nums transition ${n === page ? 'bg-slate-900 text-white font-semibold' : 'text-slate-600 hover:bg-white hover:ring-1 hover:ring-slate-200'}`}>{n}</Link>)}
+                <PageLink href={href({ page: String(page + 1) })} disabled={page >= pages} label="Next page"><ChevronRight className="w-4 h-4" aria-hidden /></PageLink>
+              </nav>
+            )}
+          </div>
+        </section>
+
+        <p className="text-xs text-slate-400 leading-relaxed">
+          This month and last are read live from Automatiq on each load (older months from the stored copy). The strip at the top counts every order; everything below scores only events being scraped now.
+          &ldquo;Activated&rdquo; is when scraping was last switched on; for events started before this was recorded it is estimated from their oldest live listing, so a markup change can make it read later.
+          Events activated under {NEW_EVENT_DAYS} days ago are marked new and never counted as &ldquo;never sold&rdquo;. Failed sales are rejected orders and are left out of sales and averages.
+          Months run in UTC.
+        </p>
       </div>
-      <p className="text-2xl font-semibold text-slate-900 mt-3 tabular-nums tracking-tight">{value}</p>
-      <p className="text-xs text-slate-500 mt-1">{note}</p>
     </div>
   );
 }
 
-function Highlight({
-  title, subtitle, more, empty, rows, line, value, bar, barCls,
-}: {
-  title: string; subtitle: string; more: string; empty: string; rows: ScoreRow[];
+function Card({ title, subtitle, icon, className = '', children }: { title: string; subtitle?: string; icon?: React.ReactNode; className?: string; children: React.ReactNode }) {
+  return (
+    <section aria-label={title} className={`bg-white rounded-2xl ring-1 ring-slate-200 shadow-sm p-4 sm:p-5 ${className}`}>
+      <div className="flex items-start justify-between gap-3 mb-4">
+        <div>
+          <h2 className="text-sm font-semibold text-slate-900 flex items-center gap-1.5">{icon && <span className="text-slate-400" aria-hidden>{icon}</span>}{title}</h2>
+          {subtitle && <p className="text-xs text-slate-500 mt-0.5">{subtitle}</p>}
+        </div>
+      </div>
+      {children}
+    </section>
+  );
+}
+
+const Empty = ({ children }: { children: React.ReactNode }) => <p className="py-6 text-sm text-slate-500 text-center">{children}</p>;
+
+function Kpi({ icon, tone, label, value, note, delta = null, compare, points, lowerIsBetter, href }: {
+  icon: React.ReactNode; tone: string; label: string; value: string; note: string;
+  delta?: number | null; compare?: string | null; points?: boolean; lowerIsBetter?: boolean; href?: string;
+}) {
+  const better = delta == null ? null : lowerIsBetter ? delta < 0 : delta > 0;
+  const body = (
+    <>
+      <div className="flex items-center justify-between gap-2">
+        <p className="text-sm text-slate-500">{label}</p>
+        <span className={`w-8 h-8 rounded-lg flex items-center justify-center ${tone}`} aria-hidden>{icon}</span>
+      </div>
+      <p className="text-2xl sm:text-3xl font-semibold text-slate-900 mt-2 tabular-nums tracking-tight">{value}</p>
+      <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
+        {delta != null && Math.abs(delta) >= 0.05 && (
+          <span className={`inline-flex items-center gap-0.5 font-medium px-1.5 py-0.5 rounded-md ${better ? 'bg-emerald-50 text-emerald-700' : 'bg-rose-50 text-rose-700'}`}
+            title={compare ?? undefined}>
+            {delta > 0 ? <ArrowUpRight className="w-3 h-3" aria-hidden /> : <ArrowDownRight className="w-3 h-3" aria-hidden />}
+            {Math.abs(delta).toFixed(points ? 1 : 0)}{points ? ' pts' : '%'}
+            <span className="sr-only"> {compare}</span>
+          </span>
+        )}
+        <span className="text-slate-500 truncate">{note}</span>
+      </div>
+      {delta != null && compare && <p className="text-[11px] text-slate-400 mt-1">{compare}</p>}
+    </>
+  );
+  const cls = 'bg-white rounded-2xl ring-1 ring-slate-200 shadow-sm p-4 block';
+  return href ? <Link href={href} className={`${cls} hover:ring-indigo-300 transition`}>{body}</Link> : <div className={cls}>{body}</div>;
+}
+
+/** A round axis top just above the tallest bar: 3,456 → 3,500. */
+function niceTop(n: number) {
+  if (n <= 0) return 1;
+  const p = 10 ** Math.floor(Math.log10(n));
+  return (Math.ceil((n / p) * 2) / 2) * p;
+}
+
+function MonthChart({ months, picked, href, now }: {
+  months: Array<{ key: string; label: string; current: boolean; orders: number; failed: number; avgSale: number }>;
+  picked: string; href: (key: string) => string; now: number;
+}) {
+  // The month in progress also gets where it is heading at today's pace
+  const pace = (m: (typeof months)[number]) => {
+    if (!m.current) return null;
+    const [y, mo] = m.key.split('-').map(Number);
+    const start = Date.UTC(y, mo - 1, 1), end = Date.UTC(y, mo, 1);
+    const done = (now - start) / (end - start);
+    return done > 0.05 ? Math.round((m.orders - m.failed) / done) : null;
+  };
+  const top = niceTop(Math.max(...months.map((m) => Math.max(m.orders, pace(m) ?? 0))));
+  const h = (n: number) => `${(n / top) * 100}%`;
+  return (
+    <div>
+      <div className="flex items-center gap-4 text-[11px] text-slate-500 mb-3">
+        <span className="inline-flex items-center gap-1.5"><span className="w-3 h-2 rounded-sm bg-indigo-500" aria-hidden />Sales</span>
+        <span className="inline-flex items-center gap-1.5"><span className="w-3 h-2 rounded-sm bg-rose-400" aria-hidden />Failed</span>
+        <span className="inline-flex items-center gap-1.5"><span className="w-3 h-2 rounded-sm border border-dashed border-indigo-400" aria-hidden />On pace</span>
+      </div>
+      <div className="relative h-52 ml-9">
+        {[1, 0.5, 0].map((f) => (
+          <div key={f} className="absolute inset-x-0 border-t border-dashed border-slate-200" style={{ bottom: `${f * 100}%` }} aria-hidden>
+            <span className="absolute -left-9 -translate-y-1/2 w-7 text-right text-[10px] tabular-nums text-slate-400">{num(top * f)}</span>
+          </div>
+        ))}
+        <div className="absolute inset-0 grid grid-cols-6 gap-2 sm:gap-4">
+          {months.map((m) => {
+            const good = m.orders - m.failed;
+            const on = picked === m.key;
+            const p = pace(m);
+            return (
+              <Link key={m.key} href={href(m.key)} aria-current={on ? 'page' : undefined}
+                aria-label={`${m.label}: ${good} sales, ${m.failed} failed${p ? `, on pace for ${p}` : ''}`}
+                title={`${m.label}\n${num(good)} sales · ${num(m.failed)} failed${m.orders ? ` · ${money(m.avgSale)} avg` : ''}${p ? `\nOn pace for ${num(p)}` : ''}`}
+                className={`group relative h-full flex justify-center rounded-lg transition focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${on ? 'bg-indigo-50/60' : 'hover:bg-slate-50'}`}>
+                {p != null && p > good && (
+                  <span className="absolute bottom-0 w-3/5 max-w-[3rem] rounded-t-md border-2 border-dashed border-indigo-300" style={{ height: h(p) }} aria-hidden />
+                )}
+                <span className="absolute bottom-0 w-3/5 max-w-[3rem] flex flex-col justify-end rounded-t-md overflow-hidden" style={{ height: h(m.orders), minHeight: m.orders ? 3 : 0 }} aria-hidden>
+                  {m.failed > 0 && <span className="bg-rose-400" style={{ height: `${(m.failed / m.orders) * 100}%` }} />}
+                  <span className={`flex-1 transition ${on ? 'bg-indigo-600' : 'bg-indigo-400 group-hover:bg-indigo-500'}`} />
+                </span>
+                <span className="absolute text-[11px] font-semibold text-slate-900 tabular-nums" style={{ bottom: `calc(${h(Math.max(m.orders, p ?? 0))} + 4px)` }}>{num(good)}</span>
+              </Link>
+            );
+          })}
+        </div>
+      </div>
+      <div className="ml-9 mt-2 grid grid-cols-6 gap-2 sm:gap-4">
+        {months.map((m, i) => {
+          const good = m.orders - m.failed;
+          const before = i ? months[i - 1].orders - months[i - 1].failed : 0;
+          const basis = pace(m) ?? good;
+          const d = i && before ? ((basis - before) / before) * 100 : null;
+          const on = picked === m.key;
+          return (
+            <div key={m.key} className="text-center">
+              <p className={`text-[11px] ${on ? 'text-indigo-700 font-semibold' : 'text-slate-600'}`}>{m.label.split(' ')[0].slice(0, 3)}</p>
+              {d != null && Math.abs(d) >= 1 && (
+                <p className={`text-[10px] tabular-nums ${d > 0 ? 'text-emerald-600' : 'text-rose-600'}`}>{d > 0 ? '▲' : '▼'} {Math.abs(Math.round(d))}%</p>
+              )}
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+/** Seats on offer since the first daily snapshot: falling means buyers exist elsewhere, flat means no demand. */
+function StockChip({ change }: { change: ReturnType<typeof stockChange> }) {
+  if (!change) return null;
+  const { trend, pct: p, since } = change;
+  const cls = trend === 'down' ? 'bg-amber-50 text-amber-800' : trend === 'up' ? 'bg-sky-50 text-sky-700' : 'bg-slate-100 text-slate-600';
+  return (
+    <span title={`Seats on offer since ${since}: ${trend === 'down' ? 'falling, so tickets are selling somewhere' : trend === 'up' ? 'rising' : 'about the same, so little demand'}`}
+      className={`mt-1 inline-flex items-center gap-0.5 text-[11px] font-medium px-1.5 py-0.5 rounded ${cls}`}>
+      {trend === 'down' ? <ArrowDownRight className="w-3 h-3" aria-hidden /> : trend === 'up' ? <ArrowUpRight className="w-3 h-3" aria-hidden /> : null}
+      stock {trend === 'flat' ? 'flat' : `${p > 0 ? '+' : ''}${Math.round(p)}%`}
+    </span>
+  );
+}
+
+function Board({ title, subtitle, more, download, empty, rows, line, value, bar, barCls }: {
+  title: string; subtitle: string; more: string; download?: string; empty: string; rows: ScoreRow[];
   line: (r: ScoreRow) => string; value: (r: ScoreRow) => React.ReactNode; bar: (r: ScoreRow) => number; barCls: string;
 }) {
   return (
-    <section aria-label={title} className="bg-white rounded-xl ring-1 ring-slate-200 shadow-sm flex flex-col">
+    <section aria-label={title} className="bg-white rounded-2xl ring-1 ring-slate-200 shadow-sm flex flex-col">
       <div className="px-4 pt-4 pb-2">
         <h2 className="text-sm font-semibold text-slate-900">{title}</h2>
         <p className="text-xs text-slate-500">{subtitle}</p>
       </div>
-      {rows.length === 0 ? (
-        <p className="px-4 py-6 text-sm text-slate-500 flex-1">{empty}</p>
-      ) : (
+      {rows.length === 0 ? <div className="flex-1"><Empty>{empty}</Empty></div> : (
         <ol className="px-4 flex-1">
           {rows.map((r, i) => (
             <li key={r.id} className="py-2.5 border-b border-slate-100 last:border-0">
               <div className="flex items-baseline gap-3">
-                <span className="w-4 text-xs text-slate-400 tabular-nums shrink-0">{i + 1}</span>
+                <span className="w-5 h-5 rounded-md bg-slate-100 text-[11px] text-slate-500 tabular-nums shrink-0 flex items-center justify-center">{i + 1}</span>
                 <Link href={`/dashboard/scorecard/${r.id}`} className="text-sm font-medium text-slate-800 hover:text-indigo-600 truncate flex-1 min-w-0">{r.name}</Link>
                 <span className="text-sm font-semibold tabular-nums shrink-0">{value(r)}</span>
               </div>
-              <div className="pl-7 mt-1">
+              <div className="pl-8 mt-1">
                 <p className="text-xs text-slate-500 truncate">{line(r)}</p>
                 <div className="h-1 rounded-full bg-slate-100 mt-1.5 overflow-hidden" aria-hidden>
                   <div className={`h-full rounded-full ${barCls}`} style={{ width: `${Math.max(4, bar(r) * 100)}%` }} />
@@ -377,16 +929,38 @@ function Highlight({
           ))}
         </ol>
       )}
-      <Link href={more} className="px-4 py-3 border-t border-slate-100 text-xs font-medium text-indigo-600 hover:text-indigo-700 inline-flex items-center gap-1">
-        See all <ArrowRight className="w-3.5 h-3.5" aria-hidden />
-      </Link>
+      <div className="px-4 py-3 border-t border-slate-100 flex items-center justify-between gap-3 text-xs font-medium">
+        <Link href={more} className="text-indigo-600 hover:text-indigo-700 inline-flex items-center gap-1">
+          See all <ArrowRight className="w-3.5 h-3.5" aria-hidden />
+        </Link>
+        {download && rows.length > 0 && (
+          <a href={download} className="text-slate-600 hover:text-slate-900 inline-flex items-center gap-1">
+            <Download className="w-3.5 h-3.5" aria-hidden /> Download list
+          </a>
+        )}
+      </div>
     </section>
   );
 }
 
-function PageLink({ href, disabled, children }: { href: string; disabled: boolean; children: React.ReactNode }) {
-  const cls = 'inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg ring-1 ring-slate-200 bg-white';
+function PageLink({ href, disabled, label, children }: { href: string; disabled: boolean; label: string; children: React.ReactNode }) {
+  const cls = 'w-8 h-8 inline-flex items-center justify-center rounded-lg ring-1 ring-slate-200 bg-white';
   return disabled
-    ? <span className={`${cls} opacity-40`} aria-disabled="true">{children}</span>
-    : <Link href={href} className={`${cls} hover:bg-slate-50`}>{children}</Link>;
+    ? <span className={`${cls} opacity-40`} aria-disabled="true" aria-label={label}>{children}</span>
+    : <Link href={href} aria-label={label} className={`${cls} hover:bg-slate-50 text-slate-700`}>{children}</Link>;
+}
+
+/** A column header that sorts the table; the active one is marked. */
+function SortTh({ label, by, sort, href, right, className = '' }: {
+  label: string; by: ScoreSort; sort: ScoreSort; href: (c: Partial<Params>) => string; right?: boolean; className?: string;
+}) {
+  const on = sort === by;
+  return (
+    <th scope="col" aria-sort={on ? 'descending' : 'none'} className={`px-4 py-2.5 whitespace-nowrap ${right ? 'text-right' : ''} ${className}`}>
+      <Link href={href({ sort: by === 'sales' ? undefined : by, page: undefined })} title={SORT_HINT[by]}
+        className={`inline-flex items-center gap-1 transition ${on ? 'text-indigo-700' : 'hover:text-slate-900'}`}>
+        {label}<ChevronDown className={`w-3 h-3 ${on ? 'opacity-100' : 'opacity-0'}`} aria-hidden />
+      </Link>
+    </th>
+  );
 }

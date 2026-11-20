@@ -23,7 +23,12 @@ const FAILED = new Set(['rejected']);
 
 export const isFailed = (status?: string | null) => FAILED.has(status ?? '');
 
-export type ScoreStatus = 'selling' | 'quiet' | 'never' | 'new';
+/** Active this long with not one order: a candidate to stop. */
+export const EXCLUDE_DAYS = 14;
+
+/** selling: sold in the last 30 days · quiet: sold before · new: under 7 days, no sale yet ·
+ *  never: 7–13 days, no sale yet · dead: 14+ days and not one order. */
+export type ScoreStatus = 'selling' | 'quiet' | 'never' | 'dead' | 'new';
 
 export interface ScoreEvent {
   _id: string;
@@ -34,6 +39,8 @@ export interface ScoreEvent {
   eventType?: string | null;
   priceIncreasePercentage?: number | null;
   createdAt?: string | Date | null;
+  /** When scraping was last switched on. Older events lack it and fall back to createdAt. */
+  scrapingStartedAt?: string | Date | null;
 }
 
 export interface ScoreOrder {
@@ -47,10 +54,13 @@ export interface ScoreOrder {
   marketplace?: string;
   order_date?: string | Date | null;
   occurs_at?: string | Date | null;
+  /** The listing tags Automatiq last saw, e.g. "RESALE,BROKER"; blank on most orders. */
+  tags?: string | null;
 }
 
 export interface ScoreRow {
   id: string;
+  mappingId: string;
   name: string;
   venue: string;
   type: string;
@@ -58,10 +68,12 @@ export interface ScoreRow {
   /** Whole days until the event; negative once it has passed. */
   daysOut: number | null;
   markup: number | null;
-  /** When the event was added to the portal, which is when we started listing it. */
+  /** When scraping was switched on (or, for events from before that was recorded, when it was added). */
   addedAt: string | null;
-  /** Whole days it has been listed. */
+  /** Whole days since then. */
   daysActive: number | null;
+  /** Activated under NEW_EVENT_DAYS ago: too early to judge, whether or not it has sold. */
+  isNew: boolean;
   listings: number;
   /** Delivered or still-open sales since it was listed; failed ones are counted apart. */
   orders: number;
@@ -77,6 +89,8 @@ export interface ScoreRow {
   failRate: number;
   lastOrderAt: string | null;
   status: ScoreStatus;
+  /** Marketplaces that sold it in the period, most sales first. */
+  marketplaces: Array<{ key: string; orders: number }>;
   /** Sections that sold, best first. */
   sections: Array<{ section: string; orders: number; revenue: number }>;
 }
@@ -105,6 +119,7 @@ export function scoreEvents(
   return events.map((e) => {
     const mine = byEvent.get(String(e.mapping_id)) ?? [];
     const sections = new Map<string, { section: string; orders: number; revenue: number }>();
+    const markets = new Map<string, number>();
     let ordersCount = 0, ordersRecent = 0, failed = 0, failedValue = 0, revenue = 0, seats = 0, last = 0, everSold = 0;
 
     for (const o of mine) {
@@ -122,6 +137,8 @@ export function scoreEvents(
       ordersCount++;
       revenue += total;
       seats += o.quantity ?? 0;
+      const mk = o.marketplace || 'unknown';
+      markets.set(mk, (markets.get(mk) ?? 0) + 1);
       const name = String(o.section ?? '').trim() || '—';
       const s = sections.get(name) ?? { section: name, orders: 0, revenue: 0 };
       s.orders++;
@@ -130,14 +147,18 @@ export function scoreEvents(
     }
 
     const eventAt = e.Event_DateTime ? new Date(e.Event_DateTime).getTime() : NaN;
-    const addedAt = e.createdAt ? new Date(e.createdAt).getTime() : 0;
+    const started = e.scrapingStartedAt ?? e.createdAt;
+    const addedAt = started ? new Date(started).getTime() : 0;
+    const isNew = addedAt > now - NEW_EVENT_DAYS * DAY;
     const status: ScoreStatus = ordersRecent > 0 ? 'selling'
       : everSold > 0 ? 'quiet'
-        : addedAt > now - NEW_EVENT_DAYS * DAY ? 'new'
-          : 'never';
+        : isNew ? 'new'
+          : addedAt && now - addedAt >= EXCLUDE_DAYS * DAY ? 'dead'
+            : 'never';
 
     return {
       id: String(e._id),
+      mappingId: String(e.mapping_id),
       name: e.Event_Name ?? '',
       venue: e.Venue ?? '',
       type: e.eventType || 'Untyped',
@@ -146,6 +167,7 @@ export function scoreEvents(
       markup: e.priceIncreasePercentage ?? null,
       addedAt: addedAt ? new Date(addedAt).toISOString() : null,
       daysActive: addedAt ? Math.max(0, Math.floor((now - addedAt) / DAY)) : null,
+      isNew,
       listings: listingsByMappingId.get(String(e.mapping_id)) ?? 0,
       orders: ordersCount,
       ordersRecent,
@@ -157,6 +179,7 @@ export function scoreEvents(
       failRate: ordersCount + failed > 0 ? (failed / (ordersCount + failed)) * 100 : 0,
       lastOrderAt: last ? new Date(last).toISOString() : null,
       status,
+      marketplaces: [...markets].map(([key, n]) => ({ key, orders: n })).sort((a, b) => b.orders - a.orders),
       sections: [...sections.values()].sort((a, b) => b.orders - a.orders || b.revenue - a.revenue),
     };
   });
@@ -167,7 +190,10 @@ export interface ScoreSummary {
   /** Events with at least one sale since they were listed. */
   sold: number;
   sellingNow: number;
+  /** No sale yet, new events aside (never + dead). */
   never: number;
+  /** Active 14+ days without one order. */
+  dead: number;
   fresh: number;
   orders: number;
   revenue: number;
@@ -180,6 +206,8 @@ export interface ScoreSummary {
   listings: number;
   /** Listings on events that have never sold (new events excluded). */
   listingsNeverSold: number;
+  /** Listings on events active 14+ days without one order. */
+  listingsDead: number;
 }
 
 export function summarize(rows: ScoreRow[]): ScoreSummary {
@@ -189,7 +217,8 @@ export function summarize(rows: ScoreRow[]): ScoreSummary {
     events: rows.length,
     sold: rows.filter((r) => r.orders > 0).length,
     sellingNow: rows.filter((r) => r.status === 'selling').length,
-    never: rows.filter((r) => r.status === 'never').length,
+    never: rows.filter((r) => r.status === 'never' || r.status === 'dead').length,
+    dead: rows.filter((r) => r.status === 'dead').length,
     fresh: rows.filter((r) => r.status === 'new').length,
     orders: sum((r) => r.orders),
     revenue: sum((r) => r.revenue),
@@ -199,26 +228,47 @@ export function summarize(rows: ScoreRow[]): ScoreSummary {
     failed: sum((r) => r.failed),
     failedValue: sum((r) => r.failedValue),
     listings: sum((r) => r.listings),
-    listingsNeverSold: sum((r) => r.listings, (r) => r.status === 'never'),
+    listingsNeverSold: sum((r) => r.listings, (r) => r.status === 'never' || r.status === 'dead'),
+    listingsDead: sum((r) => r.listings, (r) => r.status === 'dead'),
   };
 }
 
 /** The table's tabs. */
-export type ScoreView = 'all' | 'sold' | 'never' | 'failed';
-export const VIEWS: ScoreView[] = ['all', 'sold', 'never', 'failed'];
+export type ScoreView = 'all' | 'sold' | 'exclude' | 'never' | 'failed';
+export const VIEWS: ScoreView[] = ['all', 'sold', 'exclude', 'never', 'failed'];
+
+/** How long an event has been active, for the table's tabs. "new" matches isNew. */
+export const AGES = [
+  { key: 'new', label: 'Under 7 days', min: 0, max: NEW_EVENT_DAYS },
+  { key: 'weeks', label: '1–4 weeks', min: NEW_EVENT_DAYS, max: 30 },
+  { key: 'months', label: '1–3 months', min: 30, max: 90 },
+  { key: 'old', label: '3+ months', min: 90, max: Infinity },
+] as const;
+export type ScoreAge = (typeof AGES)[number]['key'];
+
+export function inAge(r: ScoreRow, age?: string | null): boolean {
+  const a = AGES.find((x) => x.key === age);
+  return !a || (r.daysActive != null && r.daysActive >= a.min && r.daysActive < a.max);
+}
+
+/** Orders on one marketplace ('unknown' for those without one); all of them when no market is picked. */
+export function forMarket<T extends ScoreOrder>(orders: T[], market?: string | null): T[] {
+  return market ? orders.filter((o) => (o.marketplace || 'unknown') === market) : orders;
+}
 
 export function inView(r: ScoreRow, view: ScoreView): boolean {
   return view === 'sold' ? r.orders > 0
-    : view === 'never' ? r.status === 'never'
+    : view === 'never' ? r.status === 'never' || r.status === 'dead'
+      : view === 'exclude' ? r.status === 'dead'
       : view === 'failed' ? r.failed > 0
         : true;
 }
 
 /** The table's filters, shared by the page and the CSV export so they cannot disagree. */
-export function filterRows(rows: ScoreRow[], f: { view?: ScoreView | null; q?: string | null }): ScoreRow[] {
+export function filterRows(rows: ScoreRow[], f: { view?: ScoreView | null; q?: string | null; age?: string | null; category?: string | null }): ScoreRow[] {
   const q = (f.q ?? '').trim().toLowerCase();
   return rows.filter((r) =>
-    inView(r, f.view ?? 'all') &&
+    inView(r, f.view ?? 'all') && inAge(r, f.age) && (!f.category || r.type === f.category) &&
     (!q || r.name.toLowerCase().includes(q) || r.venue.toLowerCase().includes(q)));
 }
 
@@ -249,13 +299,14 @@ const monthName = (t: number, withYear = true) =>
 
 /**
  * The window the scorecard counts sales in. "all" is every sale since an
- * event was listed; "3m" and "6m" are this calendar month and the ones before
+ * event was listed; "30d" is the last 30 days to now; "3m" and "6m" are this calendar month and the ones before
  * it; "YYYY-MM" is one calendar month. Months run in UTC.
  */
 export function periodOf(key: string | null | undefined, now: number = Date.now()): Period {
   if (!key) key = monthKey(now); // opens on this month; 'all' asks for since-listed
   const d = new Date(now);
   const y = d.getUTCFullYear(), m = d.getUTCMonth();
+  if (key === '30d') return { key, label: 'Last 30 days', from: now - 30 * DAY, to: Infinity };
   const months = key === '3m' ? 3 : key === '6m' ? 6 : 0;
   if (months) {
     const from = monthStart(y, m - months + 1);
@@ -356,12 +407,160 @@ export function toCsv(rows: ScoreRow[]): string {
     return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
   };
   const allSales = rows.reduce((n, r) => n + r.orders, 0);
-  const head = ['event', 'venue', 'type', 'event_date', 'listed_since', 'days_listed', 'status', 'listings', 'sales', 'share_of_sales_pct', 'average_sale', 'seats_per_sale', 'failed_sales', 'fail_rate_pct', 'last_sale', 'sections_sold'];
+  const head = ['event', 'venue', 'category', 'event_date', 'activated', 'days_active', 'status', 'too_new', 'listings', 'sales', 'share_of_sales_pct', 'average_sale', 'seats_per_sale', 'failed_sales', 'fail_rate_pct', 'last_sale', 'marketplaces', 'sections_sold'];
   const lines = rows.map((r) => [
-    r.name, r.venue, r.type, r.date?.slice(0, 10) ?? '', r.addedAt?.slice(0, 10) ?? '', r.daysActive ?? '', r.status, r.listings,
+    r.name, r.venue, r.type, r.date?.slice(0, 10) ?? '', r.addedAt?.slice(0, 10) ?? '', r.daysActive ?? '', r.status, r.isNew ? 'yes' : '', r.listings,
     r.orders, allSales ? ((r.orders / allSales) * 100).toFixed(2) : '0', r.avgSale.toFixed(2), r.orders ? (r.seats / r.orders).toFixed(1) : '',
     r.failed, r.failRate.toFixed(1), r.lastOrderAt?.slice(0, 10) ?? '',
+    r.marketplaces.map((m) => `${m.key} x${m.orders}`).join('; '),
     r.sections.map((s) => `${s.section} x${s.orders}`).join('; '),
   ].map(cell).join(','));
   return [head.join(','), ...lines].join('\n') + '\n';
+}
+
+export interface CategoryScore {
+  key: string; events: number; sold: number; never: number; dead: number; fresh: number;
+  orders: number; failed: number; revenue: number; avgSale: number; failRate: number;
+  /** Share of all sales (0-100), and the share of its events that sold at least once in the period (0-100). */
+  share: number; hitRate: number;
+}
+
+/** Events grouped by category: how many we run, how many sell, and how well. Most sales first. */
+export function byCategory(rows: ScoreRow[]): CategoryScore[] {
+  const groups = new Map<string, ScoreRow[]>();
+  for (const r of rows) (groups.get(r.type) ?? groups.set(r.type, []).get(r.type)!).push(r);
+  const all = rows.reduce((n, r) => n + r.orders, 0);
+  return [...groups].map(([key, rs]) => {
+    const s = summarize(rs);
+    return {
+      key, events: s.events, sold: s.sold, never: s.never, dead: s.dead, fresh: s.fresh, orders: s.orders, failed: s.failed, revenue: s.revenue,
+      avgSale: s.avgSale, failRate: s.failRate, share: all ? (s.orders / all) * 100 : 0, hitRate: s.events ? (s.sold / s.events) * 100 : 0,
+    };
+  }).sort((a, b) => b.orders - a.orders || b.events - a.events);
+}
+
+/* ─────────────────────────── what sells ──────────────────────────────────── */
+
+export const TICKET_TYPES = ['Standard', 'Resale · fan', 'Resale · broker'] as const;
+export type TicketType = (typeof TICKET_TYPES)[number];
+
+/** "RESALE,BROKER" / "resale broker" → Resale · broker; null when the tags say nothing. */
+export function ticketTypeOf(tags?: string | null): TicketType | null {
+  const t = String(tags ?? '').toUpperCase();
+  if (t.includes('BROKER')) return 'Resale · broker';
+  if (t.includes('RESALE') || t.includes('FAN')) return 'Resale · fan';
+  if (t.includes('STANDARD')) return 'Standard';
+  return null;
+}
+
+/**
+ * Sales by ticket type next to what we list of each. Only tagged orders can be
+ * typed, so `tagged` says how many of the sales the split rests on.
+ */
+export function byTicketType(orders: ScoreOrder[], listings: Map<string, number>) {
+  const good = orders.filter((o) => !isFailed(o.status));
+  const typed = good.map((o) => ticketTypeOf(o.tags)).filter(Boolean) as TicketType[];
+  const listed = TICKET_TYPES.map((t) => listings.get(t) ?? 0);
+  const allListed = listed.reduce((a, b) => a + b, 0);
+  return {
+    sales: good.length,
+    tagged: typed.length,
+    rows: TICKET_TYPES.map((t, i) => {
+      const n = typed.filter((x) => x === t).length;
+      return { key: t, sales: n, saleShare: typed.length ? (n / typed.length) * 100 : 0, listings: listed[i], listingShare: allListed ? (listed[i] / allListed) * 100 : 0 };
+    }),
+  };
+}
+
+export const QTY_BUCKETS = [1, 2, 3, 4, 5, 6, 7, 8] as const;
+/** 8 stands for 8 or more. */
+export const qtyBucket = (q?: number | null) => Math.min(8, Math.max(1, Math.round(q ?? 1)));
+
+/** Sales by seats bought at once, next to how many of our listings offer that many seats. */
+export function byQuantity(orders: ScoreOrder[], listingsByQty: Map<number, number>) {
+  const good = orders.filter((o) => !isFailed(o.status));
+  const listed = QTY_BUCKETS.map((b) => [...listingsByQty].filter(([q]) => qtyBucket(q) === b).reduce((n, [, c]) => n + c, 0));
+  const allListed = listed.reduce((a, b) => a + b, 0);
+  return QTY_BUCKETS.map((b, i) => {
+    const mine = good.filter((o) => qtyBucket(o.quantity) === b);
+    const money = mine.reduce((n, o) => n + (o.total ?? 0), 0);
+    return {
+      seats: b, label: b === 8 ? '8+' : String(b), sales: mine.length,
+      saleShare: good.length ? (mine.length / good.length) * 100 : 0,
+      avgSale: mine.length ? money / mine.length : 0,
+      listingShare: allListed ? (listed[i] / allListed) * 100 : 0,
+    };
+  });
+}
+
+/* ─────────────────────────── markets compared ───────────────────────────── */
+
+export interface MarketScore {
+  key: string; sales: number; failed: number; failRate: number; share: number;
+  avgSale: number; avgTicket: number; seatsPerSale: number;
+  /** Median days between the order and the event. */
+  leadDays: number | null;
+  /**
+   * Where its sales sit in price among all sales of the same event, 0 = always
+   * the cheapest seats, 100 = always the dearest, 50 = typical. Only events with
+   * 3+ sales count. null when there are too few.
+   */
+  pricePosition: number | null;
+  topCategory: string | null;
+}
+
+/** Each marketplace side by side: how much, how big, how early, and which end of the price range it takes. */
+export function compareMarkets(orders: ScoreOrder[], categoryByEvent: Map<string, string>): MarketScore[] {
+  const good = orders.filter((o) => !isFailed(o.status));
+  const unit = (o: ScoreOrder) => (o.quantity ? (o.total ?? 0) / o.quantity : o.unit_price ?? 0);
+
+  // Each sale's price rank within its event, 0..1
+  const byEvent = new Map<string, ScoreOrder[]>();
+  for (const o of good) { const k = String(o.pos_event_id ?? ''); if (k) (byEvent.get(k) ?? byEvent.set(k, []).get(k)!).push(o); }
+  const rank = new Map<ScoreOrder, number>();
+  for (const list of byEvent.values()) {
+    if (list.length < 3) continue;
+    const sorted = [...list].sort((a, b) => unit(a) - unit(b));
+    sorted.forEach((o, i) => rank.set(o, i / (sorted.length - 1)));
+  }
+
+  const keys = [...new Set(orders.map((o) => o.marketplace || 'unknown'))];
+  const median = (a: number[]) => { if (!a.length) return null; const s = [...a].sort((x, y) => x - y); return s[Math.floor(s.length / 2)]; };
+  return keys.map((key) => {
+    const mine = orders.filter((o) => (o.marketplace || 'unknown') === key);
+    const ok = mine.filter((o) => !isFailed(o.status));
+    const money = ok.reduce((n, o) => n + (o.total ?? 0), 0);
+    const seats = ok.reduce((n, o) => n + (o.quantity ?? 0), 0);
+    const lead = ok.filter((o) => o.occurs_at && o.order_date)
+      .map((o) => (new Date(o.occurs_at!).getTime() - new Date(o.order_date!).getTime()) / 86_400_000).filter((d) => d >= 0);
+    const ranks = ok.map((o) => rank.get(o)).filter((v): v is number => v != null);
+    const cats = new Map<string, number>();
+    for (const o of ok) { const c = categoryByEvent.get(String(o.pos_event_id ?? '')); if (c) cats.set(c, (cats.get(c) ?? 0) + 1); }
+    return {
+      key, sales: ok.length, failed: mine.length - ok.length,
+      failRate: mine.length ? ((mine.length - ok.length) / mine.length) * 100 : 0,
+      share: good.length ? (ok.length / good.length) * 100 : 0,
+      avgSale: ok.length ? money / ok.length : 0,
+      avgTicket: seats ? money / seats : 0,
+      seatsPerSale: ok.length ? seats / ok.length : 0,
+      leadDays: median(lead),
+      pricePosition: ranks.length >= 10 ? (ranks.reduce((a, b) => a + b, 0) / ranks.length) * 100 : null,
+      topCategory: [...cats].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null,
+    };
+  }).sort((a, b) => b.sales - a.sales);
+}
+
+/* ─────────────────────────── stock over time ────────────────────────────── */
+
+export interface StockPoint { date: string; seats: number }
+
+/**
+ * How an event's seats on offer moved between two daily snapshots. Under 5%
+ * either way is flat. null until there are two different days to compare.
+ */
+export function stockChange(first?: StockPoint | null, last?: StockPoint | null) {
+  if (!first || !last || first.date === last.date) return null;
+  const pct = first.seats ? ((last.seats - first.seats) / first.seats) * 100 : last.seats ? 100 : 0;
+  const days = Math.round((Date.parse(last.date) - Date.parse(first.date)) / 86_400_000);
+  return { pct, days, since: first.date, trend: pct <= -5 ? 'down' as const : pct >= 5 ? 'up' as const : 'flat' as const };
 }

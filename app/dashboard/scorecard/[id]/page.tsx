@@ -2,7 +2,8 @@ import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { ArrowLeft, ExternalLink } from 'lucide-react';
 import { loadScorecardData, loadEventSections } from '@/lib/scorecardData';
-import { scoreEvents, isFailed, levelOf, byMarketplace } from '@/lib/scorecard';
+import { scoreEvents, isFailed, levelOf, byMarketplace, stockChange } from '@/lib/scorecard';
+import { loadEventSnapshots } from '@/lib/inventorySnapshot';
 
 /**
  * One event on the scorecard: what it carries section by section, next to what
@@ -28,7 +29,12 @@ export default async function ScorecardEventPage({ params }: { params: Promise<{
     .filter((o) => String(o.pos_event_id ?? '') === String(event.mapping_id))
     .sort((a, b) => new Date(b.order_date ?? 0).getTime() - new Date(a.order_date ?? 0).getTime());
   const good = orders.filter((o) => !isFailed(o.status));
-  const inventory = await loadEventSections(String(event.mapping_id));
+  const [inventory, snapshots] = await Promise.all([
+    loadEventSections(String(event.mapping_id)),
+    loadEventSnapshots(String(event.mapping_id)).catch(() => []),
+  ]);
+  const stock = stockChange(snapshots[0], snapshots.at(-1));
+  const mostSeats = Math.max(1, ...snapshots.map((x) => x.seats));
 
   // Every section that is listed or has sold, side by side.
   type Line = { section: string; listings: number; seats: number; avgPrice: number; minPrice: number; orders: number; seatsSold: number; revenue: number; failed: number; last: number };
@@ -73,6 +79,7 @@ export default async function ScorecardEventPage({ params }: { params: Promise<{
             <p className="text-xs text-slate-500 mt-1">
               Active since {date(row.addedAt)}{row.daysActive != null && ` (${row.daysActive} day${row.daysActive === 1 ? '' : 's'})`}
               {row.markup != null && ` · ${row.markup}% markup`}. Orders before that date cannot exist for this event.
+              {row.isNew && <span className="ml-1 font-medium text-sky-700">New: activated under a week ago, too early to judge.</span>}
             </p>
           </div>
           <Link href={`/dashboard/events/${row.id}`} className="inline-flex items-center gap-1.5 px-3 py-2 text-sm font-semibold rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-slate-50">
@@ -94,6 +101,56 @@ export default async function ScorecardEventPage({ params }: { params: Promise<{
         <Tile label="Listed now" value={num(row.listings)} note={`groups of seats, ${num(inventory.reduce((n, s) => n + s.seats, 0))} seats in all`} />
         <Tile label="Sections that sold" value={`${soldSections} of ${listedSections}`} note="sections we list tickets in" />
         <Tile label="Sales that failed" value={row.failed ? `${Math.round(row.failRate)}%` : '0'} note={row.failed > 0 ? `${row.failed} could not be delivered` : 'none'} tone={row.failed > 0 ? 'border-red-200 bg-red-50/60' : undefined} />
+      </section>
+
+      {/* Stock over time, from the daily snapshots */}
+      <section aria-label="Stock over time" className="bg-white rounded-xl border border-slate-200 p-5">
+        <div className="flex flex-wrap items-baseline justify-between gap-2">
+          <h2 className="text-sm font-semibold text-slate-900">Stock over time</h2>
+          {stock && (
+            <p className={`text-sm font-medium ${stock.trend === 'down' ? 'text-amber-700' : stock.trend === 'up' ? 'text-sky-700' : 'text-slate-600'}`}>
+              Seats {stock.trend === 'flat' ? 'about the same' : `${stock.pct > 0 ? '+' : ''}${Math.round(stock.pct)}%`} in {stock.days} {stock.days === 1 ? 'day' : 'days'}
+              {row.orders === 0 && (stock.trend === 'down' ? ': selling elsewhere, not from us' : stock.trend === 'flat' ? ': little demand' : '')}
+            </p>
+          )}
+        </div>
+        {snapshots.length === 0 ? (
+          <p className="text-sm text-slate-500 mt-2">No daily snapshot yet. The first is taken within the hour after the server starts, then once a day.</p>
+        ) : (
+          <div className="overflow-x-auto mt-3">
+            <table className="min-w-full text-sm">
+              <thead>
+                <tr className="text-left text-[11px] uppercase tracking-wide text-slate-500 border-b border-slate-100">
+                  <th scope="col" className="py-2 pr-4">Day</th>
+                  <th scope="col" className="py-2 pr-4 w-1/3">Seats</th>
+                  <th scope="col" className="py-2 pr-4 text-right">Listings</th>
+                  <th scope="col" className="py-2 pr-4 text-right whitespace-nowrap">Our avg price</th>
+                  <th scope="col" className="py-2 pr-4 text-right whitespace-nowrap">TM avg cost</th>
+                  <th scope="col" className="hidden md:table-cell py-2 text-right">Sections</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {[...snapshots].reverse().slice(0, 30).map((x) => (
+                  <tr key={x.date}>
+                    <td className="py-2 pr-4 whitespace-nowrap text-slate-700">{date(x.date)}</td>
+                    <td className="py-2 pr-4">
+                      <div className="flex items-center gap-2">
+                        <span className="w-14 text-right tabular-nums font-medium text-slate-900">{num(x.seats)}</span>
+                        <div className="flex-1 h-1.5 rounded-full bg-slate-100 overflow-hidden" aria-hidden>
+                          <div className="h-full rounded-full bg-indigo-400" style={{ width: `${(x.seats / mostSeats) * 100}%` }} />
+                        </div>
+                      </div>
+                    </td>
+                    <td className="py-2 pr-4 text-right tabular-nums text-slate-700">{num(x.listings)}</td>
+                    <td className="py-2 pr-4 text-right tabular-nums text-slate-700">{x.avgPrice == null ? '—' : money(x.avgPrice)}</td>
+                    <td className="py-2 pr-4 text-right tabular-nums text-slate-500">{x.avgCost == null ? '—' : money(x.avgCost)}</td>
+                    <td className="hidden md:table-cell py-2 text-right tabular-nums text-slate-500">{num(x.sections)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
       </section>
 
       <div className="grid lg:grid-cols-3 gap-4">
