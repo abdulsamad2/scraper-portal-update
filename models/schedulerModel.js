@@ -112,6 +112,9 @@ const schedulerSettingsSchema = new mongoose.Schema({
     recordCount: Number,
     error: String,
   }],
+  // Internal-notes rules applied on top of the default CSV notes (see lib/csvNotes.ts).
+  csvNotesAdd: { type: [String], default: [] },
+  csvNotesRemove: { type: [String], default: [] },
   createdAt: {
     type: Date,
     default: Date.now

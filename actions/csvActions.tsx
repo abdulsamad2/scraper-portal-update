@@ -56,6 +56,7 @@ import {
   type DominatedEventOverride,
 } from '@/lib/dominatedListings';
 import { calculateSplitConfiguration } from '@/lib/csvSplits';
+import { buildCsvNoteRules, applyCsvNoteRules, defaultInternalNotes, type CsvNoteRules } from '@/lib/csvNotes';
 
 /**
  * ── Combining the three scrapers in one export ────────────────────────────────
@@ -497,6 +498,25 @@ function applyDominatedListingsFilter(
   return { kept, dropped: dropped.length };
 }
 
+/**
+ * Section-mode min-seat: drop every listing in a section whose surviving
+ * listings total `threshold` seats or fewer. Totals are summed over the records
+ * passed in, so callers pass them after every other filter — a listing that
+ * never reaches the file must not hold a thin section above the threshold.
+ */
+function applySectionMinSeatFilter(
+  records: CsvRow[],
+  threshold: number,
+): { kept: CsvRow[]; dropped: number } {
+  const sectionTotals = new Map<string, number>();
+  for (const r of records) {
+    const key = `${r.event_id}|${r.section}`;
+    sectionTotals.set(key, (sectionTotals.get(key) ?? 0) + r.quantity);
+  }
+  const kept = records.filter(r => (sectionTotals.get(`${r.event_id}|${r.section}`) ?? 0) > threshold);
+  return { kept, dropped: records.length - kept.length };
+}
+
 const isBlockedVenueState = (record: CsvRow): boolean => {
   const v = (record.venue_name || '').trim().toLowerCase();
   return BLOCKED_STATES.some(s => v === s || v.endsWith(', ' + s) || v.endsWith(',' + s));
@@ -763,6 +783,7 @@ export async function generateInventoryCsv(eventUpdateFilterMinutes: number = 0)
       let quarantinedCount = 0;
       const minSeatFilter: number = schedulerSettings?.minSeatFilter ?? 0;
       const minSeatFilterMode: 'section' | 'row' = schedulerSettings?.minSeatFilterMode ?? 'section';
+      const noteRules = buildCsvNoteRules(schedulerSettings);
 
       // Per-chunk we apply blocked-states + exclusion rules + (if row mode)
       // min-seat. Section-mode min-seat needs the full post-exclusion record
@@ -797,7 +818,7 @@ export async function generateInventoryCsv(eventUpdateFilterMinutes: number = 0)
           enrichedDocs.push(doc);
         }
         if (enrichedDocs.length > 0) {
-          const processedBatch = await processBatch(enrichedDocs);
+          const processedBatch = await processBatch(enrichedDocs, noteRules);
           producedCount += processedBatch.length;
           for (const r of processedBatch) {
             if (isBlockedVenueState(r)) { excludedCount++; continue; }
@@ -868,19 +889,10 @@ export async function generateInventoryCsv(eventUpdateFilterMinutes: number = 0)
       // records (matches the original behaviour exactly — sections whose
       // surviving rows total <= threshold are dropped).
       if (minSeatFilter > 0 && minSeatFilterMode === 'section') {
-        const beforeMinSeat = filteredRecords.length;
-        const sectionTotals = new Map<string, number>();
-        for (const r of filteredRecords) {
-          const key = `${r.event_id}|${r.section}`;
-          sectionTotals.set(key, (sectionTotals.get(key) ?? 0) + r.quantity);
-        }
-        filteredRecords = filteredRecords.filter(r => {
-          const key = `${r.event_id}|${r.section}`;
-          return (sectionTotals.get(key) ?? 0) > minSeatFilter;
-        });
-        const removed = beforeMinSeat - filteredRecords.length;
-        excludedCount += removed;
-        console.log(`[CSV] Min seat filter [section] (<= ${minSeatFilter}): removed ${removed} listings`);
+        const result = applySectionMinSeatFilter(filteredRecords, minSeatFilter);
+        filteredRecords = result.kept;
+        excludedCount += result.dropped;
+        console.log(`[CSV] Min seat filter [section] (<= ${minSeatFilter}): removed ${result.dropped} listings`);
       }
 
       console.log(`[CSV] Done: ${filteredRecords.length} kept / ${producedCount} produced / ${excludedCount} excluded (${quarantinedCount} withheld as unmatured drops) (processed ${processedCount} docs in ${Date.now() - startTime}ms)`);
@@ -966,7 +978,7 @@ interface ConsecutiveGroupDocument {
 }
 
 // Helper function to process batches
-async function processBatch(batch: ConsecutiveGroupDocument[]): Promise<CsvRow[]> {
+async function processBatch(batch: ConsecutiveGroupDocument[], noteRules: CsvNoteRules): Promise<CsvRow[]> {
   // Resolve timezones for all unique venues in this batch (bulk, with DB cache + geocoding fallback)
   const uniqueVenues = [...new Set(batch.map(d => d.venue_name).filter(Boolean))] as string[];
   const unresolvedVenues = uniqueVenues.filter(v => !_venueTzCache.has(v));
@@ -994,7 +1006,8 @@ async function processBatch(batch: ConsecutiveGroupDocument[]): Promise<CsvRow[]
     let notes = notesByEventName.get(eventName);
     if (notes === undefined) {
       const lower = eventName.toLowerCase();
-      notes = ALL_TEAMS_LOWER.some(team => lower.includes(team)) ? "-tnow -tmplus -geek" : "-tnow -tmplus";
+      // Default flags (plus -geek on MLB/NFL events), then the Export CSV page's add/remove lists
+      notes = applyCsvNoteRules(defaultInternalNotes(ALL_TEAMS_LOWER.some(team => lower.includes(team))), noteRules);
       notesByEventName.set(eventName, notes);
     }
     return notes;
@@ -1238,6 +1251,7 @@ export async function* generateInventoryCsvStream(
   const schedulerSettings = await SchedulerSettings.findOne({}).lean() as any;
   const minSeatFilter = schedulerSettings?.minSeatFilter ?? 0;
   const minSeatFilterMode = schedulerSettings?.minSeatFilterMode ?? 'section';
+  const noteRules = buildCsvNoteRules(schedulerSettings);
 
   try {
     const activeEventQuery: Record<string, any> = { Skip_Scraping: false };
@@ -1288,22 +1302,38 @@ export async function* generateInventoryCsvStream(
     const dominatedEvents = await loadDominatedListingsEvents(eventMappingIds);
     let quarantinedCount = 0;
 
-    // The dominated-listings rule compares a listing against every better seat
-    // in its section, which can sit in a later chunk, so rows for an affected
-    // event are held back until that event has been read in full. Held per
-    // event, not in one pile: the walk below goes event by event, so each one
-    // is released as soon as the walk moves past it and the stream keeps
-    // producing bytes instead of going silent until the last chunk.
-    const dominatedDeferred = new EventRowBuffer<CsvRow>();
+    // Two rules need a whole event in hand before any of its rows can go out:
+    // dominated listings compares a listing against every better seat in its
+    // section, and section-mode min-seat totals a section over the listings
+    // that survive every other filter. Either can need rows from a later chunk,
+    // so rows for an affected event are held back until that event has been
+    // read in full. Held per event, not in one pile: the walk below goes event
+    // by event, so each one is released as soon as the walk moves past it and
+    // the stream keeps producing bytes instead of going silent until the last
+    // chunk.
+    const sectionMinSeat = minSeatFilter > 0 && minSeatFilterMode === 'section';
+    const holdsEvent = (eventId: string) => sectionMinSeat || dominatedEvents.has(eventId);
+    const eventDeferred = new EventRowBuffer<CsvRow>();
     let dominatedDropped = 0;
+    let sectionMinSeatDropped = 0;
 
     const flushDeferred = (rows: CsvRow[]): string | null => {
-      const result = applyDominatedListingsFilter(rows, dominatedEvents);
-      totalExcluded += result.dropped;
-      dominatedDropped += result.dropped;
-      if (result.kept.length === 0) return null;
-      totalRecords += result.kept.length;
-      return recordsToCsvChunk(result.kept) + '\n';
+      let kept = rows;
+      if (dominatedEvents.size > 0) {
+        const result = applyDominatedListingsFilter(kept, dominatedEvents);
+        kept = result.kept;
+        totalExcluded += result.dropped;
+        dominatedDropped += result.dropped;
+      }
+      if (sectionMinSeat) {
+        const result = applySectionMinSeatFilter(kept, minSeatFilter);
+        kept = result.kept;
+        totalExcluded += result.dropped;
+        sectionMinSeatDropped += result.dropped;
+      }
+      if (kept.length === 0) return null;
+      totalRecords += kept.length;
+      return recordsToCsvChunk(kept) + '\n';
     };
 
     const CHUNK_SIZE = 10000;
@@ -1312,7 +1342,7 @@ export async function* generateInventoryCsvStream(
       ...unionAllInventorySources(eventFilter),
       // Ordering by event only matters when something is being held back; the
       // plain _id order is left alone otherwise.
-      dominatedEvents.size > 0
+      dominatedEvents.size > 0 || sectionMinSeat
         ? { $sort: { mapping_id: 1 as const, _id: 1 as const } }
         : { $sort: { _id: 1 as const } },
       { $project: { _id: 1, mapping_id: 1 } },
@@ -1326,37 +1356,6 @@ export async function* generateInventoryCsvStream(
       yield { type: 'data', text: 'ERROR: No inventory data found.\n' };
       yield { type: 'done', error: 'No inventory data found.' };
       return;
-    }
-
-    // Pre-aggregate global section totals in one Mongo pass so the per-chunk
-    // min-seat filter sees the whole section instead of just the current chunk.
-    // This gives parity with generateInventoryCsv while keeping streaming alive.
-    const sectionTotalsMap = new Map<string, number>();
-    if (minSeatFilter > 0 && minSeatFilterMode === 'section') {
-      const aggStart = Date.now();
-      // CsvRow.event_id is populated from doc.mapping_id (see processBatch),
-      // so lookups are keyed `${mapping_id}|${section}`. Aggregate by the same
-      // field to keep parity with the non-stream path.
-      const totals = await ConsecutiveGroup.aggregate(
-        [
-          { $match: eventFilter },
-          // Section totals must span both scrapers, or the min-seat filter would
-          // judge an eVenue section on a partial count.
-          ...unionAllInventorySources(eventFilter),
-          {
-            $group: {
-              _id: { mappingId: '$mapping_id', section: '$inventory.section' },
-              total: { $sum: '$inventory.quantity' },
-            },
-          },
-        ] as PipelineStage[],
-        { allowDiskUse: true, maxTimeMS: 60000 }
-      );
-      for (const row of totals) {
-        const key = `${row._id.mappingId}|${row._id.section}`;
-        sectionTotalsMap.set(key, row.total);
-      }
-      console.log(`[CSV Stream] Pre-aggregated ${sectionTotalsMap.size} section totals in ${Date.now() - aggStart}ms`);
     }
 
     let totalRecords = 0;
@@ -1391,11 +1390,12 @@ export async function* generateInventoryCsvStream(
         }
 
         if (enrichedDocs.length > 0) {
-          const processedBatch = await processBatch(enrichedDocs);
+          const processedBatch = await processBatch(enrichedDocs, noteRules);
           const beforeBatchFilters = processedBatch.length;
-          // Single-pass filter: blocked states + exclusion rules + min-seat.
-          // Avoids walking the batch three times and the per-chunk DB query
-          // that the old applyExclusionRules() was doing.
+          // Single-pass filter: blocked states + exclusion rules + row-mode
+          // min-seat. Section-mode min-seat and dominated listings
+          // need the whole event, so those rows are held and judged in
+          // flushDeferred once the event has been read in full.
           const filtered: CsvRow[] = [];
           let deferredInBatch = 0;
           for (const r of processedBatch) {
@@ -1403,15 +1403,9 @@ export async function* generateInventoryCsvStream(
             if (!exclusionFilter(r)) continue;
             // Unproven drops are withheld until they have been on sale long enough
             if (!dropQuarantineFilter(r)) { quarantinedCount++; continue; }
-            if (minSeatFilter > 0) {
-              if (minSeatFilterMode === 'section') {
-                if ((sectionTotalsMap.get(`${r.event_id}|${r.section}`) ?? 0) <= minSeatFilter) continue;
-              } else if (r.quantity <= minSeatFilter) {
-                continue;
-              }
-            }
-            if (dominatedEvents.has(r.event_id)) {
-              dominatedDeferred.hold(r.event_id, r);
+            if (minSeatFilter > 0 && !sectionMinSeat && r.quantity <= minSeatFilter) continue;
+            if (holdsEvent(r.event_id)) {
+              eventDeferred.hold(r.event_id, r);
               deferredInBatch++;
               continue;
             }
@@ -1431,9 +1425,9 @@ export async function* generateInventoryCsvStream(
       // straddling this chunk's tail has now been read in full and can be
       // judged and released. Reading mapping_id off the id slice rather than
       // the fetched docs keeps this correct however Mongo orders the chunk.
-      if (dominatedDeferred.size > 0) {
+      if (eventDeferred.size > 0) {
         const boundaryEvent = chunkSlice[chunkSlice.length - 1]?.mapping_id;
-        for (const rows of dominatedDeferred.releaseCompleted(boundaryEvent)) {
+        for (const rows of eventDeferred.releaseCompleted(boundaryEvent)) {
           const text = flushDeferred(rows);
           if (text) yield { type: 'data', text };
         }
@@ -1444,12 +1438,15 @@ export async function* generateInventoryCsvStream(
     }
 
     // Whatever the last chunk was still holding.
-    for (const rows of dominatedDeferred.releaseAll()) {
+    for (const rows of eventDeferred.releaseAll()) {
       const text = flushDeferred(rows);
       if (text) yield { type: 'data', text };
     }
     if (dominatedEvents.size > 0) {
       console.log(`[CSV Stream] Dominated listings active on ${dominatedEvents.size} event(s): removed ${dominatedDropped} listings`);
+    }
+    if (sectionMinSeat) {
+      console.log(`[CSV Stream] Min seat filter [section] (<= ${minSeatFilter}): removed ${sectionMinSeatDropped} listings`);
     }
 
     const duration = Date.now() - startTime;
@@ -1666,6 +1663,8 @@ export async function updateSchedulerSettings(updates: {
   minSeatFilter?: number;
   minSeatFilterMode?: 'row' | 'section';
   dominatedListingsEnabled?: boolean;
+  csvNotesAdd?: string[];
+  csvNotesRemove?: string[];
 }) {
   await dbConnect();
   try {

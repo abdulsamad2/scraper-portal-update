@@ -10,6 +10,7 @@ import { createErrorLog } from '@/actions/errorLogActions';
 import { NextRequest, NextResponse } from 'next/server';
 import { requireFeatureFlag } from '@/lib/featureFlags';
 import { startCsvRun, getCsvRunSummary, CSV_RUN_SOURCE_LABELS, type CsvRunStats } from '@/lib/csvRunLock';
+import { normalizeNoteLists } from '@/lib/csvNotes';
 
 // Scheduler metrics for monitoring
 interface SchedulerMetrics {
@@ -327,6 +328,8 @@ interface SchedulerResponse {
     minSeatFilter: number;
     minSeatFilterMode: 'row' | 'section';
     dominatedListingsEnabled: boolean;
+    csvNotesAdd: string[];
+    csvNotesRemove: string[];
   };
   /** The run in progress (any worker, any source) and averages over recent runs. */
   csvRuns?: Awaited<ReturnType<typeof getCsvRunSummary>>;
@@ -372,6 +375,7 @@ export async function GET(request: Request) {
         minSeatFilter: settings.minSeatFilter ?? 0,
         minSeatFilterMode: settings.minSeatFilterMode ?? 'section',
         dominatedListingsEnabled: settings.dominatedListingsEnabled ?? false,
+        ...normalizeNoteLists(settings),
       },
       csvRuns: await getCsvRunSummary().catch(() => undefined),
     };
@@ -501,6 +505,8 @@ export async function POST(req: NextRequest) {
         minSeatFilter?: number;
         minSeatFilterMode?: 'row' | 'section';
         dominatedListingsEnabled?: boolean;
+        csvNotesAdd?: string[];
+        csvNotesRemove?: string[];
       } = {};
       if (intervalMinutes !== undefined) updates.scheduleRateMinutes = intervalMinutes;
       if (uploadToSync !== undefined) updates.uploadToSync = uploadToSync;
@@ -510,6 +516,10 @@ export async function POST(req: NextRequest) {
       if (typeof body.minSeatFilter === 'number') updates.minSeatFilter = Math.min(Math.max(body.minSeatFilter, 0), 100);
       if (body.minSeatFilterMode === 'row' || body.minSeatFilterMode === 'section') updates.minSeatFilterMode = body.minSeatFilterMode;
       if (typeof body.dominatedListingsEnabled === 'boolean') updates.dominatedListingsEnabled = body.dominatedListingsEnabled;
+      // Both lists are saved together so a note can't be left in both.
+      if (Array.isArray(body.csvNotesAdd) && Array.isArray(body.csvNotesRemove)) {
+        Object.assign(updates, normalizeNoteLists(body));
+      }
 
       await updateSchedulerSettings(updates);
 

@@ -2,9 +2,13 @@
 
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import moment from 'moment';
-import { Download, Upload, Settings, BarChart3, Clock, Trash2, AlertTriangle, Play, Square, RefreshCw, Eye, Zap, Shield, ChevronDown, CheckCircle2, XCircle, Timer, Layers } from 'lucide-react';
+import { Download, Upload, Settings, BarChart3, Clock, Trash2, AlertTriangle, Play, Square, RefreshCw, Eye, Zap, Shield, ChevronDown, CheckCircle2, XCircle, Timer, Layers, StickyNote, X } from 'lucide-react';
 import { deleteStaleInventory } from '../../../actions/seatActions';
 import CsvRunStats from './CsvRunStats';
+import {
+  parseNotes, includesNote, buildCsvNoteRules, applyCsvNoteRules, defaultInternalNotes,
+  DEFAULT_INTERNAL_NOTES, TEAM_INTERNAL_NOTES, MAX_CSV_NOTES, MAX_CSV_NOTE_LEN,
+} from '../../../lib/csvNotes';
 
 // Simple toast notification function
 const showMessage = (text: string, type: 'success' | 'error' | 'info' = 'info') => {
@@ -30,7 +34,99 @@ interface ExportSettings {
   minSeatFilter: number;
   minSeatFilterMode: 'row' | 'section';
   dominatedListingsEnabled: boolean;
+  csvNotesAdd: string[];
+  csvNotesRemove: string[];
 }
+
+const NOTE_LIST_KEY = { add: 'csvNotesAdd', remove: 'csvNotesRemove' } as const;
+type NoteRule = keyof typeof NOTE_LIST_KEY;
+const NOTE_RULE_LABEL: Record<NoteRule, string> = { add: 'Add', remove: 'Remove' };
+
+const noteRuleOf = (s: ExportSettings, note: string): NoteRule | null =>
+  (Object.keys(NOTE_LIST_KEY) as NoteRule[]).find(r => includesNote(s[NOTE_LIST_KEY[r]], note)) ?? null;
+
+/** Puts `notes` under `rule` (or no rule) — a note carries one rule at most, so it leaves the other list. */
+const withNoteRule = (s: ExportSettings, notes: string[], rule: NoteRule | null): ExportSettings => {
+  const next = { ...s };
+  for (const r of Object.keys(NOTE_LIST_KEY) as NoteRule[]) {
+    const key = NOTE_LIST_KEY[r];
+    next[key] = r === rule
+      ? [...s[key], ...notes.filter(n => !includesNote(s[key], n))].slice(0, MAX_CSV_NOTES)
+      : s[key].filter(n => !includesNote(notes, n));
+  }
+  return next;
+};
+
+const noteListsKey = (s: Pick<ExportSettings, 'csvNotesAdd' | 'csvNotesRemove'>) =>
+  JSON.stringify([s.csvNotesAdd, s.csvNotesRemove]);
+
+const NoteListEditor: React.FC<{
+  rule: NoteRule;
+  label: string;
+  hint: string;
+  notes: string[];
+  color: 'emerald' | 'slate';
+  ruleOf: (note: string) => NoteRule | null;
+  onAdd: (notes: string[]) => void;
+  onRemove: (note: string) => void;
+}> = ({ rule, label, hint, notes, color, ruleOf, onAdd, onRemove }) => {
+  const [draft, setDraft] = useState('');
+  const [notice, setNotice] = useState('');
+  const id = `csvNotes-${rule}`;
+  const full = notes.length >= MAX_CSV_NOTES;
+  const chip = {
+    emerald: 'bg-emerald-100 text-emerald-800 border-emerald-200',
+    slate: 'bg-slate-100 text-slate-700 border-slate-200',
+  }[color];
+  const commit = () => {
+    const next = parseNotes(draft).filter(n => !includesNote(notes, n));
+    setDraft('');
+    if (next.length === 0) return;
+    const room = MAX_CSV_NOTES - notes.length;
+    const moved = next.slice(0, room).filter(n => ruleOf(n) !== null);
+    setNotice([
+      moved.length > 0 ? `Moved ${moved.map(n => `${n} from ${NOTE_RULE_LABEL[ruleOf(n)!]}`).join(', ')}.` : '',
+      next.length > room ? `Limit is ${MAX_CSV_NOTES} notes; ${next.length - room} not added.` : '',
+    ].filter(Boolean).join(' '));
+    if (room > 0) onAdd(next.slice(0, room));
+  };
+  return (
+    <div>
+      <label htmlFor={id} className="block text-xs font-medium text-slate-600 mb-1">{label}</label>
+      <div className="flex gap-1.5">
+        <input id={id} value={draft} onChange={(e) => { setDraft(e.target.value); setNotice(''); }}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') { e.preventDefault(); commit(); }
+            else if (e.key === 'Backspace' && draft === '' && notes.length > 0) onRemove(notes[notes.length - 1]);
+          }}
+          // A typed note counts even if Add/Enter was never pressed, so Save Settings can't drop it.
+          onBlur={commit}
+          disabled={full} maxLength={MAX_CSV_NOTE_LEN * 4}
+          placeholder={full ? `Limit of ${MAX_CSV_NOTES} reached` : 'e.g. -vivid, then Enter'}
+          className="flex-1 min-w-0 px-3 py-1.5 border border-slate-200 rounded-lg text-sm font-mono bg-white focus:outline-none focus:ring-2 focus:ring-indigo-400 focus:border-transparent disabled:bg-slate-50" />
+        <button type="button" onClick={commit} disabled={full || !draft.trim()}
+          className="px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 disabled:opacity-50 disabled:cursor-not-allowed">
+          Add
+        </button>
+      </div>
+      {notes.length > 0 && (
+        <ul aria-label={`${label} list`} className="flex flex-wrap gap-1 mt-1.5">
+          {notes.map(n => (
+            <li key={n} className={`inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-mono font-semibold rounded border ${chip}`}>
+              <span className={color === 'slate' ? 'line-through' : undefined}>{n}</span>
+              <button type="button" aria-label={`Remove ${n} from ${label}`} onClick={() => onRemove(n)}
+                className="hover:opacity-70">
+                <X className="w-3 h-3" />
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {notice && <p role="status" className="text-[11px] text-sky-700 mt-1">{notice}</p>}
+      <p className="text-[11px] text-slate-400 mt-1">{hint}</p>
+    </div>
+  );
+};
 
 interface CsvStatus {
   lastUpload: string | null;
@@ -110,7 +206,11 @@ const ExportCsvPage: React.FC = () => {
     minSeatFilter: 0,
     minSeatFilterMode: 'section',
     dominatedListingsEnabled: false,
+    csvNotesAdd: [],
+    csvNotesRemove: [],
   });
+  // Note lists as last loaded/saved, to flag unsaved edits.
+  const [savedNoteLists, setSavedNoteLists] = useState(() => noteListsKey({ csvNotesAdd: [], csvNotesRemove: [] }));
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
   const [schedulerStatus, setSchedulerStatus] = useState<string>('Stopped');
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
@@ -255,7 +355,13 @@ const ExportCsvPage: React.FC = () => {
             minSeatFilter: dbSettings.minSeatFilter ?? 0,
             minSeatFilterMode: dbSettings.minSeatFilterMode ?? 'section',
             dominatedListingsEnabled: dbSettings.dominatedListingsEnabled ?? false,
+            csvNotesAdd: dbSettings.csvNotesAdd ?? [],
+            csvNotesRemove: dbSettings.csvNotesRemove ?? [],
           });
+          setSavedNoteLists(noteListsKey({
+            csvNotesAdd: dbSettings.csvNotesAdd ?? [],
+            csvNotesRemove: dbSettings.csvNotesRemove ?? [],
+          }));
           setSchedulerStatus(dbSettings.isRunning ? 'Running' : 'Stopped');
           setPerformanceMetrics({
             totalRuns: dbSettings.totalRuns,
@@ -660,10 +766,13 @@ const ExportCsvPage: React.FC = () => {
           minSeatFilter: settings.minSeatFilter,
           minSeatFilterMode: settings.minSeatFilterMode,
           dominatedListingsEnabled: settings.dominatedListingsEnabled,
+          csvNotesAdd: settings.csvNotesAdd,
+          csvNotesRemove: settings.csvNotesRemove,
         })
       });
       
       if (response.ok) {
+        setSavedNoteLists(noteListsKey(settings));
         showMessage('Settings saved successfully!', 'success');
       } else {
         showMessage('Failed to save settings', 'error');
@@ -970,6 +1079,64 @@ const ExportCsvPage: React.FC = () => {
                   per-seat price &mdash; anything a better seat matches or beats is dropped.
                   Applies to every event unless its exclusion rules say otherwise.
                 </p>
+              </div>
+
+              {/* Internal Notes */}
+              <div className="p-3 bg-sky-50/40 border border-sky-100 rounded-lg space-y-3">
+                <div className="flex items-center gap-1.5">
+                  <StickyNote className="w-3.5 h-3.5 text-sky-500" />
+                  <span className="text-xs font-semibold text-slate-700">Internal Notes</span>
+                </div>
+                <div>
+                  <p className="text-[11px] font-medium text-slate-500 mb-1">Default notes <span className="font-normal text-slate-400">&mdash; click to turn one off or back on</span></p>
+                  <div className="flex flex-wrap items-center gap-1">
+                    {[...DEFAULT_INTERNAL_NOTES, ...TEAM_INTERNAL_NOTES].map(n => {
+                      const removed = noteRuleOf(settings, n) === 'remove';
+                      const scope = (TEAM_INTERNAL_NOTES as readonly string[]).includes(n) ? 'MLB/NFL events' : 'every listing';
+                      return (
+                        <button type="button" key={n} aria-pressed={!removed}
+                          aria-label={`${n} on ${scope}: ${removed ? 'off' : 'on'}`}
+                          title={`${removed ? 'Off' : 'On'} for ${scope}. Click to turn ${removed ? 'on' : 'off'}.`}
+                          onClick={() => setSettings(prev => withNoteRule(prev, [n], removed ? null : 'remove'))}
+                          className={`px-2 py-0.5 text-[11px] font-mono font-semibold rounded border transition-colors ${
+                            removed ? 'bg-slate-100 text-slate-400 border-slate-200 line-through hover:bg-slate-200'
+                              : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                          }`}>
+                          {n}{scope === 'MLB/NFL events' && <span className="font-sans font-normal text-slate-400"> (MLB/NFL)</span>}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+                {(['add', 'remove'] as const).map(rule => (
+                  <NoteListEditor key={rule} rule={rule}
+                    label={{ add: 'Add notes', remove: 'Remove notes' }[rule]}
+                    color={({ add: 'emerald', remove: 'slate' } as const)[rule]}
+                    hint={{
+                      add: 'Appended to the internal notes of every exported listing. Separate several with spaces.',
+                      remove: 'Stripped from every listing\'s internal notes, including the defaults above.',
+                    }[rule]}
+                    notes={settings[NOTE_LIST_KEY[rule]]}
+                    ruleOf={(n) => noteRuleOf(settings, n)}
+                    onAdd={(notes) => setSettings(prev => withNoteRule(prev, notes, rule))}
+                    onRemove={(note) => setSettings(prev => withNoteRule(prev, [note], null))} />
+                ))}
+                {(() => {
+                  const rules = buildCsvNoteRules(settings);
+                  const show = (v: string) => v || <span className="text-amber-600">(blank)</span>;
+                  return (
+                    <div>
+                      <p className="text-[11px] font-medium text-slate-500 mb-1">Preview <span className="font-normal text-slate-400">(internal_notes column)</span></p>
+                      <ul className="text-[11px] font-mono text-slate-600 space-y-0.5">
+                        <li><span className="font-sans text-slate-400">Other events:</span> {show(applyCsvNoteRules(defaultInternalNotes(false), rules))}</li>
+                        <li><span className="font-sans text-slate-400">MLB/NFL events:</span> {show(applyCsvNoteRules(defaultInternalNotes(true), rules))}</li>
+                      </ul>
+                    </div>
+                  );
+                })()}
+                {noteListsKey(settings) !== savedNoteLists
+                  ? <p role="status" className="text-[11px] font-medium text-amber-600">Unsaved note changes &mdash; click Save Settings to apply them to the next export.</p>
+                  : <p className="text-[11px] text-sky-600/70">Saved. Applies to the next export.</p>}
               </div>
 
               {/* Low Seat Auto-Stop */}
