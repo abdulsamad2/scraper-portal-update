@@ -203,9 +203,9 @@ const DashboardLayout = ({ children }: { children: React.ReactNode }) => {
   ];
 
   return (
-    <div className="flex h-screen bg-gradient-to-br from-slate-50 to-slate-100">
+    <div className="flex h-dvh overflow-hidden bg-gradient-to-br from-slate-50 to-slate-100">
       {/* Sidebar */}
-      <aside className={`bg-white ${isCollapsed ? 'lg:w-16' : 'lg:w-64'} w-64 max-w-[90vw] min-h-screen shadow-xl transition-all duration-300 ease-in-out border-r border-slate-200 overflow-hidden ${
+      <aside className={`bg-white ${isCollapsed ? 'lg:w-16' : 'lg:w-64'} w-64 max-w-[90vw] h-dvh shadow-xl transition-all duration-300 ease-in-out border-r border-slate-200 overflow-hidden ${
         isSidebarOpen ? 'translate-x-0' : '-translate-x-full'
       } fixed lg:relative lg:translate-x-0 z-50 flex flex-col`}>
 
@@ -233,7 +233,7 @@ const DashboardLayout = ({ children }: { children: React.ReactNode }) => {
         </div>
 
         {/* Nav */}
-        <div className={`flex-1 overflow-y-auto ${isCollapsed ? 'lg:px-2' : 'px-3'} py-4 min-h-0`}>
+        <div className={`flex-1 overflow-y-auto overscroll-contain ${isCollapsed ? 'lg:px-2' : 'px-3'} py-4 min-h-0`}>
           <p className={`text-[10px] font-bold text-slate-400 uppercase tracking-widest px-2 mb-2 ${isCollapsed ? 'lg:hidden' : ''}`}>Menu</p>
           <nav className="space-y-0.5">
             {navItems.map((item) => {
@@ -320,7 +320,7 @@ const DashboardLayout = ({ children }: { children: React.ReactNode }) => {
       </button>
 
       {/* Main Content */}
-      <main className="flex-1 overflow-x-hidden overflow-y-auto main-content">
+      <main className="flex-1 min-h-0 overflow-x-hidden overflow-y-auto overscroll-contain main-content">
         <div className="p-6 lg:p-8 min-w-0">
           {children}
         </div>

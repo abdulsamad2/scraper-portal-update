@@ -8,6 +8,8 @@
 html, body {
   overflow-x: hidden;
   max-width: 100vw;
+  /* The dashboard scrolls inside its own panels; stop the page behind them bouncing and showing white */
+  overscroll-behavior: none;
 }
 
 /* Sidebar specific overflow prevention */
