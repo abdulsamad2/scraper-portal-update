@@ -30,6 +30,12 @@ const orderSchema = new mongoose.Schema(
     transfer_count: Number,
     pos_event_id: String,
     pos_inventory_id: String,
+    // Our listing's inventoryId: joins a sale to the listing it came from
+    custom_inventory_id: String,
+    markup_type: String,
+    markup_amount: Number,
+    // When Automatiq last changed this order (status, delivery, …)
+    sync_updated_at: Date,
     pos_invoice_id: String,
     from_csv: Boolean,
     last_seen_internal_notes: String,

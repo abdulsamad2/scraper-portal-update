@@ -25,6 +25,9 @@ const NEEDS_ACTION_STATUSES = new Set(['invoiced', 'pending', 'problem']);
  * rest, stamp confirmedAt the first time an order is confirmed, and mark an
  * order acknowledged once it has been handled elsewhere.
  */
+/** ['RESALE','FAN'] or "RESALE,FAN" → "RESALE,FAN". A list stored as-is fails the cast and the whole order is skipped. */
+export const tagsText = (v: unknown) => (Array.isArray(v) ? v.join(',') : v == null ? '' : String(v));
+
 export async function upsertApiOrders(apiOrders: any[]): Promise<{ incomingOrderIds: string[]; newOrderIds: string[] }> {
   const incomingOrderIds: string[] = apiOrders.map((o) => o.order_id);
   if (incomingOrderIds.length === 0) return { incomingOrderIds, newOrderIds: [] };
@@ -65,13 +68,18 @@ export async function upsertApiOrders(apiOrders: any[]): Promise<{ incomingOrder
       transfer_count: o.transfer_count ?? 0,
       pos_event_id: o.pos_event_id || '',
       pos_inventory_id: o.pos_inventory_id || '',
+      custom_inventory_id: o.custom_inventory_id != null ? String(o.custom_inventory_id) : '',
+      markup_type: o.markup_type || '',
+      markup_amount: o.markup_amount != null ? Number(o.markup_amount) : null,
+      sync_updated_at: o.updated_at ? new Date(o.updated_at) : null,
       pos_invoice_id: o.pos_invoice_id || '',
       from_csv: o.from_csv ?? false,
       last_seen_internal_notes: o.last_seen_internal_notes || '',
       public_notes: o.public_notes || '',
       reason: o.error_reason || o.reason || '',
       in_hand_date: o.in_hand_date ? new Date(o.in_hand_date) : null,
-      inventory_tags: o.inventory_tags || '',
+      // Automatiq names it last_seen_inventory_tags, and sends it as text or as a list
+      inventory_tags: tagsText(o.last_seen_inventory_tags ?? o.inventory_tags),
       customer_name: o.customer_name || '',
       customer_email: o.customer_email || '',
       customer_phone: o.customer_phone || '',
