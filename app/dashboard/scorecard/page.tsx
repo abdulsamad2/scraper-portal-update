@@ -8,7 +8,7 @@ import {
 import { loadScorecardData } from '@/lib/scorecardData';
 import FilterMenu from './FilterMenu';
 import {
-  scoreEvents, summarize, sortRows, byMarketplace, NEW_EVENT_DAYS, filterRows, inView, inAge, forMarket, byCategory, byQuantity, byTicketType, compareMarkets, stockChange, EXCLUDE_DAYS, AGES, periodOf, monthKey, totalsIn, monthly, VIEWS, SORTS,
+  scoreEvents, summarize, sortRows, byMarketplace, NEW_EVENT_DAYS, filterRows, inView, inAge, forMarket, byCategory, byQuantity, byTicketType, byLeadTime, compareMarkets, stockChange, EXCLUDE_DAYS, AGES, periodOf, monthKey, totalsIn, monthly, VIEWS, SORTS,
   type ScoreRow, type ScoreSort, type ScoreView, type ScoreStatus,
 } from '@/lib/scorecard';
 
@@ -140,6 +140,8 @@ async function Scorecard({ params }: { params: Params }) {
   const neverSold = sortRows(all.filter((r) => r.status === 'dead'), 'listedLongest').slice(0, 8);
   const newSelling = all.filter((r) => r.isNew && r.orders > 0);
   const stockOf = (r: ScoreRow) => { const s = data.stock.get(r.mappingId); return stockChange(s?.first, s?.last); };
+  const lead = byLeadTime(all, activeOrders.filter(inPeriod));
+  const leadMax = Math.max(1, ...lead.map((b) => Math.max(b.saleShare, b.listingShare)));
   const marketsCompared = compareMarkets(everyMarket.filter(inPeriod), new Map(data.events.map((e) => [String(e.mapping_id), e.eventType || 'Untyped'])));
   const share = (n: number) => (s.orders ? (n / s.orders) * 100 : 0);
   const deadShare = s.listings ? (s.listingsDead / s.listings) * 100 : 0;
@@ -498,6 +500,49 @@ async function Scorecard({ params }: { params: Params }) {
             )}
           </Card>
         </div>
+
+        {/* When sales happen, against where the inventory sits */}
+        <section aria-label="When sales happen" className="bg-white rounded-2xl ring-1 ring-slate-200 shadow-sm overflow-hidden">
+          <div className="px-4 sm:px-5 pt-4 pb-3 flex flex-wrap items-baseline justify-between gap-2">
+            <h2 className="text-sm font-semibold text-slate-900">When sales happen</h2>
+            <p className="text-xs text-slate-500">How long before the event buyers buy, next to where our listings sit today · {period.label}{market && ` · ${market}`}{category && ` · ${category}`}</p>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="min-w-full text-sm">
+              <caption className="sr-only">Sales by days before the event, against the share of listings on events that far away</caption>
+              <thead>
+                <tr className="text-left text-[11px] uppercase tracking-wide font-medium text-slate-500 bg-slate-50/70">
+                  <th scope="col" className="px-4 py-2">Time to event</th>
+                  <th scope="col" className="px-4 py-2 w-1/3">Share of sales vs share of listings</th>
+                  <th scope="col" className="px-4 py-2 text-right">Sales</th>
+                  <th scope="col" className="hidden sm:table-cell px-4 py-2 text-right whitespace-nowrap">Share of money</th>
+                  <th scope="col" className="hidden md:table-cell px-4 py-2 text-right whitespace-nowrap">Avg sale</th>
+                  <th scope="col" className="px-4 py-2 text-right whitespace-nowrap">Events now</th>
+                  <th scope="col" className="px-4 py-2 text-right whitespace-nowrap" title="Share of sales divided by share of listings. Above 1: sells more than its share of the inventory.">Pull</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {lead.map((b) => (
+                  <tr key={b.key} className="hover:bg-slate-50/70">
+                    <th scope="row" className="px-4 py-2.5 text-left font-medium text-slate-800 whitespace-nowrap">{b.label}</th>
+                    <td className="px-4 py-2.5">
+                      <div className="space-y-1" role="img" aria-label={`${pct(b.saleShare)} of sales, ${pct(b.listingShare)} of listings`}>
+                        <div className="flex items-center gap-2"><div className="h-2 rounded-full bg-emerald-500" style={{ width: `${(b.saleShare / leadMax) * 100}%`, minWidth: b.saleShare ? 2 : 0 }} /><span className="text-xs tabular-nums text-slate-700">{pct(b.saleShare)} sales</span></div>
+                        <div className="flex items-center gap-2"><div className="h-2 rounded-full bg-slate-300" style={{ width: `${(b.listingShare / leadMax) * 100}%`, minWidth: b.listingShare ? 2 : 0 }} /><span className="text-xs tabular-nums text-slate-500">{pct(b.listingShare)} listings</span></div>
+                      </div>
+                    </td>
+                    <td className="px-4 py-2.5 text-right tabular-nums text-slate-800">{num(b.sales)}</td>
+                    <td className="hidden sm:table-cell px-4 py-2.5 text-right tabular-nums text-slate-700">{pct(b.revenueShare)}</td>
+                    <td className="hidden md:table-cell px-4 py-2.5 text-right tabular-nums text-slate-700">{b.sales ? money(b.avgSale) : '—'}</td>
+                    <td className="px-4 py-2.5 text-right tabular-nums text-slate-700">{num(b.events)}</td>
+                    <td className={`px-4 py-2.5 text-right tabular-nums font-medium ${b.pull == null ? 'text-slate-400' : b.pull >= 1 ? 'text-emerald-700' : b.pull < 0.5 ? 'text-rose-700' : 'text-slate-700'}`}>{b.pull == null ? '—' : `${b.pull.toFixed(1)}×`}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <p className="px-4 sm:px-5 py-3 text-xs text-slate-500 border-t border-slate-100">Pull under 0.5× (red): inventory that mostly waits. Pick a market above to see its own buying window.</p>
+        </section>
 
         {/* By category */}
         <section aria-label="By category" className="bg-white rounded-2xl ring-1 ring-slate-200 shadow-sm overflow-hidden">

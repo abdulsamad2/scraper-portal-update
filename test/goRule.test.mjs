@@ -1,16 +1,36 @@
 // The GoTickets -gotick rule (lib/goRule). Run: npm test
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { matchGoRule, normalizeGoRule, describeGoRule, DEFAULT_GO_RULE } from '../lib/goRule.ts';
+import { matchGoRule, normalizeGoRule, describeGoRule, DEFAULT_GO_RULE, goHolds, goReleased, stockDrop, factsAt, backtestGoRule } from '../lib/goRule.ts';
 
-const ev = (o) => ({ id: 'x', name: 'x', category: 'NBA', daysActive: 30, daysOut: 40, daysSinceGoSale: null, daysSinceSale: null, goSales: 0, sales: 0, seats: 100, ...o });
+const ev = (o) => ({ id: 'x', name: 'x', category: 'NBA', daysActive: 30, daysOut: 40, daysSinceGoSale: null, daysSinceSale: null, goSales: 0, sales: 0, sales14d: 0, seats: 100, stockDrop1d: 0, stockDrop2d: 0, ...o });
 
-test('default rule: live 14+ days and no GoTickets sale in 14 days (never sold counts)', () => {
-  assert.equal(matchGoRule(DEFAULT_GO_RULE, ev({})), true);
-  assert.equal(matchGoRule(DEFAULT_GO_RULE, ev({ daysSinceGoSale: 20 })), true);
-  assert.equal(matchGoRule(DEFAULT_GO_RULE, ev({ daysSinceGoSale: 3 })), false);
-  assert.equal(matchGoRule(DEFAULT_GO_RULE, ev({ daysActive: 10 })), false);
-  assert.equal(matchGoRule(DEFAULT_GO_RULE, ev({ daysActive: null })), false, 'unknown start never matches');
+// The earlier default, kept as a fixture: held unless selling elsewhere or seats moving
+const QUIET = { match: 'all', conditions: [
+  { field: 'daysActive', op: 'gte', value: 14 }, { field: 'goSales', op: 'lte', value: 0 },
+  { field: 'sales14d', op: 'lte', value: 2 }, { field: 'stockDrop2d', op: 'lte', value: 10 },
+] };
+
+test('default rule: held only when far out, known for 14 days, and not selling', () => {
+  const far = (o) => ev({ daysOut: 90, ...o });
+  assert.equal(goHolds(DEFAULT_GO_RULE, far({})), true, 'far out and quiet');
+  assert.equal(goHolds(DEFAULT_GO_RULE, far({ daysOut: 74 })), false, 'inside 75 days: on GoTickets');
+  assert.equal(goHolds(DEFAULT_GO_RULE, far({ daysActive: 5 })), false, 'activated recently: we do not know yet');
+  assert.equal(goHolds(DEFAULT_GO_RULE, far({ daysActive: null })), false, 'unknown start: not held');
+  assert.equal(goHolds(DEFAULT_GO_RULE, far({ sales14d: 3 })), false, 'already selling: not removed');
+  assert.equal(goHolds(DEFAULT_GO_RULE, far({ goSales: 1 })), false, 'sold on GoTickets: not removed');
+  assert.equal(goHolds(DEFAULT_GO_RULE, far({ daysOut: null })), false, 'no event date: not held');
+});
+
+test('rule facts: sales elsewhere, GoTickets history and inventory movement', () => {
+  const r = normalizeGoRule(QUIET);
+  assert.equal(matchGoRule(r, ev({})), true, 'quiet everywhere');
+  assert.equal(matchGoRule(r, ev({ daysActive: 13 })), false);
+  assert.equal(matchGoRule(r, ev({ goSales: 1 })), false);
+  assert.equal(matchGoRule(r, ev({ sales14d: 3 })), false, 'selling elsewhere');
+  assert.equal(matchGoRule(r, ev({ stockDrop2d: 25 })), false, 'seats moving');
+  assert.equal(matchGoRule(r, ev({ stockDrop2d: null })), true, 'no snapshots: no sign of buyers');
+  assert.equal(matchGoRule(r, ev({ daysActive: null })), false, 'unknown start never matches');
 });
 
 test('AND / OR with one nested group', () => {
@@ -40,6 +60,57 @@ test('an empty rule or group matches nothing; bad input is dropped; missing rule
   ] });
   assert.deepEqual(r, { match: 'all', conditions: [
     { field: 'sales', op: 'lte', value: 0 }, { field: 'category', op: 'in', value: ['NBA'] }, { match: 'any', conditions: [] },
-  ] }, 'groups nest one level only');
+  ], releaseDays: 14, trialEvery: 14, trialDays: 3 }, 'groups nest one level only; release settings default in');
   assert.deepEqual(normalizeGoRule(undefined), DEFAULT_GO_RULE);
+});
+
+test('release: last N days before the event, and trial days, are never held', () => {
+  const r = normalizeGoRule({ ...QUIET, releaseDays: 14, trialEvery: 14, trialDays: 3 });
+  assert.equal(goHolds(r, ev({ daysOut: 40, daysActive: 30 })), true);
+  assert.equal(goReleased(r, ev({ daysOut: 13 })), 'near-event');
+  assert.equal(goHolds(r, ev({ daysOut: 13 })), false);
+  assert.equal(goHolds(r, ev({ daysOut: 14 })), true, 'day 14 out is still held');
+  // 14-day cycle, 3 trial days: days live 11-13, 25-27, 39-41 ...
+  assert.equal(goReleased(r, ev({ daysActive: 25 })), 'trial');
+  assert.equal(goReleased(r, ev({ daysActive: 27 })), 'trial');
+  assert.equal(goReleased(r, ev({ daysActive: 28 })), null);
+  const off = normalizeGoRule({ ...QUIET, releaseDays: 0, trialEvery: 0 });
+  assert.equal(goHolds(off, ev({ daysOut: 1, daysActive: 25 })), true);
+  assert.equal(normalizeGoRule({ ...QUIET, trialEvery: 5, trialDays: 9 }).trialDays, 4, 'a trial never fills the cycle');
+});
+
+test('stockDrop: % of seats gone against the snapshot N days earlier', () => {
+  const stock = { '2026-11-18': 200, '2026-11-19': 100, '2026-11-20': 80 };
+  assert.equal(stockDrop(stock, '2026-11-20', 1), 20);
+  assert.equal(stockDrop(stock, '2026-11-20', 2), 60);
+  assert.equal(stockDrop(stock, '2026-11-21', 1), 20, 'today not taken yet: latest snapshot');
+  assert.equal(stockDrop(stock, '2026-11-18', 1), null, 'no earlier snapshot');
+  assert.equal(stockDrop({ '2026-11-19': 100, '2026-11-20': 120 }, '2026-11-20', 1), -20, 'grew');
+});
+
+test('factsAt and backtest: replay the rule at each past GoTickets sale', () => {
+  const D = 86_400_000, t0 = Date.UTC(2026, 9, 1);
+  const h = {
+    fact: ev({}), start: t0, eventAt: t0 + 60 * D, stock: {},
+    sales: [
+      { go: true, at: t0 + 5 * D, total: 100 },   // live 5 days: not held
+      { go: false, at: t0 + 10 * D, total: 50 },
+      { go: true, at: t0 + 30 * D, total: 200 },  // live 30, 25 days since go sale, 30 days out: held unless stock moves
+    ],
+  };
+  const f = factsAt(h, t0 + 30 * D);
+  assert.equal(f.daysActive, 30); assert.equal(f.daysOut, 30); assert.equal(f.daysSinceGoSale, 25); assert.equal(f.daysSinceSale, 20);
+  assert.equal(f.goSales, 1); assert.equal(f.sales, 2); assert.equal(f.stockDrop2d, null);
+  const rule = normalizeGoRule({ match: 'all', conditions: [{ field: 'daysActive', op: 'gte', value: 14 }, { field: 'daysSinceGoSale', op: 'gte', value: 14 }], releaseDays: 14, trialEvery: 0 });
+  assert.deepEqual(backtestGoRule([h], t0, (_, x) => goHolds(rule, x)), { sales: 2, blocked: 1, revenue: 300, blockedRevenue: 200 });
+  const near = normalizeGoRule({ ...rule, releaseDays: 31 });
+  assert.equal(backtestGoRule([h], t0, (_, x) => goHolds(near, x)).blocked, 0, 'released 31 days out');
+  // no snapshots: inventory counts as not moving, so a stock condition still holds
+  const stock = normalizeGoRule({ ...rule, conditions: [...rule.conditions, { field: 'stockDrop2d', op: 'lte', value: 10 }] });
+  assert.equal(backtestGoRule([h], t0, (_, x) => goHolds(stock, x)).blocked, 1);
+  assert.equal(f.sales14d, 0, 'the sale 20 days earlier is outside the 14-day window');
+  assert.equal(factsAt(h, t0 + 12 * D).sales14d, 2);
+  // the default: both GoTickets sales were made inside 75 days of the event
+  assert.equal(backtestGoRule([h], t0, (_, x) => goHolds(DEFAULT_GO_RULE, x)).blocked, 0);
+  assert.equal(factsAt(h, t0 + 30 * D).stockDrop2d, null, 'live facts keep unknown as unknown');
 });

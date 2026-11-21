@@ -52,7 +52,7 @@ export default function EventCsvNotes({ eventId }: { eventId: string }) {
       note: GO_NOTE,
       why: !info.go.switchOn ? 'Off on Export CSV'
         : info.go.fact
-          ? `${info.go.quiet ? 'Matches' : 'Doesn’t match'} the GoTickets rule (live ${info.go.fact.daysActive ?? '?'}d, ${info.go.fact.daysSinceGoSale == null ? 'never sold on GoTickets' : `last GoTickets sale ${info.go.fact.daysSinceGoSale}d ago`})`
+          ? `${info.go.quiet ? 'Matches' : info.go.released === 'near-event' ? 'Close to the event, so on GoTickets:' : info.go.released === 'trial' ? 'On a GoTickets trial today:' : 'Doesn’t match'} the GoTickets rule (live ${info.go.fact.daysActive ?? '?'}d, ${info.go.fact.daysSinceGoSale == null ? 'never sold on GoTickets' : `last GoTickets sale ${info.go.fact.daysSinceGoSale}d ago`}${info.go.fact.stockDrop2d != null ? `, inventory ${info.go.fact.stockDrop2d >= 0 ? 'down' : 'up'} ${Math.abs(info.go.fact.stockDrop2d)}% in 2 days` : ''})`
           : 'Doesn’t match the GoTickets rule',
       applies: goApplies && !globalRemoved(GO_NOTE),
     },

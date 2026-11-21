@@ -246,3 +246,17 @@ test('stock change between daily snapshots: down, flat or up, and needs two days
   assert.equal(stockChange({ date: '2026-11-21', seats: 100 }, { date: '2026-11-22', seats: 97 }).trend, 'flat');
   assert.equal(stockChange({ date: '2026-11-21', seats: 100 }, { date: '2026-11-22', seats: 120 }).trend, 'up');
 });
+
+test('byLeadTime: sales by days before the event, against where today\'s listings sit', async () => {
+  const { byLeadTime } = await import('../lib/scorecard.ts');
+  const sale = (daysBefore, total, status = 'delivered') => ({ status, total, order_date: new Date(Date.UTC(2026, 10, 30 - daysBefore)), occurs_at: new Date(Date.UTC(2026, 10, 30)) });
+  const rows = [{ daysOut: 2, listings: 100 }, { daysOut: 100, listings: 300 }, { daysOut: -1, listings: 50 }, { daysOut: null, listings: 50 }];
+  const out = byLeadTime(rows, [sale(1, 100), sale(2, 300), sale(1, 999, 'rejected'), sale(95, 600), { status: 'delivered', total: 5 }]);
+  const near = out.find((b) => b.key === '0-3'), far = out.find((b) => b.key === '90+');
+  assert.equal(near.sales, 2, 'the rejected sale and the one without dates are left out');
+  assert.equal(Math.round(near.saleShare), 67); assert.equal(near.revenueShare, 40); assert.equal(near.avgSale, 200);
+  assert.equal(near.events, 1); assert.equal(near.listingShare, 25, 'passed and undated events are not inventory');
+  assert.equal(far.listingShare, 75); assert.equal(far.sales, 1);
+  assert.ok(near.pull > 2.6 && near.pull < 2.7, 'two thirds of sales from a quarter of the listings');
+  assert.equal(out.find((b) => b.key === '7-14').pull, null, 'no listings there: nothing to compare');
+});

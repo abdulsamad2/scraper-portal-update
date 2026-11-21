@@ -1,6 +1,6 @@
 import mongoose from 'mongoose';
 import dbConnect from '@/lib/dbConnect';
-import type { GoFacts } from '@/lib/goRule';
+import { factsAt, type GoFacts, type GoHistory } from '@/lib/goRule';
 import { hasGoNote } from '@/lib/csvNotes';
 import { Event } from '@/models/eventModel';
 import { Order } from '@/models/orderModel';
@@ -187,7 +187,9 @@ export async function loadEventSections(mappingId: string): Promise<Array<{ sect
 
 /** goHeld: the event went out with GO_NOTE (kept off GoTickets); undefined for exports saved before this was recorded. */
 export interface ExportCounts { at: number | null; byEvent: Map<string, { rows: number; seats: number; goHeld?: boolean }> }
-export interface GoFactsData { at: number; facts: GoFacts[]; lastExport: ExportCounts }
+export interface GoFactsData { at: number; facts: GoFacts[]; history: GoHistory[]; lastExport: ExportCounts }
+/** How far back the GoTickets past-sales check replays. */
+export const GO_BACKTEST_DAYS = 90;
 const GO_CACHE_MS = 10 * 60_000;
 const DAY_MS = 86_400_000;
 const goCache = globalThis as unknown as { __goFacts?: GoFactsData };
@@ -232,48 +234,46 @@ export async function loadGoFacts(): Promise<GoFactsData> {
     { mapping_id: 1, Event_Name: 1, eventType: 1, Event_DateTime: 1, createdAt: 1, scrapingStartedAt: 1, _id: 0 }).lean() as unknown as
     Array<{ mapping_id: string; Event_Name?: string; eventType?: string; Event_DateTime?: Date; createdAt?: Date; scrapingStartedAt?: Date | null }>;
   const ids = events.map((e) => String(e.mapping_id));
-  const unknown = events.filter((e) => !e.scrapingStartedAt).map((e) => String(e.mapping_id));
-  const [orders, firstRows, lastExport] = await Promise.all([
-    Order.find({ pos_event_id: { $in: ids }, status: { $nin: ['rejected'] } }, { pos_event_id: 1, marketplace: 1, order_date: 1, _id: 0 }).lean() as unknown as
-      Promise<Array<{ pos_event_id: string; marketplace?: string; order_date?: Date }>>,
-    unknown.length
-      ? ConsecutiveGroup.aggregate([{ $match: { mapping_id: { $in: unknown } } }, { $group: { _id: '$mapping_id', first: { $min: '$createdAt' } } }]).allowDiskUse(true)
-      : Promise.resolve([]),
+  const [orders, lastExport, snapshots] = await Promise.all([
+    Order.find({ pos_event_id: { $in: ids }, status: { $nin: ['rejected'] } }, { pos_event_id: 1, marketplace: 1, order_date: 1, total: 1, _id: 0 }).lean() as unknown as
+      Promise<Array<{ pos_event_id: string; marketplace?: string; order_date?: Date; total?: number }>>,
     loadExportCounts(),
+    // Daily Ticketmaster seat counts, as far back as the past-sales check looks
+    mongoose.connection.db!.collection('inventory_snapshots').find(
+      { mapping_id: { $in: ids }, date: { $gte: new Date(Date.now() - (GO_BACKTEST_DAYS + 3) * DAY_MS).toISOString().slice(0, 10) } },
+      { projection: { mapping_id: 1, date: 1, seats: 1, _id: 0 } },
+    ).toArray() as unknown as Promise<Array<{ mapping_id: string; date: string; seats: number }>>,
   ]);
-  const first = new Map((firstRows as Array<{ _id: string; first?: Date }>).map((r) => [String(r._id), r.first ? new Date(r.first).getTime() : 0]));
-  const byEvent = new Map<string, Array<{ go: boolean; at: number }>>();
+  const byEvent = new Map<string, GoHistory['sales']>();
   for (const o of orders) {
     const at = o.order_date ? new Date(o.order_date).getTime() : NaN;
     if (!Number.isFinite(at)) continue;
     const k = String(o.pos_event_id);
-    (byEvent.get(k) ?? byEvent.set(k, []).get(k)!).push({ go: o.marketplace === GO_MARKET, at });
+    (byEvent.get(k) ?? byEvent.set(k, []).get(k)!).push({ go: o.marketplace === GO_MARKET, at, total: o.total ?? 0 });
   }
+  const stockBy = new Map<string, Record<string, number>>();
+  for (const s of snapshots) (stockBy.get(String(s.mapping_id)) ?? stockBy.set(String(s.mapping_id), {}).get(String(s.mapping_id))!)[s.date] = s.seats;
   const now = Date.now();
-  const days = (ms: number) => Math.floor(ms / DAY_MS);
-  const facts: GoFacts[] = events.map((e) => {
+  const history: GoHistory[] = events.map((e) => {
     const id = String(e.mapping_id);
-    const start = e.scrapingStartedAt
-      ? new Date(e.scrapingStartedAt).getTime()
-      : Math.max(e.createdAt ? new Date(e.createdAt).getTime() : 0, first.get(id) ?? 0) || null;
-    const sold = byEvent.get(id) ?? [];
-    const lastGo = Math.max(-Infinity, ...sold.filter((o) => o.go).map((o) => o.at));
-    const lastAny = Math.max(-Infinity, ...sold.map((o) => o.at));
-    const since = sold.filter((o) => start != null && o.at >= start);
-    return {
-      id,
-      name: e.Event_Name ?? '',
-      category: e.eventType || 'Other',
-      daysActive: start != null ? days(now - start) : null,
-      daysOut: e.Event_DateTime ? days(new Date(e.Event_DateTime).getTime() - now) : null,
-      daysSinceGoSale: Number.isFinite(lastGo) ? days(now - lastGo) : null,
-      daysSinceSale: Number.isFinite(lastAny) ? days(now - lastAny) : null,
-      goSales: since.filter((o) => o.go).length,
-      sales: since.length,
-      seats: lastExport.byEvent.get(id)?.seats ?? 0,
+    // As on the scorecard. Not the oldest listing row: rows are rebuilt on every
+    // restart or markup change, which reset "days active" and "sales since activated".
+    const started = e.scrapingStartedAt ?? e.createdAt;
+    const start = started ? new Date(started).getTime() : null;
+    const h: GoHistory = {
+      fact: {
+        id, name: e.Event_Name ?? '', category: e.eventType || 'Other', seats: lastExport.byEvent.get(id)?.seats ?? 0,
+        daysActive: null, daysOut: null, daysSinceGoSale: null, daysSinceSale: null, goSales: 0, sales: 0, sales14d: 0, stockDrop1d: null, stockDrop2d: null,
+      },
+      start,
+      eventAt: e.Event_DateTime ? new Date(e.Event_DateTime).getTime() : null,
+      sales: byEvent.get(id) ?? [],
+      stock: stockBy.get(id) ?? {},
     };
+    h.fact = factsAt(h, now); // the same arithmetic the past-sales check replays
+    return h;
   });
-  const fresh: GoFactsData = { at: Date.now(), facts, lastExport };
+  const fresh: GoFactsData = { at: Date.now(), facts: history.map((h) => h.fact), history, lastExport };
   goCache.__goFacts = fresh;
   return fresh;
 }

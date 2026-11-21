@@ -567,3 +567,52 @@ export function stockChange(first?: StockPoint | null, last?: StockPoint | null)
 
 /** GoTickets as Automatiq names it on orders. */
 export const GO_MARKET = 'go_tickets';
+
+/* ─────────────────────────── when sales happen ──────────────────────────── */
+
+export const LEAD_BANDS = [
+  { key: '0-3', label: 'Under 3 days', min: 0, max: 3 },
+  { key: '3-7', label: '3–7 days', min: 3, max: 7 },
+  { key: '7-14', label: '1–2 weeks', min: 7, max: 14 },
+  { key: '14-30', label: '2–4 weeks', min: 14, max: 30 },
+  { key: '30-60', label: '1–2 months', min: 30, max: 60 },
+  { key: '60-90', label: '2–3 months', min: 60, max: 90 },
+  { key: '90+', label: '3+ months', min: 90, max: Infinity },
+] as const;
+
+export interface LeadBand {
+  key: string; label: string;
+  /** Sales placed this long before their event, and their share of sales and of money (0-100). */
+  sales: number; saleShare: number; revenueShare: number; avgSale: number;
+  /** Events this far from their date today, and their share of our listings (0-100). */
+  events: number; listingShare: number;
+  /** saleShare / listingShare: above 1, this window sells more than its share of the inventory. */
+  pull: number | null;
+}
+
+/**
+ * When buyers buy, next to where our inventory sits: sales by how long before
+ * the event they were placed, against today's listings by how far off their
+ * event is. Most sales come close to the date; far-out listings mostly wait.
+ */
+export function byLeadTime(rows: Pick<ScoreRow, 'daysOut' | 'listings'>[], orders: ScoreOrder[]): LeadBand[] {
+  const good = orders.filter((o) => !isFailed(o.status) && o.occurs_at && o.order_date)
+    .map((o) => ({ days: (new Date(o.occurs_at!).getTime() - new Date(o.order_date!).getTime()) / DAY, total: o.total ?? 0 }))
+    .filter((o) => o.days >= 0);
+  const money = good.reduce((n, o) => n + o.total, 0);
+  const listings = rows.reduce((n, r) => n + (r.daysOut != null && r.daysOut >= 0 ? r.listings : 0), 0);
+  return LEAD_BANDS.map((b) => {
+    const sold = good.filter((o) => o.days >= b.min && o.days < b.max);
+    const revenue = sold.reduce((n, o) => n + o.total, 0);
+    const here = rows.filter((r) => r.daysOut != null && r.daysOut >= b.min && r.daysOut < b.max);
+    const saleShare = good.length ? (sold.length / good.length) * 100 : 0;
+    const listingShare = listings ? (here.reduce((n, r) => n + r.listings, 0) / listings) * 100 : 0;
+    return {
+      key: b.key, label: b.label, sales: sold.length, saleShare,
+      revenueShare: money ? (revenue / money) * 100 : 0,
+      avgSale: sold.length ? revenue / sold.length : 0,
+      events: here.length, listingShare,
+      pull: listingShare > 0 ? saleShare / listingShare : null,
+    };
+  });
+}

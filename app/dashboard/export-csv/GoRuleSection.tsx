@@ -5,7 +5,7 @@ import moment from 'moment';
 import { Plus, Trash2, RotateCcw, ChevronDown, Loader2 } from 'lucide-react';
 import { previewGoRule } from '../../../actions/csvActions';
 import {
-  GO_FIELDS, GO_FIELD_KEYS, DEFAULT_GO_RULE, describeGoRule, isGroup,
+  GO_FIELDS, GO_FIELD_KEYS, DEFAULT_GO_RULE, GO_RELEASE_DEFAULTS, describeGoRule, describeGoRelease, isGroup,
   type GoGroup, type GoCondition, type GoField, type GoMatch,
 } from '../../../lib/goRule';
 import { GO_NOTE } from '../../../lib/csvNotes';
@@ -126,8 +126,10 @@ export default function GoRuleSection({ enabled, onToggle, rule, onChange, Switc
           </button>
         </div>
 
+        <Release rule={rule} onChange={onChange} />
+
         <p className="text-sm rounded-xl bg-indigo-50 text-indigo-900 px-3.5 py-2.5 ring-1 ring-indigo-100" aria-live="polite">
-          <span className="font-semibold">Rule:</span> {describeGoRule(rule)}
+          <span className="font-semibold">Rule:</span> {describeGoRule(rule)}. {describeGoRelease(rule)}
         </p>
         </div>
       </div>
@@ -190,7 +192,50 @@ function Impact({ preview, failed, loading, enabled }: { preview: Preview | null
           <p className="mt-2 text-xs text-slate-500">From the last export, {moment(preview.lastExportAt).fromNow()}.</p>
         </>
       )}
+      <p className="mt-3 text-xs text-slate-600">
+        <b className="tabular-nums text-slate-800">{preview.matched.toLocaleString()}</b> of {preview.active.toLocaleString()} active events kept off GoTickets by this rule.
+      </p>
+      <PastCheck check={preview.pastCheck} />
     </section>
+  );
+}
+
+/** The rule replayed over past GoTickets sales: what it would have cost. */
+function PastCheck({ check }: { check: Preview['pastCheck'] }) {
+  const bad = check.blocked > 0;
+  return (
+    <p className={`mt-3 text-sm rounded-xl px-3.5 py-2.5 ring-1 ${bad ? 'bg-amber-50 text-amber-900 ring-amber-200' : 'bg-emerald-50 text-emerald-900 ring-emerald-200'}`}>
+      <span className="font-semibold">Past sales check:</span>{' '}
+      {check.sales === 0
+        ? `no GoTickets sales on today's events in the last ${check.days} days to check against.`
+        : bad
+          ? <>this rule would have blocked at least <b className="tabular-nums">{check.blocked}</b> of {check.sales} GoTickets sales (<b className="tabular-nums">${check.blockedRevenue.toLocaleString()}</b> of ${check.revenue.toLocaleString()}) on today&rsquo;s events in the last {check.days} days.</>
+          : `none of the ${check.sales} GoTickets sales on today's events in the last ${check.days} days would have been blocked.`}
+      <span className="block text-xs opacity-80 mt-0.5">Days with no inventory snapshot count as inventory not moving.</span>
+    </p>
+  );
+}
+
+/** When a held event goes to GoTickets anyway: close to the event, and on trial days. */
+function Release({ rule, onChange }: { rule: GoGroup; onChange: (r: GoGroup) => void }) {
+  const num = 'h-8 w-16 rounded-lg ring-1 ring-slate-300 bg-white text-sm px-2 tabular-nums focus:outline-none focus:ring-2 focus:ring-indigo-500';
+  const set = (k: 'releaseDays' | 'trialEvery' | 'trialDays') => (e: React.ChangeEvent<HTMLInputElement>) =>
+    onChange({ ...rule, [k]: Math.max(0, parseInt(e.target.value) || 0) });
+  const v = (k: 'releaseDays' | 'trialEvery' | 'trialDays') => rule[k] ?? GO_RELEASE_DEFAULTS[k];
+  return (
+    <fieldset className="rounded-xl bg-emerald-50/50 ring-1 ring-emerald-100 px-3.5 py-3 space-y-2 text-sm text-slate-800">
+      <legend className="sr-only">When held events still go to GoTickets</legend>
+      <p className="text-xs font-semibold text-emerald-800 uppercase tracking-wide">Still send to GoTickets</p>
+      <label className="flex flex-wrap items-center gap-2">
+        In the last <input type="number" min={0} className={num} value={v('releaseDays')} onChange={set('releaseDays')} aria-label="Days before the event" /> days before the event
+        <span className="text-xs text-slate-500">(most GoTickets sales happen then; 0 = off)</span>
+      </label>
+      <label className="flex flex-wrap items-center gap-2">
+        For <input type="number" min={0} className={num} value={v('trialDays')} onChange={set('trialDays')} aria-label="Trial days" /> days
+        in every <input type="number" min={0} className={num} value={v('trialEvery')} onChange={set('trialEvery')} aria-label="Trial cycle days" /> days live, as a trial
+        <span className="text-xs text-slate-500">(a sale there takes it off the hold list; 0 = off)</span>
+      </label>
+    </fieldset>
   );
 }
 

@@ -56,8 +56,8 @@ import {
   type DominatedEventOverride,
 } from '@/lib/dominatedListings';
 import { calculateSplitConfiguration } from '@/lib/csvSplits';
-import { loadGoFacts, saveExportCounts, loadExportCounts } from '@/lib/scorecardData';
-import { normalizeGoRule, matchGoRule, type GoGroup } from '@/lib/goRule';
+import { loadGoFacts, saveExportCounts, loadExportCounts, GO_BACKTEST_DAYS } from '@/lib/scorecardData';
+import { normalizeGoRule, matchGoRule, goHolds, goReleased, backtestGoRule, type GoGroup } from '@/lib/goRule';
 import { buildCsvNoteRules, eventInternalNotes, normalizeNoteLists, includesNote, hasGoNote, GO_NOTE, type CsvNoteRules } from '@/lib/csvNotes';
 import { changedEvents, dropStaleRows, type VersionMap } from '@/lib/inventoryRecheck';
 
@@ -1087,7 +1087,7 @@ async function withEventNotes(rules: CsvNoteRules, settings: { goQuietNote?: boo
     try {
       const rule = normalizeGoRule(settings.goRule);
       const { facts } = await loadGoFacts();
-      out.goQuiet = new Set(facts.filter(f => matchGoRule(rule, f)).map(f => f.id));
+      out.goQuiet = new Set(facts.filter(f => goHolds(rule, f)).map(f => f.id));
       console.log(`[CSV] -gotick rule matches ${out.goQuiet.size} events`);
     } catch (e) {
       console.error('[CSV] GoTickets-quiet events unavailable, exporting without -gotick:', e);
@@ -1787,7 +1787,7 @@ export async function getTeamNoteMatches(): Promise<{ active: number; matched: n
 export async function previewGoRule(rawRule: unknown) {
   const rule: GoGroup = normalizeGoRule(rawRule);
   // Facts are cached; the last export's counts are one small document, read fresh
-  const [{ facts }, lastExport, settings, overrides] = await Promise.all([
+  const [{ facts, history }, lastExport, settings, overrides] = await Promise.all([
     loadGoFacts(),
     loadExportCounts(),
     SchedulerSettings.findOne({}, { csvNotesAdd: 1, csvNotesRemove: 1, goQuietNote: 1, goRule: 1 }).lean() as Promise<{ csvNotesAdd?: string[]; csvNotesRemove?: string[]; goQuietNote?: boolean; goRule?: unknown } | null>,
@@ -1796,13 +1796,14 @@ export async function previewGoRule(rawRule: unknown) {
   ]);
   const page = buildCsvNoteRules(settings);
   const own = new Map(overrides.filter(e => e.mapping_id).map(e => [String(e.mapping_id), buildCsvNoteRules(e)]));
-  const matched = facts.filter(f => matchGoRule(rule, f));
+  // Held: matches and is not released (near the event / trial) right now
+  const matched = facts.filter(f => goHolds(rule, f));
   const matchedIds = new Set(matched.map(f => f.id));
   // The exact notes the export would write, so page-wide and per-event lists are honoured
   const getsGo = (id: string) => hasGoNote(eventInternalNotes(false, matchedIds.has(id), page, own.get(id)));
   // The saved switch and rule: what the export applies today
   const savedRule = normalizeGoRule(settings?.goRule);
-  const savedIds = new Set(settings?.goQuietNote ? facts.filter(f => matchGoRule(savedRule, f)).map(f => f.id) : []);
+  const savedIds = new Set(settings?.goQuietNote ? facts.filter(f => goHolds(savedRule, f)).map(f => f.id) : []);
   const savedGetsGo = (id: string) => hasGoNote(eventInternalNotes(false, savedIds.has(id), page, own.get(id)));
   const held = { events: 0, rows: 0, seats: 0 }, sent = { events: 0, rows: 0, seats: 0 };
   // On GoTickets now: by the -gotick the last export really carried, or, for an
@@ -1822,6 +1823,9 @@ export async function previewGoRule(rawRule: unknown) {
     byCategory: [...byCategory].sort((a, b) => b[1] - a[1]),
     lastExportAt: lastExport.at,
     held, sent, actualSent,
+    // GoTickets sales on today's events this rule would have kept from happening
+    pastCheck: { days: GO_BACKTEST_DAYS, ...backtestGoRule(history, Date.now() - GO_BACKTEST_DAYS * 86_400_000,
+      (h, f) => hasGoNote(eventInternalNotes(false, goHolds(rule, f), page, own.get(h.fact.id)))) },
     forcedAlways: [...own.values()].filter(r => includesNote(r.add, GO_NOTE)).length,
     forcedNever: [...own.values()].filter(r => r.remove.has(GO_NOTE)).length,
     // Most seats held back first
@@ -1840,7 +1844,10 @@ export async function getEventCsvNotes(eventId: string) {
   const lower = (ev.Event_Name ?? '').toLowerCase();
   const team = [...MLB_TEAMS, ...NFL_TEAMS].find(t => lower.includes(t.toLowerCase())) ?? null;
   const fact = await loadGoFacts().then(d => d.facts.find(f => f.id === String(ev.mapping_id)) ?? null).catch(() => null);
-  const quiet = fact && matchGoRule(normalizeGoRule(settings?.goRule), fact) ? fact : null;
+  const savedRule = normalizeGoRule(settings?.goRule);
+  const quiet = fact && goHolds(savedRule, fact) ? fact : null;
+  // Only worth saying when the rule matches but lets the event through anyway
+  const released = fact && matchGoRule(savedRule, fact) ? goReleased(savedRule, fact) : null;
   const goSwitch = !!settings?.goQuietNote;
   const own = normalizeNoteLists(ev);
   const global = buildCsvNoteRules(settings);
@@ -1848,7 +1855,7 @@ export async function getEventCsvNotes(eventId: string) {
     own,
     global: normalizeNoteLists(settings),
     team,
-    go: { switchOn: goSwitch, quiet: !!quiet, fact },
+    go: { switchOn: goSwitch, quiet: !!quiet, fact, released },
     // Without this event's lists, then with them
     withoutOwn: eventInternalNotes(!!team, goSwitch && !!quiet, global),
     result: eventInternalNotes(!!team, goSwitch && !!quiet, global, buildCsvNoteRules(own)),
