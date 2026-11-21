@@ -6,6 +6,7 @@ import {
   TrendingUp, XCircle, CircleSlash, Tag, Activity, Store, Sparkles, X, CalendarClock, LayoutGrid,
 } from 'lucide-react';
 import { loadScorecardData } from '@/lib/scorecardData';
+import { marketListing } from '@/lib/listingStatus';
 import FilterMenu from './FilterMenu';
 import {
   scoreEvents, summarize, sortRows, byMarketplace, NEW_EVENT_DAYS, filterRows, inView, inAge, forMarket, byCategory, byQuantity, byTicketType, byLeadTime, compareMarkets, stockChange, EXCLUDE_DAYS, AGES, periodOf, monthKey, totalsIn, monthly, VIEWS, SORTS,
@@ -140,6 +141,7 @@ async function Scorecard({ params }: { params: Params }) {
   const neverSold = sortRows(all.filter((r) => r.status === 'dead'), 'listedLongest').slice(0, 8);
   const newSelling = all.filter((r) => r.isNew && r.orders > 0);
   const stockOf = (r: ScoreRow) => { const s = data.stock.get(r.mappingId); return stockChange(s?.first, s?.last); };
+  const listed9 = data.listingStatus ? marketListing(data.listingStatus, category ? listed : listedAll) : [];
   const lead = byLeadTime(all, activeOrders.filter(inPeriod));
   const leadMax = Math.max(1, ...lead.map((b) => Math.max(b.saleShare, b.listingShare)));
   const marketsCompared = compareMarkets(everyMarket.filter(inPeriod), new Map(data.events.map((e) => [String(e.mapping_id), e.eventType || 'Untyped'])));
@@ -500,6 +502,55 @@ async function Scorecard({ params }: { params: Params }) {
             )}
           </Card>
         </div>
+
+        {/* Where our listings are actually live */}
+        <section aria-label="Where it is listed" className="bg-white rounded-2xl ring-1 ring-slate-200 shadow-sm overflow-hidden">
+          <div className="px-4 sm:px-5 pt-4 pb-3 flex flex-wrap items-baseline justify-between gap-2">
+            <h2 className="text-sm font-semibold text-slate-900">Where it is listed</h2>
+            <p className="text-xs text-slate-500">
+              {data.listingStatus
+                ? <>Of the {num(data.listingStatus.listings)} listings Automatiq holds, how many are live on each market · read {day(new Date(data.listingStatus.at).toISOString())}{category && ` · ${category}`}</>
+                : 'Automatiq is read once a day; the first reading appears within a day of deploying.'}
+            </p>
+          </div>
+          {listed9.length > 0 && (
+            <div className="overflow-x-auto">
+              <table className="min-w-full text-sm">
+                <caption className="sr-only">Per marketplace: listings live, excluded, not synced and failing</caption>
+                <thead>
+                  <tr className="text-left text-[11px] uppercase tracking-wide font-medium text-slate-500 bg-slate-50/70">
+                    <th scope="col" className="px-4 py-2">Market</th>
+                    <th scope="col" className="px-4 py-2 w-1/3">Live</th>
+                    <th scope="col" className="px-4 py-2 text-right">Excluded</th>
+                    <th scope="col" className="px-4 py-2 text-right whitespace-nowrap">Not synced</th>
+                    <th scope="col" className="px-4 py-2 text-right">Errors</th>
+                    <th scope="col" className="hidden md:table-cell px-4 py-2">Commonest error</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {listed9.map((m) => (
+                    <tr key={m.key} className={market === m.key ? 'bg-violet-50/60' : 'hover:bg-slate-50/70'}>
+                      <th scope="row" className="px-4 py-2.5 text-left font-medium text-slate-800 whitespace-nowrap">{m.key}</th>
+                      <td className="px-4 py-2.5">
+                        <div className="flex items-center gap-2">
+                          <div className="h-2 flex-1 rounded-full bg-slate-100 overflow-hidden" role="img" aria-label={`${pct(m.liveShare)} live`}>
+                            <div className={`h-full rounded-full ${m.liveShare >= 90 ? 'bg-emerald-500' : m.liveShare >= 60 ? 'bg-amber-400' : 'bg-rose-500'}`} style={{ width: `${m.liveShare}%` }} />
+                          </div>
+                          <span className="w-24 text-xs tabular-nums text-slate-700 whitespace-nowrap">{pct(m.liveShare)} · {num(m.live)}</span>
+                        </div>
+                      </td>
+                      <td className="px-4 py-2.5 text-right tabular-nums text-slate-700">{num(m.excluded)}</td>
+                      <td className={`px-4 py-2.5 text-right tabular-nums ${m.notSynced > m.total * 0.1 ? 'text-rose-700 font-medium' : 'text-slate-700'}`}>{num(m.notSynced)}</td>
+                      <td className="px-4 py-2.5 text-right tabular-nums text-slate-700">{num(m.errors)}</td>
+                      <td className="hidden md:table-cell px-4 py-2.5 text-xs text-slate-500 max-w-xs truncate" title={m.topError ?? undefined}>{m.topError ?? '—'}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+          <p className="px-4 sm:px-5 py-3 text-xs text-slate-500 border-t border-slate-100">A listing that is not live on a market cannot sell there. Excluded: kept off on purpose (a note such as -gotick, or a market setting). Not synced: Automatiq has not put it up.</p>
+        </section>
 
         {/* When sales happen, against where the inventory sits */}
         <section aria-label="When sales happen" className="bg-white rounded-2xl ring-1 ring-slate-200 shadow-sm overflow-hidden">

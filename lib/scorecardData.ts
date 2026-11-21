@@ -7,6 +7,8 @@ import { Order } from '@/models/orderModel';
 import { ConsecutiveGroup } from '@/models/seatModel';
 import { SYNC_API_BASE, tagsText } from '@/lib/orderSync';
 import { loadStockChange } from '@/lib/inventorySnapshot';
+import type { ListingStatus } from '@/lib/listingStatus';
+import { loadListingStatus } from '@/lib/listingStatusData';
 import { ticketTypeOf, GO_MARKET, type ScoreEvent, type ScoreOrder, type StockPoint } from '@/lib/scorecard';
 
 /**
@@ -33,6 +35,8 @@ export interface ScorecardData {
   listingsByQty: Map<number, number>;
   /** Seats on offer at the first and latest daily snapshot, by mapping_id. */
   stock: Map<string, { first: StockPoint; last: StockPoint }>;
+  /** Where our listings are live, from Automatiq's latest daily read; null before the first one. */
+  listingStatus: ListingStatus | null;
 }
 
 type Base = Omit<ScorecardData, 'live'>;
@@ -107,7 +111,7 @@ async function loadBase(): Promise<Base> {
   if (hit && Date.now() - hit.at < CACHE_MS) return hit;
 
   await dbConnect();
-  const [events, byEvent, bySection, orders, lastSynced, stopped, byTags, byQty, snapshots] = await Promise.all([
+  const [events, byEvent, bySection, orders, lastSynced, stopped, byTags, byQty, snapshots, listingStatus] = await Promise.all([
     Event.find(
       { Skip_Scraping: false, mapping_id: { $exists: true, $ne: null } },
       { mapping_id: 1, Event_Name: 1, Venue: 1, Event_DateTime: 1, eventType: 1, priceIncreasePercentage: 1, createdAt: 1, scrapingStartedAt: 1 },
@@ -126,6 +130,8 @@ async function loadBase(): Promise<Base> {
     ConsecutiveGroup.aggregate([{ $group: { _id: '$inventory.quantity', n: { $sum: 1 } } }]).allowDiskUse(true),
     // A missing or failed snapshot history only hides the stock column
     loadStockChange().catch((e) => { console.error('[scorecard] stock history unavailable:', e); return new Map(); }),
+    // Missing or failed: the "Where it is listed" section says so and the rest of the page is unaffected
+    loadListingStatus().catch((e) => { console.error('[scorecard] listing status unavailable:', e); return null; }),
   ]);
   const listingsByType = new Map<string, number>();
   for (const t of byTags as Array<{ _id: string | null; n: number }>) {
@@ -155,6 +161,7 @@ async function loadBase(): Promise<Base> {
       [String(e.mapping_id), e.Event_DateTime ? new Date(e.Event_DateTime).getTime() : null])),
     listingsByType,
     stock: new Map([...snapshots].map(([m, s]) => [m, { first: { date: s.first.date, seats: s.first.seats }, last: { date: s.last.date, seats: s.last.seats } }])),
+    listingStatus,
     listingsByQty: new Map((byQty as Array<{ _id: number | null; n: number }>).filter((q) => q._id != null).map((q) => [Number(q._id), q.n])),
   };
   cache.__scorecardData = fresh;

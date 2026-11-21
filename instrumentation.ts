@@ -9,4 +9,6 @@ export async function register() {
   startOrderSweep();
   const { startInventorySnapshot } = await import('./lib/inventorySnapshot');
   startInventorySnapshot();
+  const { startListingStatus } = await import('./lib/listingStatusData');
+  startListingStatus();
 }
