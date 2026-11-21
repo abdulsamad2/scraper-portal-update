@@ -170,62 +170,37 @@ export default function GoRuleSection({ enabled, onToggle, rule, onChange, Switc
 function Impact({ preview, failed, loading, enabled }: { preview: Preview | null; failed: boolean; loading: boolean; enabled: boolean }) {
   if (failed) return <p className="text-xs text-amber-700 rounded-lg bg-amber-50 px-3 py-2">Couldn&rsquo;t work out the effect of this rule. Try again in a moment.</p>;
   if (!preview) return <p className="text-xs text-slate-500 flex items-center gap-1.5"><Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden />Working out what this rule does…</p>;
-  const { held, sent } = preview;
-  const total = held.seats + sent.seats;
-  const pct = total ? Math.round((sent.seats / total) * 100) : 0;
+  const now = preview.actualSent, next = preview.sent;
+  const change = next.seats - now.seats;
   return (
-    <section aria-label="Effect on GoTickets" className={`rounded-2xl border p-4 shadow-sm ${enabled ? 'border-indigo-200 bg-gradient-to-br from-white via-indigo-50/40 to-purple-50/50' : 'border-slate-200 bg-slate-50'}`}>
-      <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
-        <h4 className="text-sm font-semibold text-slate-900">{enabled ? 'GoTickets will get' : 'With this switched on, GoTickets would get'}</h4>
+    <section aria-label="GoTickets inventory" className={`rounded-2xl border p-4 shadow-sm ${enabled ? 'border-indigo-200 bg-gradient-to-br from-white via-indigo-50/40 to-purple-50/50' : 'border-slate-200 bg-slate-50'}`}>
+      <div className="flex items-center gap-2">
+        <h4 className="text-sm font-semibold text-slate-900">GoTickets inventory</h4>
         {loading && <Loader2 className="w-3.5 h-3.5 animate-spin text-slate-400" aria-label="Updating" />}
-        <span className="ml-auto text-xs text-slate-500">
-          {preview.matched.toLocaleString()} of {preview.active.toLocaleString()} active events match
-        </span>
       </div>
       {preview.lastExportAt == null ? (
-        <p className="mt-2 text-xs text-slate-600">No scheduled export recorded yet. Seat counts appear after the next one.</p>
+        <p className="mt-2 text-xs text-slate-600">No export recorded yet. Inventory shows after the next one.</p>
       ) : (
         <>
-          <dl className="mt-2 grid grid-cols-2 gap-3">
-            <div>
-              <dt className="text-xs text-slate-600">Sent to GoTickets</dt>
-              <dd className="text-2xl font-bold text-emerald-700 tabular-nums">{sent.seats.toLocaleString()} <span className="text-xs font-medium text-slate-500">seats</span></dd>
-              <dd className="text-xs text-slate-600 tabular-nums">{sent.rows.toLocaleString()} listings · {sent.events.toLocaleString()} events</dd>
-            </div>
-            <div>
-              <dt className="text-xs text-slate-600">Kept off with <code>{GO_NOTE}</code></dt>
-              <dd className="text-2xl font-bold text-violet-700 tabular-nums">{held.seats.toLocaleString()} <span className="text-xs font-medium text-slate-500">seats</span></dd>
-              <dd className="text-xs text-slate-600 tabular-nums">{held.rows.toLocaleString()} listings · {held.events.toLocaleString()} events</dd>
-            </div>
+          <dl className="mt-3 grid grid-cols-2 gap-3">
+            <Inventory label="On GoTickets now" tone="text-emerald-700" n={now} />
+            <Inventory label={enabled ? 'With this rule' : 'With this rule switched on'} tone="text-indigo-700" n={next}
+              note={change === 0 ? 'no change' : `${change > 0 ? '+' : '−'}${Math.abs(change).toLocaleString()} tickets`} />
           </dl>
-          <div className="mt-3 h-3 rounded-full bg-violet-200 overflow-hidden" role="img" aria-label={`${pct}% of exported seats go to GoTickets`}>
-            <div className="h-full bg-gradient-to-r from-emerald-500 to-green-400 rounded-full transition-all duration-500" style={{ width: `${pct}%` }} />
-          </div>
-          <p className="mt-1.5 text-xs text-slate-600">
-            {pct}% of the seats in the last export ({moment(preview.lastExportAt).fromNow()}), counted after dominated listings and every other filter.
-            {(preview.forcedAlways > 0 || preview.forcedNever > 0) && ` Includes event-page choices: ${preview.forcedAlways} always, ${preview.forcedNever} never.`}
-          </p>
-          <ActuallySent actual={preview.actualSent} preview={sent.seats} />
+          <p className="mt-2 text-xs text-slate-500">From the last export, {moment(preview.lastExportAt).fromNow()}.</p>
         </>
       )}
     </section>
   );
 }
 
-/** What the last export really sent GoTickets, under the rule that was saved then, next to this rule's figure. */
-function ActuallySent({ actual, preview }: { actual: Preview['actualSent']; preview: number }) {
-  if (!actual) return <p className="mt-3 text-xs text-slate-500">What was actually sent to GoTickets shows after the next export.</p>;
-  const diff = preview - actual.seats;
+function Inventory({ label, tone, n, note }: { label: string; tone: string; n: { seats: number; rows: number }; note?: string }) {
   return (
-    <p className="mt-3 text-sm rounded-xl bg-white ring-1 ring-slate-200 px-3.5 py-2.5 text-slate-700">
-      <span className="font-semibold text-slate-900">Last export actually sent GoTickets:</span>{' '}
-      <span className="tabular-nums">{actual.seats.toLocaleString()} seats · {actual.rows.toLocaleString()} listings · {actual.events.toLocaleString()} events</span>
-      {diff !== 0 && (
-        <span className={`ml-1 tabular-nums ${diff > 0 ? 'text-emerald-700' : 'text-violet-700'}`}>
-          ({diff > 0 ? '+' : '−'}{Math.abs(diff).toLocaleString()} seats with this rule)
-        </span>
-      )}
-    </p>
+    <div className="rounded-xl bg-white ring-1 ring-slate-200 px-3.5 py-3">
+      <dt className="text-xs font-medium text-slate-600">{label}</dt>
+      <dd className={`text-2xl font-bold tabular-nums ${tone}`}>{n.seats.toLocaleString()} <span className="text-sm font-medium text-slate-500">tickets</span></dd>
+      <dd className="text-xs text-slate-600 tabular-nums">{n.rows.toLocaleString()} listings{note && <span className="text-slate-500"> · {note}</span>}</dd>
+    </div>
   );
 }
 

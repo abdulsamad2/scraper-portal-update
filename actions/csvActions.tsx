@@ -1006,6 +1006,8 @@ export async function generateInventoryCsv(eventUpdateFilterMinutes: number = 0)
         success: true, 
         csv: csvString,
         recordCount: filteredRecords.length,
+        // Listings kept off GoTickets; the rest of recordCount goes there
+        goHeldCount: filteredRecords.filter((r) => hasGoNote(r.internal_notes)).length,
         excludedCount,
         generationTime: duration,
         memoryUsage
@@ -1788,7 +1790,7 @@ export async function previewGoRule(rawRule: unknown) {
   const [{ facts }, lastExport, settings, overrides] = await Promise.all([
     loadGoFacts(),
     loadExportCounts(),
-    SchedulerSettings.findOne({}, { csvNotesAdd: 1, csvNotesRemove: 1 }).lean() as Promise<{ csvNotesAdd?: string[]; csvNotesRemove?: string[] } | null>,
+    SchedulerSettings.findOne({}, { csvNotesAdd: 1, csvNotesRemove: 1, goQuietNote: 1, goRule: 1 }).lean() as Promise<{ csvNotesAdd?: string[]; csvNotesRemove?: string[]; goQuietNote?: boolean; goRule?: unknown } | null>,
     Event.find({ $or: [{ 'csvNotesAdd.0': { $exists: true } }, { 'csvNotesRemove.0': { $exists: true } }] }, { mapping_id: 1, csvNotesAdd: 1, csvNotesRemove: 1, _id: 0 }).lean() as unknown as
       Promise<Array<{ mapping_id?: string; csvNotesAdd?: string[]; csvNotesRemove?: string[] }>>,
   ]);
@@ -1798,14 +1800,18 @@ export async function previewGoRule(rawRule: unknown) {
   const matchedIds = new Set(matched.map(f => f.id));
   // The exact notes the export would write, so page-wide and per-event lists are honoured
   const getsGo = (id: string) => hasGoNote(eventInternalNotes(false, matchedIds.has(id), page, own.get(id)));
+  // The saved switch and rule: what the export applies today
+  const savedRule = normalizeGoRule(settings?.goRule);
+  const savedIds = new Set(settings?.goQuietNote ? facts.filter(f => matchGoRule(savedRule, f)).map(f => f.id) : []);
+  const savedGetsGo = (id: string) => hasGoNote(eventInternalNotes(false, savedIds.has(id), page, own.get(id)));
   const held = { events: 0, rows: 0, seats: 0 }, sent = { events: 0, rows: 0, seats: 0 };
-  // What the last export really sent GoTickets, by the -gotick it actually carried. Null for older exports.
-  let actualSent: { events: number; rows: number; seats: number } | null = { events: 0, rows: 0, seats: 0 };
+  // On GoTickets now: by the -gotick the last export really carried, or, for an
+  // export saved before that was recorded, by the saved rule.
+  const actualSent = { events: 0, rows: 0, seats: 0 };
   for (const [id, c] of lastExport.byEvent) {
     const t = getsGo(id) ? held : sent;
     t.events++; t.rows += c.rows; t.seats += c.seats;
-    if (c.goHeld === undefined) actualSent = null;
-    else if (actualSent && !c.goHeld) { actualSent.events++; actualSent.rows += c.rows; actualSent.seats += c.seats; }
+    if (!(c.goHeld ?? savedGetsGo(id))) { actualSent.events++; actualSent.rows += c.rows; actualSent.seats += c.seats; }
   }
   const byCategory = new Map<string, number>();
   for (const f of matched) byCategory.set(f.category, (byCategory.get(f.category) ?? 0) + 1);

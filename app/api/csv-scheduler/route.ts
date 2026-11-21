@@ -207,6 +207,7 @@ async function startScheduler(intervalMinutes: number, uploadToSync: boolean, ev
             generationMs: generationTime,
             uploadMs: uploadTime,
             recordCount: result.recordCount,
+            goHeldCount: result.goHeldCount,
             ...(uploadResult.success ? {} : { error: uploadResult.message }),
           };
           if (uploadResult.success) {
@@ -234,7 +235,7 @@ async function startScheduler(intervalMinutes: number, uploadToSync: boolean, ev
         } else {
           console.log(`[${timestamp}] ⏭️  [upload] skipped — uploadToSync is disabled in scheduler settings`);
           schedulerMetrics.successfulRuns++;
-          runStats = { status: 'success', generationMs: generationTime, recordCount: result.recordCount };
+          runStats = { status: 'success', generationMs: generationTime, recordCount: result.recordCount, goHeldCount: result.goHeldCount };
         }
         
         // Update performance metrics

@@ -100,6 +100,12 @@ export default function CsvRunStats() {
                   <span className="relative px-2 leading-5 text-slate-700 whitespace-nowrap">
                     {SOURCE_LABELS[r.source] || r.source}
                     {r.recordCount != null && <span className="text-slate-400"> · {r.recordCount.toLocaleString()}</span>}
+                    {r.recordCount != null && r.goHeldCount != null && (
+                      <span className="text-slate-500">
+                        {' · '}GoTickets <span className="text-emerald-700 font-medium">{(r.recordCount - r.goHeldCount).toLocaleString()}</span>
+                        {' · '}removed <span className="text-violet-700 font-medium">{r.goHeldCount.toLocaleString()}</span>
+                      </span>
+                    )}
                   </span>
                 </span>
                 <span className="flex items-center gap-1 tabular-nums font-medium text-slate-800 whitespace-nowrap">

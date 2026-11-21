@@ -110,6 +110,7 @@ const schedulerSettingsSchema = new mongoose.Schema({
     generationMs: Number,
     uploadMs: Number,
     recordCount: Number,
+    goHeldCount: Number, // of recordCount, listings sent with -gotick (kept off GoTickets)
     error: String,
   }],
   // Internal-notes rules applied on top of the default CSV notes (see lib/csvNotes.ts).

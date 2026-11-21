@@ -33,6 +33,8 @@ export interface CsvRunStats {
   generationMs?: number;
   uploadMs?: number;
   recordCount?: number;
+  /** Of recordCount, listings sent with -gotick (kept off GoTickets). */
+  goHeldCount?: number;
   error?: string;
 }
 
@@ -163,6 +165,7 @@ export interface CsvRunSummary {
     generationMs?: number;
     uploadMs?: number;
     recordCount?: number;
+    goHeldCount?: number;
     error?: string;
   }>;
 }

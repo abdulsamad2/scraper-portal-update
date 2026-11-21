@@ -59,6 +59,7 @@ export async function POST(req: NextRequest) {
       generationMs,
       uploadMs: Date.now() - uploadStart,
       recordCount: generateResult.recordCount,
+      goHeldCount: generateResult.goHeldCount,
       ...(uploadResult.success ? {} : { error: uploadResult.message }),
     };
     
