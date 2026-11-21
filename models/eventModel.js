@@ -75,10 +75,19 @@ const eventSchema = new mongoose.Schema(
       type: Boolean,
       default: true, // Include RESALE seats in CSV export
     },
+    // This event's own internal-notes rules, applied after the Export CSV page's (lib/csvNotes.ts)
+    csvNotesAdd: { type: [String], default: undefined },
+    csvNotesRemove: { type: [String], default: undefined },
     Last_Updated: {
       type: Date,
       default: Date.now,
     },
+    // Bumped whenever this event's listings change (the scraper does it in the
+    // same transaction). The CSV build compares it before and after reading so
+    // it never re-uploads a row that sold mid-build. See lib/inventoryRecheck.
+    // MIRROR of the scraper's models/eventModel.js. No default: undefined means
+    // "not tracked yet", which the build treats as unchanged.
+    inventoryVersion: { type: Number },
     metadata: {
       lastUpdate: String,
       iterationNumber: Number,

@@ -67,6 +67,42 @@ function formatInTimezone(date: Date, timezone: string, abbr: string): string {
   }) + ` ${abbr}`;
 }
 
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type StoppedRecord = Record<string, any>;
+
+/** Prepend to the dashboard's "Recently Auto-Stopped" list, dropping records older than 24h. Never throws. */
+async function rememberStoppedEvents(stoppedRecords: StoppedRecord[]) {
+  if (!stoppedRecords.length) return;
+  try {
+    const currentSettings = await AutoDeleteSettings.findOne();
+    const existing = currentSettings?.lastDeletedEvents || [];
+    const oneDayAgo = new Date(Date.now() - 24 * 60 * 60 * 1000);
+    const recentOnly = existing.filter((e: StoppedRecord) => new Date(e.deletedAt) > oneDayAgo);
+    await AutoDeleteSettings.findOneAndUpdate(
+      {},
+      { $set: { lastDeletedEvents: [...stoppedRecords, ...recentOnly] } },
+      { upsert: true }
+    );
+  } catch (saveErr) {
+    console.error('Auto-stop: Failed to save lastDeletedEvents:', saveErr);
+  }
+}
+
+/** Low-seat auto-stops (here and in the CSV run) show in the same dashboard list, with the seats left. */
+export async function rememberLowSeatStops(events: Array<{ Event_ID?: string; Event_Name?: string; Venue?: string; Event_DateTime?: Date; seatsLeft?: number }>) {
+  const now = getAccurateNow();
+  await rememberStoppedEvents(events.map((e) => {
+    const timezone = detectTimezoneFromVenue(e.Venue || '') || FALLBACK_TIMEZONE;
+    const tz = getTimezoneAbbr(timezone);
+    return {
+      eventId: e.Event_ID, eventName: e.Event_Name, venue: e.Venue || '', eventDateTime: e.Event_DateTime,
+      deletedAt: now, detectedTimezone: timezone, timezoneAbbr: tz,
+      localTimeAtDeletion: formatInTimezone(now, timezone, tz), pktTimeAtDeletion: formatAsPKT(now),
+      reason: 'low-seat', seatsLeft: e.seatsLeft,
+    };
+  }));
+}
+
 export interface AutoDeleteStats {
   totalEventsChecked: number;
   eventsDeleted: number;
@@ -220,25 +256,11 @@ export async function deleteExpiredEvents(stopBeforeMinutes: number = 120, lowSe
         timezoneAbbr: e.usedFallback ? `${tz} (fallback)` : tz,
         localTimeAtDeletion: formatInTimezone(nowAccurate, e.timezone, tz),
         pktTimeAtDeletion: formatAsPKT(nowAccurate),
+        reason: 'event-passed',
       };
     });
 
-    // Save stopped events to settings (prepend new, auto-clear records older than 24h)
-    try {
-      const currentSettings = await AutoDeleteSettings.findOne();
-      const existing = currentSettings?.lastDeletedEvents || [];
-      const oneDayAgo = new Date(Date.now() - 24 * 60 * 60 * 1000);
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const recentOnly = existing.filter((e: any) => new Date(e.deletedAt) > oneDayAgo);
-      const merged = [...stoppedRecords, ...recentOnly];
-      await AutoDeleteSettings.findOneAndUpdate(
-        {},
-        { $set: { lastDeletedEvents: merged } },
-        { upsert: true }
-      );
-    } catch (saveErr) {
-      console.error('Auto-delete: Failed to save lastDeletedEvents:', saveErr);
-    }
+    await rememberStoppedEvents(stoppedRecords);
 
     // Log successful stop & inventory clear with timezone details (including PKT)
     await createErrorLog({
@@ -285,8 +307,8 @@ export async function deleteExpiredEvents(stopBeforeMinutes: number = 120, lowSe
     try {
       // Re-fetch active events (some may have just been stopped above)
       const activeEvents = await Event.find({ Skip_Scraping: { $ne: true } })
-        .select('_id Event_ID Event_Name mapping_id Venue')
-        .lean() as unknown as Array<{ _id: any; Event_ID: string; Event_Name: string; mapping_id: string; Venue: string }>;
+        .select('_id Event_ID Event_Name mapping_id Venue Event_DateTime')
+        .lean() as unknown as Array<{ _id: any; Event_ID: string; Event_Name: string; mapping_id: string; Venue: string; Event_DateTime: Date }>;
 
       if (activeEvents.length > 0) {
         const mappingIds = activeEvents
@@ -351,6 +373,7 @@ export async function deleteExpiredEvents(stopBeforeMinutes: number = 120, lowSe
               console.error('Auto-delete low-seat inventory clear error:', error);
             }
 
+            await rememberLowSeatStops(lowSeatEvents.map(e => ({ ...e, seatsLeft: e.mapping_id ? (qtyByMapping[e.mapping_id] ?? 0) : 0 })));
             stats.lowSeatStopped = lowSeatEvents.length;
             stats.lowSeatEventIds = lowSeatMappings;
 
@@ -560,6 +583,8 @@ export async function deletePassedEvents(hoursAfter: number = 12): Promise<PostE
     // 1. Delete ConsecutiveGroups (inventory)
     try {
       const cgResult = await ConsecutiveGroup.deleteMany({ eventId: { $in: eventIds } });
+      // A CSV build that already read these rows must not upload them again
+      await Event.updateMany({ Event_ID: { $in: eventIds } }, { $inc: { inventoryVersion: 1 } });
       console.log(`Post-event cleanup: Deleted ${cgResult.deletedCount} consecutive groups`);
     } catch (err) {
       const msg = `Failed to delete consecutive groups: ${(err as Error).message}`;

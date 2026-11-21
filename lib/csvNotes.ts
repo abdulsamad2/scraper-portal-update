@@ -18,6 +18,13 @@
 
 export const DEFAULT_INTERNAL_NOTES = ['-tnow', '-tmplus'] as const;
 export const TEAM_INTERNAL_NOTES = ['-geek'] as const;
+/** Keeps a listing off GoTickets: on events matching the GoTickets rule, when switched on (lib/goRule.ts). */
+export const GO_NOTE = '-gotick';
+
+/** Whether an internal_notes value carries GO_NOTE (ignoring case). */
+export function hasGoNote(notes: string | undefined): boolean {
+  return includesNote((notes ?? '').split(' '), GO_NOTE);
+}
 
 export const MAX_CSV_NOTES = 50;
 export const MAX_CSV_NOTE_LEN = 50;
@@ -72,6 +79,10 @@ export function normalizeNoteLists(
 export interface CsvNoteRules {
   add: string[];
   remove: Set<string>; // lowercased
+  /** mapping_ids of GoTickets-quiet events, which get GO_NOTE (when the switch is on) */
+  goQuiet?: Set<string>;
+  /** Each event's own rules (set on its event page), by mapping_id */
+  perEvent?: Map<string, CsvNoteRules>;
 }
 
 export function buildCsvNoteRules(
@@ -82,8 +93,9 @@ export function buildCsvNoteRules(
 }
 
 /** The default notes for a listing: the base flags, plus the team flags for an MLB/NFL event. */
-export function defaultInternalNotes(isTeamEvent: boolean): string[] {
-  return isTeamEvent ? [...DEFAULT_INTERNAL_NOTES, ...TEAM_INTERNAL_NOTES] : [...DEFAULT_INTERNAL_NOTES];
+export function defaultInternalNotes(isTeamEvent: boolean, goQuiet = false): string[] {
+  const notes: string[] = isTeamEvent ? [...DEFAULT_INTERNAL_NOTES, ...TEAM_INTERNAL_NOTES] : [...DEFAULT_INTERNAL_NOTES];
+  return goQuiet ? [...notes, GO_NOTE] : notes;
 }
 
 /** The internal_notes column: the default notes minus `remove`, plus `add`. May be empty. */
@@ -91,4 +103,14 @@ export function applyCsvNoteRules(defaults: readonly string[], rules: CsvNoteRul
   const out = rules.remove.size > 0 ? defaults.filter(n => !rules.remove.has(n.toLowerCase())) : [...defaults];
   for (const n of rules.add) if (!includesNote(out, n)) out.push(n);
   return out.join(' ');
+}
+
+/**
+ * One event's internal_notes: the defaults (with -geek / -gotick when they apply),
+ * the page's add/remove lists, then the event's own lists on top. So an event
+ * can drop a note everyone else gets (remove -gotick: never) or force one (add -gotick: always).
+ */
+export function eventInternalNotes(isTeamEvent: boolean, goQuiet: boolean, rules: CsvNoteRules, eventRules?: CsvNoteRules): string {
+  const global = applyCsvNoteRules(defaultInternalNotes(isTeamEvent, goQuiet), rules);
+  return eventRules ? applyCsvNoteRules(global.split(' ').filter(Boolean), eventRules) : global;
 }

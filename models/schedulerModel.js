@@ -115,6 +115,10 @@ const schedulerSettingsSchema = new mongoose.Schema({
   // Internal-notes rules applied on top of the default CSV notes (see lib/csvNotes.ts).
   csvNotesAdd: { type: [String], default: [] },
   csvNotesRemove: { type: [String], default: [] },
+  // Add -go to events with no GoTickets sale in 14+ days (lib/scorecard.ts goQuietEvents)
+  goQuietNote: { type: Boolean, default: false },
+  // Which events get -go: a lib/goRule.ts group. Unset: the default rule (14 days active, no GoTickets sale in 14 days)
+  goRule: { type: mongoose.Schema.Types.Mixed },
   createdAt: {
     type: Date,
     default: Date.now

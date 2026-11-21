@@ -82,6 +82,8 @@ const autoDeleteSettingsSchema = new mongoose.Schema({
     timezoneAbbr: String,            // Short abbr e.g. "ET"
     localTimeAtDeletion: String,     // Local time at event location when deleted
     pktTimeAtDeletion: String,       // Pakistan Standard Time when deleted
+    reason: String,                  // 'event-passed' | 'low-seat' (older records: unset = event-passed)
+    seatsLeft: Number,               // low-seat only: seats on hand when stopped
   }],
   createdAt: {
     type: Date,

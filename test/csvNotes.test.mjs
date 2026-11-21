@@ -56,3 +56,22 @@ test('adding -geek turns it on for every event', () => {
   assert.equal(applyCsvNoteRules(defaultInternalNotes(false), rules), '-tnow -tmplus -geek');
   assert.equal(applyCsvNoteRules(defaultInternalNotes(true), rules), '-tnow -tmplus -geek');
 });
+
+test('event notes: -gotick when quiet, then page rules, then the event\'s own lists', async () => {
+  const { eventInternalNotes, buildCsvNoteRules } = await import('../lib/csvNotes.ts');
+  const page = buildCsvNoteRules({ csvNotesAdd: ['-vip'], csvNotesRemove: ['-tmplus'] });
+  assert.equal(eventInternalNotes(false, false, page), '-tnow -vip');
+  assert.equal(eventInternalNotes(true, true, page), '-tnow -geek -gotick -vip');
+  // event says never -gotick, always -hold
+  assert.equal(eventInternalNotes(true, true, page, buildCsvNoteRules({ csvNotesAdd: ['-hold'], csvNotesRemove: ['-GOTICK'] })), '-tnow -geek -vip -hold');
+  // event forces -gotick and brings back -tmplus the page removed
+  assert.equal(eventInternalNotes(false, false, page, buildCsvNoteRules({ csvNotesAdd: ['-gotick', '-tmplus'] })), '-tnow -vip -gotick -tmplus');
+});
+
+test('hasGoNote: -gotick as a whole token, any case; -go alone does not count', async () => {
+  const { hasGoNote } = await import('../lib/csvNotes.ts');
+  assert.equal(hasGoNote('-tnow -GOTICK -vip'), true);
+  assert.equal(hasGoNote('-tnow -go'), false);
+  assert.equal(hasGoNote('-goticket'), false);
+  assert.equal(hasGoNote(undefined), false);
+});

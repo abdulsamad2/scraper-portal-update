@@ -304,6 +304,8 @@ export async function deleteConsecutiveGroupsByEventId(eventId: string) {
     }
     
     const deleteResult = await ConsecutiveGroup.deleteMany({ eventId: eventId });
+    // A CSV build that already read these rows must not upload them again
+    await Event.updateOne({ Event_ID: eventId }, { $inc: { inventoryVersion: 1 } });
     console.log('Delete result:', deleteResult);
     
     // Delete specific inventory items from sync service instead of clearing all
@@ -356,6 +358,8 @@ export async function deleteConsecutiveGroupsByEventIds(eventIds: string[]) {
     console.log(`Inventory IDs to delete from sync: ${inventoryIdsToDelete.length} items`);
     
     const deleteResult = await ConsecutiveGroup.deleteMany({ eventId: { $in: eventIds } });
+    // A CSV build that already read these rows must not upload them again
+    await Event.updateMany({ Event_ID: { $in: eventIds } }, { $inc: { inventoryVersion: 1 } });
     console.log('Delete result:', deleteResult);
     
     // Delete specific inventory items from sync service instead of clearing all

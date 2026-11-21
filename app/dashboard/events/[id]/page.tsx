@@ -11,6 +11,7 @@ import {
 import EventDetailActions from './EventDetailActions';
 import PriceEditor from './PriceEditor';
 import CsvExportToggles from './CsvExportToggles';
+import EventCsvNotes from './EventCsvNotes';
 
 interface EventDetailsProps {
   params: Promise<{ id: string }>;
@@ -336,6 +337,7 @@ export default async function EventDetailsPage({ params }: EventDetailsProps) {
             standardRows={standardRows}
             resaleRows={resaleRows}
           />
+          <EventCsvNotes eventId={id} />
           <PriceEditor
             eventId={id}
             initialPct={pct}

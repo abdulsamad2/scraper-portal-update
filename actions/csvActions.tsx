@@ -32,7 +32,7 @@ const BLOCKED_STATES = ['ri', 'me', 'rhode island', 'maine'];
 import dbConnect from '../lib/dbConnect';
 import { ConsecutiveGroup } from '../models/seatModel';
 import { SeatDrop } from '../models/seatDropModel';
-import { getHoldMs } from '@/lib/drops';
+import { getHoldMs, invalidateHoldCache } from '@/lib/drops';
 import { Event } from '../models/eventModel';
 import { logEventActivity } from '@/lib/eventHistory';
 import { TcEvent } from '../models/tcEventModel';
@@ -41,7 +41,7 @@ import { AutoDeleteSettings } from '../models/autoDeleteModel';
 import { ExclusionRules } from '../models/exclusionRulesModel';
 import SyncService from '../lib/syncService';
 import { createErrorLog } from './errorLogActions';
-import { deleteExpiredEvents, getExpiredEventsStats, deletePassedEvents, deleteDropsForPassedEvents } from './autoDeleteActions';
+import { deleteExpiredEvents, getExpiredEventsStats, deletePassedEvents, deleteDropsForPassedEvents, rememberLowSeatStops } from './autoDeleteActions';
 import { deleteConsecutiveGroupsByEventIds } from './seatActions';
 import { detectTimezoneFromVenueAsync, resolveVenueTimezonesBulk, getCurrentTimeInTimezone } from '../lib/timezone';
 import { EvenueEvent } from '../models/evenueEventModel';
@@ -56,7 +56,10 @@ import {
   type DominatedEventOverride,
 } from '@/lib/dominatedListings';
 import { calculateSplitConfiguration } from '@/lib/csvSplits';
-import { buildCsvNoteRules, applyCsvNoteRules, defaultInternalNotes, type CsvNoteRules } from '@/lib/csvNotes';
+import { loadGoFacts, saveExportCounts, loadExportCounts } from '@/lib/scorecardData';
+import { normalizeGoRule, matchGoRule, type GoGroup } from '@/lib/goRule';
+import { buildCsvNoteRules, eventInternalNotes, normalizeNoteLists, includesNote, hasGoNote, GO_NOTE, type CsvNoteRules } from '@/lib/csvNotes';
+import { changedEvents, dropStaleRows, type VersionMap } from '@/lib/inventoryRecheck';
 
 /**
  * ── Combining the three scrapers in one export ────────────────────────────────
@@ -162,6 +165,8 @@ interface CsvRow {
    * GA, parking and older inventory.
    */
   rowRank?: number | null;
+  /** Internal only — the inventory row's _id, for the pre-upload re-check (lib/inventoryRecheck). */
+  doc_id?: string;
 }
 
 const csvColumns = [
@@ -267,6 +272,7 @@ async function buildDropQuarantineFilter(mappingIds: string[]): Promise<Exclusio
     // ignored here. Failing open costs one early export; failing closed would
     // hide inventory indefinitely with nothing on screen to explain it.
     const staleCutoff = new Date(Date.now() - QUARANTINE_MAX_AGE_MIN * 60_000);
+    invalidateHoldCache(); // the export reads the setting fresh; the 10 s cache is for page polling
     const holdMs = await getHoldMs(); // operator-set, shared with the scraper
 
     const drops = await SeatDrop.find(
@@ -334,6 +340,39 @@ async function buildDropQuarantineFilter(mappingIds: string[]): Promise<Exclusio
     console.error('[CSV] Drop quarantine filter failed, exporting without it:', error);
     return ALLOW_ALL;
   }
+}
+
+/** mapping_id -> Event.inventoryVersion, or null if it could not be read (re-check then skipped). */
+async function readInventoryVersions(mappingIds: string[]): Promise<VersionMap | null> {
+  try {
+    const docs = await Event.find(
+      { mapping_id: { $in: mappingIds } },
+      { mapping_id: 1, inventoryVersion: 1, _id: 0 }
+    ).lean() as unknown as Array<{ mapping_id: string; inventoryVersion?: number }>;
+    const versions: VersionMap = new Map();
+    for (const d of docs) versions.set(d.mapping_id, d.inventoryVersion);
+    return versions;
+  } catch (error) {
+    console.error('[CSV] Could not read inventory versions:', error);
+    return null;
+  }
+}
+
+/** _ids of every inventory row these events have right now, across all three sources. */
+async function readLiveDocIds(mappingIds: string[]): Promise<Set<string>> {
+  const match = { mapping_id: { $in: mappingIds } };
+  const ids = new Set<string>();
+  const cursor = ConsecutiveGroup.aggregate(
+    [{ $match: match }, ...unionAllInventorySources(match), { $project: { _id: 1 } }] as PipelineStage[]
+  )
+    .option({ maxTimeMS: 60_000 })
+    .cursor({ batchSize: 50_000 });
+  try {
+    for await (const d of cursor) ids.add(String(d._id));
+  } finally {
+    await cursor.close().catch(() => {});
+  }
+  return ids;
 }
 
 async function buildExclusionFilter(mappingIds: string[]): Promise<ExclusionFilter> {
@@ -413,7 +452,11 @@ export async function getDominatedListingsGlobalEnabled(): Promise<boolean> {
  * short-circuits the whole filter — so with the global switch off and no event
  * forcing it on, this costs one settings read and nothing else.
  */
-async function loadDominatedListingsEvents(mappingIds: string[]): Promise<Set<string>> {
+async function loadDominatedListingsEvents(
+  mappingIds: string[],
+  /** Returned when the read fails. The pre-upload re-check passes the set it already has. */
+  fallback: Set<string> = new Set(),
+): Promise<Set<string>> {
   const enabled = new Set<string>();
   if (mappingIds.length === 0) return enabled;
 
@@ -457,8 +500,8 @@ async function loadDominatedListingsEvents(mappingIds: string[]): Promise<Set<st
   } catch (error) {
     console.error('Error loading dominated-listings rules:', error);
     // A settings read that failed must not silently strip inventory, so every
-    // event falls back to exporting everything.
-    return new Set();
+    // event falls back to exporting everything (or to the caller's last good set).
+    return fallback;
   }
 }
 
@@ -632,7 +675,7 @@ export async function stopLowSeatEvents(): Promise<{ stopped: number; eventIds: 
     // Get all active events
     const activeEvents = await Event.find(
       { Skip_Scraping: false },
-      { mapping_id: 1, Event_ID: 1, Event_Name: 1, Venue: 1 }
+      { mapping_id: 1, Event_ID: 1, Event_Name: 1, Venue: 1, Event_DateTime: 1 }
     ).lean();
 
     if (activeEvents.length === 0) return { stopped: 0, eventIds: [] };
@@ -669,8 +712,10 @@ export async function stopLowSeatEvents(): Promise<{ stopped: number; eventIds: 
 
     await logEventActivity(lowSeatEvents as Array<{ _id: unknown; mapping_id?: string; Event_ID?: string; Event_Name?: string }>, 'stop', 'low-seat');
 
-    // Clear inventory
-    await deleteConsecutiveGroupsByEventIds(eventIds);
+    // Clear inventory: listings are stored under the TM Event_ID, not the Mongo _id
+    const cleared = await deleteConsecutiveGroupsByEventIds(lowSeatEvents.map((ev: any) => ev.Event_ID).filter(Boolean));
+    if (!cleared.success) console.error('[LowSeat] Inventory clear failed:', cleared.error);
+    await rememberLowSeatStops(lowSeatEvents.map((ev: any) => ({ ...ev, seatsLeft: qtyMap.get(ev.mapping_id) ?? 0 })));
 
     console.log(
       `[LowSeat] Stopped ${lowSeatEvents.length} events with <= ${threshold} seats: ${mappingIdsToStop.join(', ')}`
@@ -774,16 +819,20 @@ export async function generateInventoryCsv(eventUpdateFilterMinutes: number = 0)
       // settings are read once, outside the chunk loop, and side by side —
       // they are independent reads. Event data is joined in JS from the
       // pre-fetched map above.
-      const [exclusionFilter, dropQuarantineFilter, dominatedEvents, schedulerSettings] = await Promise.all([
+      // versionsBefore must be read before the inventory cursor opens: any row
+      // change committed after this point moves a version the re-check sees.
+      const [exclusionFilter, dropQuarantineFilter, startDominated, schedulerSettings, versionsBefore] = await Promise.all([
         buildExclusionFilter(eventMappingIds),
         buildDropQuarantineFilter(eventMappingIds),
         loadDominatedListingsEvents(eventMappingIds),
         SchedulerSettings.findOne({}).lean() as Promise<any>,
+        readInventoryVersions(eventMappingIds),
       ]);
+      let dominatedEvents = startDominated; // read again by the pre-upload re-check
       let quarantinedCount = 0;
       const minSeatFilter: number = schedulerSettings?.minSeatFilter ?? 0;
       const minSeatFilterMode: 'section' | 'row' = schedulerSettings?.minSeatFilterMode ?? 'section';
-      const noteRules = buildCsvNoteRules(schedulerSettings);
+      const noteRules = await withEventNotes(buildCsvNoteRules(schedulerSettings), schedulerSettings);
 
       // Per-chunk we apply blocked-states + exclusion rules + (if row mode)
       // min-seat. Section-mode min-seat needs the full post-exclusion record
@@ -873,6 +922,46 @@ export async function generateInventoryCsv(eventUpdateFilterMinutes: number = 0)
         return { success: false, message: 'No inventory data found. Check if events exist and have inventory data.' };
       }
 
+      // Pre-upload re-check. Reading took a minute or more and the upload
+      // replaces our whole book, so a row that sold or was repriced meanwhile
+      // would go back on sale, and a drop detected meanwhile would skip its hold.
+      // Runs before dominated / min-seat so their totals count only what ships.
+      // Exclusion and dominated rules are read again too, so an edit made
+      // mid-build applies to this upload. CSV_PRE_UPLOAD_RECHECK=0 turns it off.
+      if (process.env.CSV_PRE_UPLOAD_RECHECK !== '0' && versionsBefore) {
+        const recheckStart = Date.now();
+        try {
+          const [versionsAfter, lateHold, lateExclusion, lateDominated] = await Promise.all([
+            readInventoryVersions(eventMappingIds),
+            buildDropQuarantineFilter(eventMappingIds),
+            buildExclusionFilter(eventMappingIds), // fails open to ALLOW_ALL: removes nothing extra
+            loadDominatedListingsEvents(eventMappingIds, dominatedEvents), // a failed read keeps the start set
+          ]);
+          if (!versionsAfter) throw new Error('could not read inventory versions');
+          const exported = new Set(filteredRecords.map((r) => r.event_id));
+          const changed = changedEvents(exported, versionsBefore, versionsAfter);
+          const live = changed.size > 0 ? await readLiveDocIds([...changed]) : new Set<string>();
+          const stale = dropStaleRows(filteredRecords, changed, live);
+          const afterStale = stale.kept.length;
+          filteredRecords = stale.kept.filter(lateHold);
+          const lateHeld = afterStale - filteredRecords.length;
+          const afterHold = filteredRecords.length;
+          filteredRecords = filteredRecords.filter(lateExclusion);
+          const lateExcluded = afterHold - filteredRecords.length;
+          dominatedEvents = lateDominated;
+          excludedCount += stale.dropped + lateHeld + lateExcluded;
+          quarantinedCount += lateHeld;
+          console.log(
+            `[CSV] Pre-upload re-check: ${changed.size} event(s) changed mid-build, ` +
+              `${stale.dropped} stale row(s) dropped, ${lateHeld} newly held, ` +
+              `${lateExcluded} newly excluded, in ${Date.now() - recheckStart}ms`
+          );
+        } catch (error) {
+          // Failing open is today's behaviour; failing closed would block the upload
+          console.error('[CSV] Pre-upload re-check failed, exporting without it:', error);
+        }
+      }
+
       // Dominated listings need the whole event in hand to judge a listing
       // against every better seat in its section, so this runs once the chunk
       // loop has produced them all. It runs before the section min-seat totals
@@ -900,6 +989,9 @@ export async function generateInventoryCsv(eventUpdateFilterMinutes: number = 0)
       if (filteredRecords.length === 0) {
         return { success: false, message: 'No inventory data found after applying exclusion rules. All records were filtered out.' };
       }
+
+      // What each event sent, after every filter: the -gotick preview on the Export CSV page reads it
+      await saveExportCounts(filteredRecords);
 
       // Optimized CSV generation using streaming approach
       const csvString = await generateCsvString(filteredRecords);
@@ -978,6 +1070,30 @@ interface ConsecutiveGroupDocument {
 }
 
 // Helper function to process batches
+/**
+ * Adds the per-event notes rules (event pages) and, with the -gotick switch on, the
+ * GoTickets-quiet events. If -gotick events can't be read, the export goes ahead without -gotick.
+ */
+async function withEventNotes(rules: CsvNoteRules, settings: { goQuietNote?: boolean; goRule?: unknown } | null): Promise<CsvNoteRules> {
+  const out: CsvNoteRules = { ...rules };
+  const own = await Event.find(
+    { $or: [{ 'csvNotesAdd.0': { $exists: true } }, { 'csvNotesRemove.0': { $exists: true } }] },
+    { mapping_id: 1, csvNotesAdd: 1, csvNotesRemove: 1, _id: 0 },
+  ).lean() as unknown as Array<{ mapping_id?: string; csvNotesAdd?: string[]; csvNotesRemove?: string[] }>;
+  if (own.length) out.perEvent = new Map(own.filter(e => e.mapping_id).map(e => [String(e.mapping_id), buildCsvNoteRules(e)]));
+  if (settings?.goQuietNote) {
+    try {
+      const rule = normalizeGoRule(settings.goRule);
+      const { facts } = await loadGoFacts();
+      out.goQuiet = new Set(facts.filter(f => matchGoRule(rule, f)).map(f => f.id));
+      console.log(`[CSV] -gotick rule matches ${out.goQuiet.size} events`);
+    } catch (e) {
+      console.error('[CSV] GoTickets-quiet events unavailable, exporting without -gotick:', e);
+    }
+  }
+  return out;
+}
+
 async function processBatch(batch: ConsecutiveGroupDocument[], noteRules: CsvNoteRules): Promise<CsvRow[]> {
   // Resolve timezones for all unique venues in this batch (bulk, with DB cache + geocoding fallback)
   const uniqueVenues = [...new Set(batch.map(d => d.venue_name).filter(Boolean))] as string[];
@@ -1001,14 +1117,15 @@ async function processBatch(batch: ConsecutiveGroupDocument[], noteRules: CsvNot
     }
     return today;
   };
-  const notesByEventName = new Map<string, string>();
-  const internalNotesFor = (eventName: string) => {
-    let notes = notesByEventName.get(eventName);
+  const notesByEvent = new Map<string, string>();
+  const internalNotesFor = (eventName: string, mappingId: string) => {
+    const key = `${mappingId}|${eventName}`;
+    let notes = notesByEvent.get(key);
     if (notes === undefined) {
       const lower = eventName.toLowerCase();
-      // Default flags (plus -geek on MLB/NFL events), then the Export CSV page's add/remove lists
-      notes = applyCsvNoteRules(defaultInternalNotes(ALL_TEAMS_LOWER.some(team => lower.includes(team))), noteRules);
-      notesByEventName.set(eventName, notes);
+      // Default flags (plus -geek on MLB/NFL events, -go on GoTickets-quiet ones), then the page's add/remove lists
+      notes = eventInternalNotes(ALL_TEAMS_LOWER.some(team => lower.includes(team)), !!noteRules.goQuiet?.has(mappingId), noteRules, noteRules.perEvent?.get(mappingId));
+      notesByEvent.set(key, notes);
     }
     return notes;
   };
@@ -1101,7 +1218,7 @@ async function processBatch(batch: ConsecutiveGroupDocument[], noteRules: CsvNot
       row: inventory?.row || "",
       seats: seatsString,
       barcodes: inventory?.barcodes || "",
-      internal_notes: internalNotesFor(doc.event_name || ""),
+      internal_notes: internalNotesFor(doc.event_name || "", doc.mapping_id || ""),
       public_notes: publicNotes,
       tags,
       list_price: Number(adjustedListPrice.toFixed(2)),
@@ -1121,6 +1238,7 @@ async function processBatch(batch: ConsecutiveGroupDocument[], noteRules: CsvNot
       shown_quantity: inventory?.shown_quantity || undefined,
       passthrough: inventory?.passthrough || "",
       rowRank: typeof inventory?.rowRank === 'number' ? inventory.rowRank : null,
+      doc_id: doc._id ? String(doc._id) : undefined,
     } as CsvRow;
   });
 }
@@ -1251,7 +1369,7 @@ export async function* generateInventoryCsvStream(
   const schedulerSettings = await SchedulerSettings.findOne({}).lean() as any;
   const minSeatFilter = schedulerSettings?.minSeatFilter ?? 0;
   const minSeatFilterMode = schedulerSettings?.minSeatFilterMode ?? 'section';
-  const noteRules = buildCsvNoteRules(schedulerSettings);
+  const noteRules = await withEventNotes(buildCsvNoteRules(schedulerSettings), schedulerSettings);
 
   try {
     const activeEventQuery: Record<string, any> = { Skip_Scraping: false };
@@ -1636,6 +1754,110 @@ export async function deleteInventoryBatchFromSync(inventoryIds: string[]): Prom
 }
 
 // Database settings functions
+/**
+ * Which active events the team notes (-geek) land on: the export adds them when
+ * the event name contains an MLB or NFL team name. For the Export CSV page.
+ */
+export async function getTeamNoteMatches(): Promise<{ active: number; matched: number; byLeague: { MLB: number; NFL: number }; examples: Array<{ name: string; team: string; league: 'MLB' | 'NFL' }> }> {
+  await dbConnect();
+  const events = await Event.find({ Skip_Scraping: false }, { Event_Name: 1, _id: 0 }).lean() as Array<{ Event_Name?: string }>;
+  const teams = [...MLB_TEAMS.map((t) => [t, 'MLB'] as const), ...NFL_TEAMS.map((t) => [t, 'NFL'] as const)];
+  const byLeague = { MLB: 0, NFL: 0 };
+  const examples: Array<{ name: string; team: string; league: 'MLB' | 'NFL' }> = [];
+  let matched = 0;
+  for (const e of events) {
+    const name = e.Event_Name ?? '';
+    const lower = name.toLowerCase();
+    const hit = teams.find(([t]) => lower.includes(t.toLowerCase()));
+    if (!hit) continue;
+    matched++;
+    byLeague[hit[1]]++;
+    if (examples.length < 6) examples.push({ name, team: hit[0], league: hit[1] });
+  }
+  return { active: events.length, matched, byLeague, examples };
+}
+
+/**
+ * What a -gotick rule does, for the Export CSV page: which events match, and how much
+ * of the last scheduled export (after dominated listings and every other filter)
+ * would still go to GoTickets versus carry -gotick. Event pages' Always / Never count too.
+ */
+export async function previewGoRule(rawRule: unknown) {
+  const rule: GoGroup = normalizeGoRule(rawRule);
+  // Facts are cached; the last export's counts are one small document, read fresh
+  const [{ facts }, lastExport, settings, overrides] = await Promise.all([
+    loadGoFacts(),
+    loadExportCounts(),
+    SchedulerSettings.findOne({}, { csvNotesAdd: 1, csvNotesRemove: 1 }).lean() as Promise<{ csvNotesAdd?: string[]; csvNotesRemove?: string[] } | null>,
+    Event.find({ $or: [{ 'csvNotesAdd.0': { $exists: true } }, { 'csvNotesRemove.0': { $exists: true } }] }, { mapping_id: 1, csvNotesAdd: 1, csvNotesRemove: 1, _id: 0 }).lean() as unknown as
+      Promise<Array<{ mapping_id?: string; csvNotesAdd?: string[]; csvNotesRemove?: string[] }>>,
+  ]);
+  const page = buildCsvNoteRules(settings);
+  const own = new Map(overrides.filter(e => e.mapping_id).map(e => [String(e.mapping_id), buildCsvNoteRules(e)]));
+  const matched = facts.filter(f => matchGoRule(rule, f));
+  const matchedIds = new Set(matched.map(f => f.id));
+  // The exact notes the export would write, so page-wide and per-event lists are honoured
+  const getsGo = (id: string) => hasGoNote(eventInternalNotes(false, matchedIds.has(id), page, own.get(id)));
+  const held = { events: 0, rows: 0, seats: 0 }, sent = { events: 0, rows: 0, seats: 0 };
+  // What the last export really sent GoTickets, by the -gotick it actually carried. Null for older exports.
+  let actualSent: { events: number; rows: number; seats: number } | null = { events: 0, rows: 0, seats: 0 };
+  for (const [id, c] of lastExport.byEvent) {
+    const t = getsGo(id) ? held : sent;
+    t.events++; t.rows += c.rows; t.seats += c.seats;
+    if (c.goHeld === undefined) actualSent = null;
+    else if (actualSent && !c.goHeld) { actualSent.events++; actualSent.rows += c.rows; actualSent.seats += c.seats; }
+  }
+  const byCategory = new Map<string, number>();
+  for (const f of matched) byCategory.set(f.category, (byCategory.get(f.category) ?? 0) + 1);
+  return {
+    active: facts.length,
+    matched: matched.length,
+    categories: [...new Set(facts.map(f => f.category))].sort(),
+    byCategory: [...byCategory].sort((a, b) => b[1] - a[1]),
+    lastExportAt: lastExport.at,
+    held, sent, actualSent,
+    forcedAlways: [...own.values()].filter(r => includesNote(r.add, GO_NOTE)).length,
+    forcedNever: [...own.values()].filter(r => r.remove.has(GO_NOTE)).length,
+    // Most seats held back first
+    examples: [...matched].sort((a, b) => b.seats - a.seats).slice(0, 10)
+      .map(f => ({ name: f.name, category: f.category, seats: f.seats, daysActive: f.daysActive, daysSinceGoSale: f.daysSinceGoSale, sales: f.sales })),
+  };
+}
+
+/** An event's notes for its event page: its own lists, why each automatic note applies, and the result. */
+export async function getEventCsvNotes(eventId: string) {
+  await dbConnect();
+  const ev = await Event.findById(eventId, { mapping_id: 1, Event_Name: 1, csvNotesAdd: 1, csvNotesRemove: 1 }).lean() as unknown as
+    { mapping_id?: string; Event_Name?: string; csvNotesAdd?: string[]; csvNotesRemove?: string[] } | null;
+  if (!ev) return { error: 'Event not found' as const };
+  const settings = await SchedulerSettings.findOne({}, { csvNotesAdd: 1, csvNotesRemove: 1, goQuietNote: 1, goRule: 1 }).lean() as { csvNotesAdd?: string[]; csvNotesRemove?: string[]; goQuietNote?: boolean; goRule?: unknown } | null;
+  const lower = (ev.Event_Name ?? '').toLowerCase();
+  const team = [...MLB_TEAMS, ...NFL_TEAMS].find(t => lower.includes(t.toLowerCase())) ?? null;
+  const fact = await loadGoFacts().then(d => d.facts.find(f => f.id === String(ev.mapping_id)) ?? null).catch(() => null);
+  const quiet = fact && matchGoRule(normalizeGoRule(settings?.goRule), fact) ? fact : null;
+  const goSwitch = !!settings?.goQuietNote;
+  const own = normalizeNoteLists(ev);
+  const global = buildCsvNoteRules(settings);
+  return {
+    own,
+    global: normalizeNoteLists(settings),
+    team,
+    go: { switchOn: goSwitch, quiet: !!quiet, fact },
+    // Without this event's lists, then with them
+    withoutOwn: eventInternalNotes(!!team, goSwitch && !!quiet, global),
+    result: eventInternalNotes(!!team, goSwitch && !!quiet, global, buildCsvNoteRules(own)),
+  };
+}
+
+/** Saves an event's own add/remove notes lists (a note in both stays in add). */
+export async function setEventCsvNotes(eventId: string, csvNotesAdd: string[], csvNotesRemove: string[]) {
+  if (!eventId || !Array.isArray(csvNotesAdd) || !Array.isArray(csvNotesRemove)) return { error: 'Invalid input' };
+  await dbConnect();
+  const lists = normalizeNoteLists({ csvNotesAdd, csvNotesRemove });
+  const res = await Event.updateOne({ _id: eventId }, { $set: lists }).maxTimeMS(5000);
+  return res.matchedCount ? { success: true, ...lists } : { error: 'Event not found' };
+}
+
 export async function getSchedulerSettings() {
   await dbConnect();
   try {
@@ -1663,6 +1885,8 @@ export async function updateSchedulerSettings(updates: {
   minSeatFilter?: number;
   minSeatFilterMode?: 'row' | 'section';
   dominatedListingsEnabled?: boolean;
+  goQuietNote?: boolean;
+  goRule?: GoGroup;
   csvNotesAdd?: string[];
   csvNotesRemove?: string[];
 }) {

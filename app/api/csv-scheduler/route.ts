@@ -11,6 +11,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { requireFeatureFlag } from '@/lib/featureFlags';
 import { startCsvRun, getCsvRunSummary, CSV_RUN_SOURCE_LABELS, type CsvRunStats } from '@/lib/csvRunLock';
 import { normalizeNoteLists } from '@/lib/csvNotes';
+import { normalizeGoRule, type GoGroup } from '@/lib/goRule';
 
 // Scheduler metrics for monitoring
 interface SchedulerMetrics {
@@ -328,6 +329,8 @@ interface SchedulerResponse {
     minSeatFilter: number;
     minSeatFilterMode: 'row' | 'section';
     dominatedListingsEnabled: boolean;
+    goQuietNote: boolean;
+    goRule: GoGroup;
     csvNotesAdd: string[];
     csvNotesRemove: string[];
   };
@@ -375,6 +378,8 @@ export async function GET(request: Request) {
         minSeatFilter: settings.minSeatFilter ?? 0,
         minSeatFilterMode: settings.minSeatFilterMode ?? 'section',
         dominatedListingsEnabled: settings.dominatedListingsEnabled ?? false,
+        goQuietNote: settings.goQuietNote ?? false,
+        goRule: normalizeGoRule(settings.goRule),
         ...normalizeNoteLists(settings),
       },
       csvRuns: await getCsvRunSummary().catch(() => undefined),
@@ -505,6 +510,8 @@ export async function POST(req: NextRequest) {
         minSeatFilter?: number;
         minSeatFilterMode?: 'row' | 'section';
         dominatedListingsEnabled?: boolean;
+        goQuietNote?: boolean;
+        goRule?: GoGroup;
         csvNotesAdd?: string[];
         csvNotesRemove?: string[];
       } = {};
@@ -516,6 +523,8 @@ export async function POST(req: NextRequest) {
       if (typeof body.minSeatFilter === 'number') updates.minSeatFilter = Math.min(Math.max(body.minSeatFilter, 0), 100);
       if (body.minSeatFilterMode === 'row' || body.minSeatFilterMode === 'section') updates.minSeatFilterMode = body.minSeatFilterMode;
       if (typeof body.dominatedListingsEnabled === 'boolean') updates.dominatedListingsEnabled = body.dominatedListingsEnabled;
+      if (typeof body.goQuietNote === 'boolean') updates.goQuietNote = body.goQuietNote;
+      if (body.goRule && typeof body.goRule === 'object') updates.goRule = normalizeGoRule(body.goRule);
       // Both lists are saved together so a note can't be left in both.
       if (Array.isArray(body.csvNotesAdd) && Array.isArray(body.csvNotesRemove)) {
         Object.assign(updates, normalizeNoteLists(body));

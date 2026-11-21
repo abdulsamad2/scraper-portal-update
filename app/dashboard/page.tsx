@@ -48,6 +48,8 @@ interface LastDeletedEvent {
   timezoneAbbr: string;
   localTimeAtDeletion: string;
   pktTimeAtDeletion: string;
+  reason?: 'event-passed' | 'low-seat';
+  seatsLeft?: number;
 }
 
 // Shared by the sections that need them, so each is read once per request.
@@ -323,7 +325,9 @@ async function RecentlyStopped() {
                     </div>
                   )}
                 </div>
-                <span className="ml-3 inline-flex px-2 py-0.5 rounded-full text-[10px] font-medium bg-amber-100 text-amber-700 flex-shrink-0">Stopped</span>
+                {evt.reason === 'low-seat'
+                  ? <span className="ml-3 inline-flex px-2 py-0.5 rounded-full text-[10px] font-medium bg-rose-100 text-rose-700 flex-shrink-0">Low seats{evt.seatsLeft != null ? ` · ${evt.seatsLeft} left` : ''}</span>
+                  : <span className="ml-3 inline-flex px-2 py-0.5 rounded-full text-[10px] font-medium bg-amber-100 text-amber-700 flex-shrink-0">Event time</span>}
               </div>
               <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <div className="flex items-center space-x-2 px-3 py-2 rounded-lg bg-green-50 border border-green-100">

@@ -564,3 +564,6 @@ export function stockChange(first?: StockPoint | null, last?: StockPoint | null)
   const days = Math.round((Date.parse(last.date) - Date.parse(first.date)) / 86_400_000);
   return { pct, days, since: first.date, trend: pct <= -5 ? 'down' as const : pct >= 5 ? 'up' as const : 'flat' as const };
 }
+
+/** GoTickets as Automatiq names it on orders. */
+export const GO_MARKET = 'go_tickets';

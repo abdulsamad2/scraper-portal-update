@@ -1,10 +1,13 @@
+import mongoose from 'mongoose';
 import dbConnect from '@/lib/dbConnect';
+import type { GoFacts } from '@/lib/goRule';
+import { hasGoNote } from '@/lib/csvNotes';
 import { Event } from '@/models/eventModel';
 import { Order } from '@/models/orderModel';
 import { ConsecutiveGroup } from '@/models/seatModel';
 import { SYNC_API_BASE, tagsText } from '@/lib/orderSync';
 import { loadStockChange } from '@/lib/inventorySnapshot';
-import { ticketTypeOf, type ScoreEvent, type ScoreOrder, type StockPoint } from '@/lib/scorecard';
+import { ticketTypeOf, GO_MARKET, type ScoreEvent, type ScoreOrder, type StockPoint } from '@/lib/scorecard';
 
 /**
  * What the scorecard is computed from: the active events, how many listings
@@ -180,4 +183,97 @@ export async function loadEventSections(mappingId: string): Promise<Array<{ sect
     avgPrice: r.avgPrice ?? 0,
     minPrice: r.minPrice ?? 0,
   }));
+}
+
+/** goHeld: the event went out with GO_NOTE (kept off GoTickets); undefined for exports saved before this was recorded. */
+export interface ExportCounts { at: number | null; byEvent: Map<string, { rows: number; seats: number; goHeld?: boolean }> }
+export interface GoFactsData { at: number; facts: GoFacts[]; lastExport: ExportCounts }
+const GO_CACHE_MS = 10 * 60_000;
+const DAY_MS = 86_400_000;
+const goCache = globalThis as unknown as { __goFacts?: GoFactsData };
+
+/** What each event had in the last scheduled export, after every filter: written at the end of each build. Never throws. */
+export async function saveExportCounts(rows: Array<{ event_id: string; quantity: number; internal_notes?: string }>): Promise<void> {
+  try {
+    // [rows, seats, went out with GO_NOTE]. Notes are per event, so any row tells.
+    const by = new Map<string, [number, number, number]>();
+    for (const r of rows) {
+      const t = by.get(r.event_id) ?? [0, 0, hasGoNote(r.internal_notes) ? 1 : 0];
+      t[0]++; t[1] += r.quantity || 0; by.set(r.event_id, t);
+    }
+    await dbConnect();
+    await mongoose.connection.db!.collection('csv_export_counts').replaceOne(
+      { _id: 'latest' as unknown as never },
+      { at: new Date(), events: [...by].map(([id, [n, seats, go]]) => [id, n, seats, go]) },
+      { upsert: true },
+    );
+  } catch (e) { console.error('[CSV] could not save export counts:', e); }
+}
+
+export async function loadExportCounts(): Promise<ExportCounts> {
+  await dbConnect();
+  const doc = await mongoose.connection.db!.collection('csv_export_counts').findOne({ _id: 'latest' as unknown as never }) as { at?: Date; events?: Array<[string, number, number, number?]> } | null;
+  return {
+    at: doc?.at ? new Date(doc.at).getTime() : null,
+    byEvent: new Map((doc?.events ?? []).map(([id, rows, seats, go]) => [String(id), { rows, seats, goHeld: go === undefined ? undefined : go === 1 }])),
+  };
+}
+
+/**
+ * Scorecard facts per active event for the -gotick rule (lib/goRule.ts), and the
+ * last export's counts. Kept 10 minutes, so each CSV run costs nothing.
+ * Orders are the stored copy the order sync keeps current; activation as on the scorecard.
+ */
+export async function loadGoFacts(): Promise<GoFactsData> {
+  const hit = goCache.__goFacts;
+  if (hit && Date.now() - hit.at < GO_CACHE_MS) return hit;
+  await dbConnect();
+  const events = await Event.find({ Skip_Scraping: false, mapping_id: { $exists: true, $ne: null } },
+    { mapping_id: 1, Event_Name: 1, eventType: 1, Event_DateTime: 1, createdAt: 1, scrapingStartedAt: 1, _id: 0 }).lean() as unknown as
+    Array<{ mapping_id: string; Event_Name?: string; eventType?: string; Event_DateTime?: Date; createdAt?: Date; scrapingStartedAt?: Date | null }>;
+  const ids = events.map((e) => String(e.mapping_id));
+  const unknown = events.filter((e) => !e.scrapingStartedAt).map((e) => String(e.mapping_id));
+  const [orders, firstRows, lastExport] = await Promise.all([
+    Order.find({ pos_event_id: { $in: ids }, status: { $nin: ['rejected'] } }, { pos_event_id: 1, marketplace: 1, order_date: 1, _id: 0 }).lean() as unknown as
+      Promise<Array<{ pos_event_id: string; marketplace?: string; order_date?: Date }>>,
+    unknown.length
+      ? ConsecutiveGroup.aggregate([{ $match: { mapping_id: { $in: unknown } } }, { $group: { _id: '$mapping_id', first: { $min: '$createdAt' } } }]).allowDiskUse(true)
+      : Promise.resolve([]),
+    loadExportCounts(),
+  ]);
+  const first = new Map((firstRows as Array<{ _id: string; first?: Date }>).map((r) => [String(r._id), r.first ? new Date(r.first).getTime() : 0]));
+  const byEvent = new Map<string, Array<{ go: boolean; at: number }>>();
+  for (const o of orders) {
+    const at = o.order_date ? new Date(o.order_date).getTime() : NaN;
+    if (!Number.isFinite(at)) continue;
+    const k = String(o.pos_event_id);
+    (byEvent.get(k) ?? byEvent.set(k, []).get(k)!).push({ go: o.marketplace === GO_MARKET, at });
+  }
+  const now = Date.now();
+  const days = (ms: number) => Math.floor(ms / DAY_MS);
+  const facts: GoFacts[] = events.map((e) => {
+    const id = String(e.mapping_id);
+    const start = e.scrapingStartedAt
+      ? new Date(e.scrapingStartedAt).getTime()
+      : Math.max(e.createdAt ? new Date(e.createdAt).getTime() : 0, first.get(id) ?? 0) || null;
+    const sold = byEvent.get(id) ?? [];
+    const lastGo = Math.max(-Infinity, ...sold.filter((o) => o.go).map((o) => o.at));
+    const lastAny = Math.max(-Infinity, ...sold.map((o) => o.at));
+    const since = sold.filter((o) => start != null && o.at >= start);
+    return {
+      id,
+      name: e.Event_Name ?? '',
+      category: e.eventType || 'Other',
+      daysActive: start != null ? days(now - start) : null,
+      daysOut: e.Event_DateTime ? days(new Date(e.Event_DateTime).getTime() - now) : null,
+      daysSinceGoSale: Number.isFinite(lastGo) ? days(now - lastGo) : null,
+      daysSinceSale: Number.isFinite(lastAny) ? days(now - lastAny) : null,
+      goSales: since.filter((o) => o.go).length,
+      sales: since.length,
+      seats: lastExport.byEvent.get(id)?.seats ?? 0,
+    };
+  });
+  const fresh: GoFactsData = { at: Date.now(), facts, lastExport };
+  goCache.__goFacts = fresh;
+  return fresh;
 }

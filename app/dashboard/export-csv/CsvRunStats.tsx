@@ -2,10 +2,11 @@
 
 import { useEffect, useState } from 'react';
 import moment from 'moment';
-import { Gauge, Loader, CheckCircle2, XCircle, AlertTriangle } from 'lucide-react';
+import { Gauge, Loader2, CheckCircle2, XCircle, AlertTriangle } from 'lucide-react';
 import type { CsvRunSummary } from '@/lib/csvRunLock';
 
 const POLL_MS = 15_000;
+const SHOWN = 5;
 
 const SOURCE_LABELS: Record<string, string> = {
   scheduler: 'Scheduled',
@@ -21,20 +22,10 @@ function formatMs(ms: number | null | undefined): string {
   return `${Math.floor(secs / 60)}m ${Math.round(secs % 60)}s`;
 }
 
-function Stat({ label, value, hint }: { label: string; value: string; hint?: string }) {
-  return (
-    <div className="rounded-xl bg-slate-50 border border-slate-100 px-4 py-3">
-      <p className="text-xs font-medium text-slate-500">{label}</p>
-      <p className="text-2xl font-bold text-slate-800 tabular-nums mt-0.5">{value}</p>
-      {hint && <p className="text-xs text-slate-400 mt-0.5">{hint}</p>}
-    </div>
-  );
-}
-
 /**
- * Average CSV generation time and the run in progress, from the run history
- * kept on SchedulerSettings (lib/csvRunLock.ts). Covers every worker and every
- * way a CSV is built, and survives restarts.
+ * CSV generation time in brief: the run in progress, the averages, and the
+ * last few runs as bars. Read from the run history kept on SchedulerSettings
+ * (lib/csvRunLock.ts), so it covers every worker and survives restarts.
  */
 export default function CsvRunStats() {
   const [summary, setSummary] = useState<CsvRunSummary | null>(null);
@@ -56,87 +47,72 @@ export default function CsvRunStats() {
   if (!summary) return null;
   const { current, averages, recent } = summary;
   const elapsed = current.running && current.startedAt ? now - new Date(current.startedAt).getTime() : 0;
+  const runs = recent.slice(0, SHOWN);
+  const longest = Math.max(1, ...runs.map((r) => r.durationMs ?? 0));
 
   return (
-    <div className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
-      <div className="px-6 py-4 border-b border-slate-100 flex flex-wrap items-center gap-3">
-        <div className="w-8 h-8 bg-gradient-to-br from-cyan-500 to-blue-600 rounded-lg flex items-center justify-center">
-          <Gauge className="w-4 h-4 text-white" />
-        </div>
-        <div className="flex-1 min-w-0">
-          <h3 className="text-lg font-semibold text-slate-800">CSV Generation Time</h3>
-          <p className="text-xs text-slate-500">
-            {averages.runs
-              ? `Averages over the last ${averages.runs} successful run${averages.runs === 1 ? '' : 's'}`
-              : 'No completed runs recorded yet'}
-          </p>
-        </div>
+    <section aria-label="CSV generation time" className="bg-white rounded-2xl shadow-sm border border-slate-200 p-4 sm:p-5">
+      <div className="flex flex-wrap items-center gap-2">
+        <h2 className="text-sm font-semibold text-slate-900 flex items-center gap-1.5 mr-auto">
+          <Gauge className="w-4 h-4 text-slate-400" aria-hidden /> Generation time
+        </h2>
         {current.running ? (
-          <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold bg-amber-50 text-amber-800 border border-amber-200">
-            <Loader className="w-3.5 h-3.5 animate-spin" />
-            Generating now · {SOURCE_LABELS[current.source || ''] || current.source} · {formatMs(elapsed)}
-            {averages.durationMs ? ` / ~${formatMs(averages.durationMs)}` : ''}
+          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-amber-50 text-amber-800 ring-1 ring-amber-200">
+            <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden />
+            {SOURCE_LABELS[current.source || ''] || current.source} · {formatMs(elapsed)}
+            {averages.durationMs ? <span className="text-amber-600/70">/ ~{formatMs(averages.durationMs)}</span> : null}
           </span>
         ) : (
-          <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold bg-slate-50 text-slate-500 border border-slate-200">
-            Idle
-          </span>
+          <span className="px-2.5 py-1 rounded-full text-xs font-medium bg-slate-100 text-slate-500">Idle</span>
         )}
       </div>
 
-      <div className="p-6 space-y-5">
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-          <Stat label="Avg generation" value={formatMs(averages.generationMs)} hint="Building the CSV" />
-          <Stat label="Avg upload" value={formatMs(averages.uploadMs)} hint="Sending to sync" />
-          <Stat label="Avg total" value={formatMs(averages.durationMs)} hint="Start to finish" />
-          <Stat
-            label="Avg records"
-            value={averages.recordCount != null ? averages.recordCount.toLocaleString() : '—'}
-            hint="Listings per CSV"
-          />
-        </div>
-
-        {recent.length > 0 && (
-          <div className="overflow-x-auto -mx-6 px-6">
-            <table className="w-full text-sm">
-              <thead>
-                <tr className="text-left text-xs font-semibold text-slate-500 uppercase tracking-wide">
-                  <th className="py-2 pr-3">Started</th>
-                  <th className="py-2 pr-3">Source</th>
-                  <th className="py-2 pr-3 text-right">Generation</th>
-                  <th className="py-2 pr-3 text-right">Upload</th>
-                  <th className="py-2 pr-3 text-right">Total</th>
-                  <th className="py-2 pr-3 text-right">Records</th>
-                  <th className="py-2">Result</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {recent.map((r) => (
-                  <tr key={`${r.startedAt}-${r.source}`} className="text-slate-700">
-                    <td className="py-2 pr-3 whitespace-nowrap" title={moment(r.startedAt).format('MMM D, HH:mm:ss')}>
-                      {moment(r.startedAt).format('MMM D, HH:mm')}
-                    </td>
-                    <td className="py-2 pr-3 whitespace-nowrap">{SOURCE_LABELS[r.source] || r.source}</td>
-                    <td className="py-2 pr-3 text-right tabular-nums">{formatMs(r.generationMs)}</td>
-                    <td className="py-2 pr-3 text-right tabular-nums">{r.uploadMs ? formatMs(r.uploadMs) : '—'}</td>
-                    <td className="py-2 pr-3 text-right tabular-nums font-medium">{formatMs(r.durationMs)}</td>
-                    <td className="py-2 pr-3 text-right tabular-nums">{r.recordCount != null ? r.recordCount.toLocaleString() : '—'}</td>
-                    <td className="py-2 whitespace-nowrap" title={r.error || ''}>
-                      {r.status === 'success' ? (
-                        <span className="inline-flex items-center gap-1 text-emerald-700"><CheckCircle2 className="w-4 h-4" /> OK</span>
-                      ) : r.status === 'empty' ? (
-                        <span className="inline-flex items-center gap-1 text-amber-700"><AlertTriangle className="w-4 h-4" /> Empty</span>
-                      ) : (
-                        <span className="inline-flex items-center gap-1 text-red-700"><XCircle className="w-4 h-4" /> Failed</span>
-                      )}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+      {/* Averages, one row */}
+      <dl className="mt-3 grid grid-cols-4 gap-2 text-center">
+        {[
+          ['Build', formatMs(averages.generationMs)],
+          ['Upload', formatMs(averages.uploadMs)],
+          ['Total', formatMs(averages.durationMs)],
+          ['Records', averages.recordCount != null ? averages.recordCount.toLocaleString() : '—'],
+        ].map(([label, value]) => (
+          <div key={label} className="rounded-xl bg-slate-50 px-2 py-2">
+            <dt className="text-[11px] text-slate-500">{label}</dt>
+            <dd className="text-sm font-semibold text-slate-900 tabular-nums">{value}</dd>
           </div>
-        )}
-      </div>
-    </div>
+        ))}
+      </dl>
+      <p className="mt-1.5 text-[11px] text-slate-400">
+        {averages.runs ? `Average of the last ${averages.runs} successful run${averages.runs === 1 ? '' : 's'}` : 'No completed runs yet'}
+      </p>
+
+      {/* Last few runs */}
+      {runs.length > 0 && (
+        <ul className="mt-3 space-y-1.5">
+          {runs.map((r) => {
+            const ok = r.status === 'success', empty = r.status === 'empty';
+            return (
+              <li key={`${r.startedAt}-${r.source}`} className="grid grid-cols-[4.5rem_1fr_auto] items-center gap-2 text-xs"
+                title={`${moment(r.startedAt).format('MMM D, HH:mm:ss')} · ${SOURCE_LABELS[r.source] || r.source} · build ${formatMs(r.generationMs)}${r.uploadMs ? ` · upload ${formatMs(r.uploadMs)}` : ''}${r.error ? ` · ${r.error}` : ''}`}>
+                <span className="text-slate-500 tabular-nums whitespace-nowrap">{moment(r.startedAt).format('HH:mm')}</span>
+                <span className="relative h-5 rounded-md bg-slate-100 overflow-hidden">
+                  <span className={`absolute inset-y-0 left-0 rounded-md ${ok ? 'bg-indigo-200' : empty ? 'bg-amber-200' : 'bg-rose-200'}`}
+                    style={{ width: `${Math.max(4, ((r.durationMs ?? 0) / longest) * 100)}%` }} />
+                  <span className="relative px-2 leading-5 text-slate-700 whitespace-nowrap">
+                    {SOURCE_LABELS[r.source] || r.source}
+                    {r.recordCount != null && <span className="text-slate-400"> · {r.recordCount.toLocaleString()}</span>}
+                  </span>
+                </span>
+                <span className="flex items-center gap-1 tabular-nums font-medium text-slate-800 whitespace-nowrap">
+                  {formatMs(r.durationMs)}
+                  {ok ? <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500" aria-label="OK" />
+                    : empty ? <AlertTriangle className="w-3.5 h-3.5 text-amber-500" aria-label="Empty" />
+                      : <XCircle className="w-3.5 h-3.5 text-rose-500" aria-label="Failed" />}
+                </span>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </section>
   );
 }
