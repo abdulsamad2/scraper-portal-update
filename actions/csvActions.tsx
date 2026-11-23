@@ -57,6 +57,7 @@ import {
 } from '@/lib/dominatedListings';
 import { calculateSplitConfiguration } from '@/lib/csvSplits';
 import { loadGoFacts, saveExportCounts, loadExportCounts, GO_BACKTEST_DAYS } from '@/lib/scorecardData';
+import { RETURN_HOLD_MIN, RETURN_HOLD_CAP_MIN, UNDERCUT_PCT, heldAfterGone, isUndercut } from '@/lib/dropHold';
 import { normalizeGoRule, matchGoRule, goHolds, goReleased, backtestGoRule, type GoGroup } from '@/lib/goRule';
 import { buildCsvNoteRules, eventInternalNotes, normalizeNoteLists, includesNote, hasGoNote, GO_NOTE, type CsvNoteRules } from '@/lib/csvNotes';
 import { changedEvents, dropStaleRows, type VersionMap } from '@/lib/inventoryRecheck';
@@ -286,7 +287,24 @@ async function buildDropQuarantineFilter(mappingIds: string[]): Promise<Exclusio
     ).lean() as unknown as Array<{
       eventId?: string; section?: string; row?: string; newSeats?: string[];
     }>;
-    if (drops.length === 0) return ALLOW_ALL;
+    // Seats that vanished recently and may be back. Each return used to count as a brand-new drop, and only if the
+    // tracker logged it (it did for a third); now the seats stay out for an hour after they last went gone, and an
+    // hour more for every time they have done it. Independent of the tracker logging the return.
+    const now = Date.now();
+    const goneRows = RETURN_HOLD_MIN > 0 ? await SeatDrop.find(
+      { status: 'gone', goneAt: { $gte: new Date(now - RETURN_HOLD_CAP_MIN * 60_000) } },
+      { eventId: 1, section: 1, row: 1, newSeats: 1, goneAt: 1, _id: 0 }
+    ).lean() as unknown as Array<{ eventId?: string; section?: string; row?: string; newSeats?: string[]; goneAt?: Date }> : [];
+    const goneBlocks = new Map<string, { d: typeof goneRows[number]; times: number; last: number }>();
+    for (const d of goneRows) {
+      const k = `${d.eventId}|${d.section}|${d.row}|${(d.newSeats ?? []).join(',')}`;
+      const b = goneBlocks.get(k) ?? goneBlocks.set(k, { d, times: 0, last: 0 }).get(k)!;
+      b.times++;
+      b.last = Math.max(b.last, d.goneAt ? new Date(d.goneAt).getTime() : 0);
+    }
+    const returned = [...goneBlocks.values()].filter((b) => heldAfterGone(b.times, b.last, now)).map((b) => b.d);
+    const activeDropCount = drops.length;
+    drops.push(...returned);
 
     // A drop stores only its Event_ID, so mapping_id — which is what a CSV row
     // is keyed by — is resolved from the Event row. One batched lookup, and it
@@ -315,10 +333,36 @@ async function buildDropQuarantineFilter(mappingIds: string[]): Promise<Exclusio
       if (!set) { set = new Set(); quarantined.set(k, set); }
       for (const seat of d.newSeats ?? []) set.add(String(seat).trim());
     }
+    // A new price far under everything settled in its section, whether or not the tracker called it a price cut.
+    // A repriced seat gets a new row, so a row younger than the hold is a price that has not yet proven itself.
+    let undercut = 0;
+    if (UNDERCUT_PCT > 0) {
+      const young = await ConsecutiveGroup.find(
+        { mapping_id: { $in: mappingIds }, createdAt: { $gte: new Date(now - holdMs) } },
+        { mapping_id: 1, section: 1, row: 1, seats: 1, 'inventory.listPrice': 1, _id: 0 }
+      ).lean() as unknown as Array<{ mapping_id?: string; section?: string; row?: string; seats?: unknown[]; inventory?: { listPrice?: number } }>;
+      if (young.length > 0) {
+        const settled = await ConsecutiveGroup.aggregate([
+          { $match: { mapping_id: { $in: [...new Set(young.map((y) => y.mapping_id))] }, createdAt: { $lt: new Date(now - holdMs) } } },
+          { $group: { _id: { m: '$mapping_id', s: '$section' }, min: { $min: '$inventory.listPrice' } } },
+        ]).allowDiskUse(true) as Array<{ _id: { m: string; s: string }; min: number }>;
+        const settledMin = new Map(settled.map((x) => [`${x._id.m}|${x._id.s}`, x.min]));
+        for (const y of young) {
+          const mid = String(y.mapping_id ?? '');
+          if (!isUndercut(y.inventory?.listPrice, settledMin.get(`${mid}|${y.section}`))) continue;
+          undercut++;
+          const k = key(mid, y.section ?? '', y.row ?? '');
+          let set = quarantined.get(k);
+          if (!set) { set = new Set(); quarantined.set(k, set); }
+          for (const seat of y.seats ?? []) set.add(String((seat as { number?: unknown })?.number ?? seat).trim());
+        }
+      }
+    }
     if (quarantined.size === 0) return ALLOW_ALL;
 
     console.log(
-      `[CSV] Drop quarantine active: ${quarantined.size} section/row group(s) under ${holdMs / 60000} min old`
+      `[CSV] Drop hold: ${quarantined.size} section/row group(s) — ${activeDropCount} drop(s) under ${holdMs / 60000} min old, ` +
+      `${returned.length} block(s) that went gone in the last ${RETURN_HOLD_CAP_MIN} min, ${undercut} new listing(s) ${UNDERCUT_PCT}%+ under their section`
     );
 
     return (record) => {
