@@ -393,10 +393,10 @@ async function Scorecard({ params }: { params: Params }) {
               <thead className="border-y border-slate-100">
                 <tr className="text-left text-[11px] uppercase tracking-wide font-medium text-slate-500 bg-slate-50/70">
                   <th scope="col" title="The marketplace the order came through" className="px-4 py-2">Market</th>
-                  <th scope="col" title="Orders sold there in this period" className="px-4 py-2 text-right">Sales</th>
-                  <th scope="col" title="Average value of one order" className="px-4 py-2 text-right whitespace-nowrap">Average order</th>
-                  <th scope="col" title="Average price of one ticket" className="hidden md:table-cell px-4 py-2 text-right whitespace-nowrap">Per ticket</th>
-                  <th scope="col" title="Average number of tickets in one order" className="hidden lg:table-cell px-4 py-2 text-right whitespace-nowrap">Tickets per order</th>
+                  <th scope="col" title="Orders sold there in this period" className="px-4 py-2 text-right">Orders sold</th>
+                  <th scope="col" title="Revenue divided by the number of orders sold" className="px-4 py-2 text-right whitespace-nowrap">Average order</th>
+                  <th scope="col" title="Revenue divided by the number of tickets sold" className="hidden md:table-cell px-4 py-2 text-right whitespace-nowrap">Per ticket</th>
+                  <th scope="col" title="Tickets sold divided by the number of orders sold" className="hidden lg:table-cell px-4 py-2 text-right whitespace-nowrap">Tickets per order</th>
                   <th scope="col" title="Orders we had to reject, and their share of that marketplace's orders" className="px-4 py-2 text-right whitespace-nowrap">Rejected</th>
                   <th scope="col" title="How many days before the event its buyers usually order" className="hidden md:table-cell px-4 py-2 text-right whitespace-nowrap">Days ahead</th>
                   <th scope="col" className="px-4 py-2 whitespace-nowrap min-w-[11rem]" title="Where its sales sit among all sales of the same events: left = our cheapest seats, right = our dearest">Seats it takes</th>
@@ -582,10 +582,10 @@ async function Scorecard({ params }: { params: Params }) {
               <thead>
                 <tr className="text-left text-[11px] uppercase tracking-wide font-medium text-slate-500 bg-slate-50/70">
                   <th scope="col" title="How many days before the event the order was placed" className="px-4 py-2">Time to event</th>
-                  <th scope="col" title="Green: share of orders placed this far ahead. Grey: share of our listings sitting this far ahead." className="px-4 py-2 w-1/3">Share of sales vs share of listings</th>
-                  <th scope="col" title="Orders placed this far ahead" className="px-4 py-2 text-right">Sales</th>
-                  <th scope="col" title="Share of revenue from orders placed this far ahead" className="hidden sm:table-cell px-4 py-2 text-right whitespace-nowrap">Share of money</th>
-                  <th scope="col" title="Average value of one order" className="hidden md:table-cell px-4 py-2 text-right whitespace-nowrap">Average order</th>
+                  <th scope="col" title="Green: share of orders placed this far ahead. Grey: share of our listings sitting this far ahead." className="px-4 py-2 w-1/3">Share of orders vs share of listings</th>
+                  <th scope="col" title="Orders placed this far ahead" className="px-4 py-2 text-right">Orders sold</th>
+                  <th scope="col" title="Revenue from orders placed this far ahead, divided by all revenue in the period" className="hidden sm:table-cell px-4 py-2 text-right whitespace-nowrap">Share of money</th>
+                  <th scope="col" title="Revenue divided by the number of orders sold" className="hidden md:table-cell px-4 py-2 text-right whitespace-nowrap">Average order</th>
                   <th scope="col" title="Active events that are this far from their date today" className="px-4 py-2 text-right whitespace-nowrap">Events now</th>
                   <th scope="col" className="px-4 py-2 text-right whitespace-nowrap" title="How often these listings sell compared with our average listing. 2× means twice as often; 0.5× means half as often. It is the share of orders divided by the share of listings.">Sells fast or slow?</th>
                 </tr>
@@ -625,10 +625,10 @@ async function Scorecard({ params }: { params: Params }) {
               <thead>
                 <tr className="text-left text-[11px] uppercase tracking-wide font-medium text-slate-500 bg-slate-50/70">
                   <th scope="col" title="The kind of event" className="px-4 py-2">Category</th>
-                  <th scope="col" title="This kind's share of all orders" className="hidden sm:table-cell px-4 py-2 w-1/4">Share of sales</th>
-                  <th scope="col" title="Orders sold" className="px-4 py-2 text-right">Sales</th>
-                  <th scope="col" title="Active events of this kind with at least one order" className="px-4 py-2 text-right whitespace-nowrap">Events that sold</th>
-                  <th scope="col" title="Average value of one order" className="hidden md:table-cell px-4 py-2 text-right whitespace-nowrap">Average order</th>
+                  <th scope="col" title="Orders sold for this kind of event, divided by all orders sold in the period" className="hidden sm:table-cell px-4 py-2 w-1/4">Share of orders</th>
+                  <th scope="col" title="Orders sold" className="px-4 py-2 text-right">Orders sold</th>
+                  <th scope="col" title="Active events of this kind with at least one order" className="px-4 py-2 text-right whitespace-nowrap">Events with an order</th>
+                  <th scope="col" title="Revenue divided by the number of orders sold" className="hidden md:table-cell px-4 py-2 text-right whitespace-nowrap">Average order</th>
                   <th scope="col" title="Share of this kind's orders that we had to reject" className="hidden md:table-cell px-4 py-2 text-right whitespace-nowrap">Rejected</th>
                   <th scope="col" title="Events listed 14 days or more without a single order" className="px-4 py-2 text-right whitespace-nowrap">Not selling 14+ days</th>
                 </tr>
@@ -858,11 +858,11 @@ async function Scorecard({ params }: { params: Params }) {
                 <tr className="text-left text-[11px] uppercase tracking-wide font-medium text-slate-500 bg-white/95 backdrop-blur">
                   <SortTh label="Event" by="soonest" sort={sort} href={href} />
                   <SortTh label="Activated" by="listedLongest" sort={sort} href={href} className="hidden sm:table-cell" />
-                  <SortTh label="Sales" by="sales" sort={sort} href={href} right />
-                  <SortTh label="Avg sale" by="average" sort={sort} href={href} right className="hidden md:table-cell" />
-                  <SortTh label="Failed" by="failed" sort={sort} href={href} right />
+                  <SortTh label="Orders sold" by="sales" sort={sort} href={href} right />
+                  <SortTh label="Average order" by="average" sort={sort} href={href} right className="hidden md:table-cell" />
+                  <SortTh label="Rejected" by="failed" sort={sort} href={href} right />
                   <th scope="col" className="px-4 py-2.5 whitespace-nowrap">Selling on</th>
-                  <SortTh label="Last sale" by="lastSale" sort={sort} href={href} className="hidden lg:table-cell" />
+                  <SortTh label="Last order" by="lastSale" sort={sort} href={href} className="hidden lg:table-cell" />
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -1170,10 +1170,10 @@ function PageLink({ href, disabled, label, children }: { href: string; disabled:
 const SORT_HELP: Record<string, string> = {
   Event: 'The event, its venue and date',
   Activated: 'When we started listing this event',
-  Sales: 'Orders sold for this event in the chosen period',
-  'Avg sale': 'Average value of one order for this event',
-  Failed: 'Orders for this event that we had to reject',
-  'Last sale': 'When this event last sold a ticket',
+  'Orders sold': 'Orders for this event in the chosen period that went through',
+  'Average order': 'Revenue from this event divided by its orders sold',
+  Rejected: 'Orders for this event that we had to refuse',
+  'Last order': 'When this event last had an order',
 };
 
 function SortTh({ label, by, sort, href, right, className = '' }: {
