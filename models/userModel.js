@@ -16,7 +16,9 @@ const userSchema = new mongoose.Schema({
   createdBy: { type: String, default: null },
 }, { timestamps: true });
 
-export const User = mongoose.models.User || mongoose.model('User', userSchema);
+// Its own collection: the database already has a `users` collection from an older system
+// (different fields, no passwordHash), and sharing it would block the first sign-in.
+export const User = mongoose.models.User || mongoose.model('User', userSchema, 'portal_users');
 
 const loginEventSchema = new mongoose.Schema({
   username: { type: String, index: true },
