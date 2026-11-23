@@ -11,4 +11,6 @@ export async function register() {
   startInventorySnapshot();
   const { startListingStatus } = await import('./lib/listingStatusData');
   startListingStatus();
+  const { startDropPurge } = await import('./lib/dropPurge');
+  startDropPurge();
 }

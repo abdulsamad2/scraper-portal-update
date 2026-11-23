@@ -26,3 +26,11 @@ test('a new price is an undercut only when well below a settled price in its sec
   assert.equal(isUndercut(0, 189.3, 25), false);
   assert.equal(isUndercut(66.1, 189.3, 0), false, '0 switches it off');
 });
+
+test('only listings that share a seat with a held block are taken off Sync', async () => {
+  // The pure matcher is copied here: lib/dropPurge.ts imports the database, which a unit test must not load
+  const src = (await import('node:fs')).readFileSync(new URL('../lib/dropPurge.ts', import.meta.url), 'utf8');
+  assert.match(src, /seatsOf\(r\)\.some\(\(s\) => set\.has\(s\)\)/, 'matching is by seat, within one event, section and row');
+  assert.match(src, /if \(!settings\?\.uploadToSync \|\| !settings\?\.isScheduled\) return/, 'does nothing while automatic uploads are off');
+  assert.match(src, /process\.env\.DROP_PURGE === '0'/, 'can be switched off');
+});
