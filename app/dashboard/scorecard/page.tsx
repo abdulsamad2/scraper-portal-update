@@ -587,7 +587,7 @@ async function Scorecard({ params }: { params: Params }) {
                   <th scope="col" title="Share of revenue from orders placed this far ahead" className="hidden sm:table-cell px-4 py-2 text-right whitespace-nowrap">Share of money</th>
                   <th scope="col" title="Average value of one order" className="hidden md:table-cell px-4 py-2 text-right whitespace-nowrap">Average order</th>
                   <th scope="col" title="Active events that are this far from their date today" className="px-4 py-2 text-right whitespace-nowrap">Events now</th>
-                  <th scope="col" className="px-4 py-2 text-right whitespace-nowrap" title="Share of sales divided by share of listings. Above 1: sells more than its share of the inventory.">Pull</th>
+                  <th scope="col" className="px-4 py-2 text-right whitespace-nowrap" title="How often these listings sell compared with our average listing. 2× means twice as often; 0.5× means half as often. It is the share of orders divided by the share of listings.">Sells fast or slow?</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -604,7 +604,7 @@ async function Scorecard({ params }: { params: Params }) {
                     <td className="hidden sm:table-cell px-4 py-2.5 text-right tabular-nums text-slate-700">{pct(b.revenueShare)}</td>
                     <td className="hidden md:table-cell px-4 py-2.5 text-right tabular-nums text-slate-700">{b.sales ? money(b.avgSale) : '—'}</td>
                     <td className="px-4 py-2.5 text-right tabular-nums text-slate-700">{num(b.events)}</td>
-                    <td className={`px-4 py-2.5 text-right tabular-nums font-medium ${b.pull == null ? 'text-slate-400' : b.pull >= 1 ? 'text-emerald-700' : b.pull < 0.5 ? 'text-rose-700' : 'text-slate-700'}`}>{b.pull == null ? '—' : `${b.pull.toFixed(1)}×`}</td>
+                    <td className={`px-4 py-2.5 text-right tabular-nums font-medium ${b.pull == null ? 'text-slate-400' : b.pull >= 1 ? 'text-emerald-700' : b.pull < 0.5 ? 'text-rose-700' : 'text-slate-700'}`}>{b.pull == null ? '—' : `${b.pull >= 1.2 ? 'Fast' : b.pull < 0.8 ? 'Slow' : 'Average'} · ${b.pull.toFixed(1)}×`}</td>
                   </tr>
                 ))}
               </tbody>
