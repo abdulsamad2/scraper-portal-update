@@ -1,14 +1,12 @@
 'use client';
 
 import { useState } from 'react';
-import { useRouter } from 'next/navigation';
 
 export default function LoginPage() {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
-  const router = useRouter();
 
   const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -25,8 +23,18 @@ export default function LoginPage() {
       const data = await res.json();
 
       if (res.ok && data.success) {
-        router.push('/dashboard');
-        router.refresh();
+        // Did the browser keep the session cookie? Over plain http it silently drops a Secure
+        // cookie, and the dashboard then bounces straight back here with no explanation.
+        const me = await fetch('/api/auth/me', { cache: 'no-store' }).catch(() => null);
+        if (!me?.ok) {
+          setError(window.location.protocol === 'http:'
+            ? 'Signed in, but this browser did not keep the session. The portal is open over http: use the https address, or set AUTH_COOKIE_SECURE=false on the server.'
+            : 'Signed in, but this browser did not keep the session. Check that cookies are allowed for this site.');
+          return;
+        }
+        // A full page load, not a soft one: the first dashboard request carries the new cookie and nothing stale is reused
+        window.location.assign('/dashboard');
+        return;
       } else {
         setError(data.error || 'Invalid username or password');
       }
