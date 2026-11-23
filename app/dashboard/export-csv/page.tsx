@@ -805,19 +805,17 @@ const ExportCsvPage: React.FC = () => {
       {/* Header: what the export is doing, and the actions people come here for */}
       <header className="flex flex-wrap items-start justify-between gap-4">
         <div className="min-w-0">
-          <div className="flex items-center gap-2.5">
-            <span className="w-11 h-11 rounded-2xl bg-gradient-to-br from-purple-600 to-indigo-600 text-white flex items-center justify-center shadow-lg shadow-purple-200" aria-hidden>
-              <Download className="w-5 h-5" />
-            </span>
-            <div>
-              <h1 className="text-3xl font-bold bg-gradient-to-r from-slate-800 to-slate-600 bg-clip-text text-transparent">Export CSV</h1>
-              <p className="text-slate-600 mt-1">Scheduler, uploads to Automatiq and inventory housekeeping</p>
-            </div>
-          </div>
+          <h1 className="text-2xl font-semibold text-slate-900">Export listings</h1>
+          <p className="text-sm text-slate-600 mt-1 max-w-prose">
+            Builds one file of everything we have for sale and sends it to Automatiq, which lists it on the marketplaces.
+            {' '}{settings.isScheduled
+              ? <>This runs by itself every <b className="text-slate-900">{settings.scheduleRateMinutes} minutes</b>.</>
+              : <b className="text-amber-700">Automatic runs are stopped, so the marketplaces are not being updated.</b>}
+          </p>
           <div className="mt-3 flex flex-wrap items-center gap-2 text-xs">
             <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full font-medium ring-1 ${settings.isScheduled ? 'bg-emerald-50 text-emerald-700 ring-emerald-200' : 'bg-slate-100 text-slate-500 ring-slate-200'}`}>
               <span className={`w-1.5 h-1.5 rounded-full ${settings.isScheduled ? 'bg-emerald-500 animate-pulse' : 'bg-slate-400'}`} aria-hidden />
-              Scheduler {settings.isScheduled ? 'running' : 'stopped'}
+              Automatic runs {settings.isScheduled ? 'on' : 'off'}
               {settings.isScheduled && (
                 <span className="font-mono tabular-nums text-emerald-800">
                   · {countdown === 'Running...' ? 'running now' : countdown ? `next in ${countdown}` : '…'}
@@ -825,7 +823,7 @@ const ExportCsvPage: React.FC = () => {
               )}
             </span>
             <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full font-medium ring-1 ${settings.uploadToSync ? 'bg-indigo-50 text-indigo-700 ring-indigo-200' : 'bg-slate-100 text-slate-500 ring-slate-200'}`}>
-              <Upload className="w-3 h-3" aria-hidden /> Auto-upload {settings.uploadToSync ? 'on' : 'off'}
+              <Upload className="w-3 h-3" aria-hidden /> Sending to Automatiq {settings.uploadToSync ? 'on' : 'off'}
             </span>
             {performanceMetrics?.lastUploadAt && (
               <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full font-medium ring-1 ${uploadOk ? 'bg-white text-slate-600 ring-slate-200' : 'bg-rose-50 text-rose-700 ring-rose-200'}`}
@@ -835,32 +833,32 @@ const ExportCsvPage: React.FC = () => {
               </span>
             )}
             {(performanceMetrics?.totalRuns ?? 0) > 0 && (
-              <span className="text-slate-400">{(performanceMetrics?.totalRuns ?? 0).toLocaleString()} scheduled runs</span>
+              <span className="text-slate-500">{(performanceMetrics?.totalRuns ?? 0).toLocaleString()} automatic runs so far</span>
             )}
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {featureFlags.csvDownload && (
             <button onClick={handleGenerateCsv} disabled={loading}
-              className="inline-flex items-center gap-2 h-10 px-4 text-sm font-semibold rounded-xl transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-indigo-500 disabled:opacity-50 disabled:cursor-not-allowed bg-blue-600 text-white hover:bg-blue-700 shadow-md shadow-blue-200">
-              <Download className="w-4 h-4" aria-hidden /> {loading ? 'Working…' : 'Download CSV'}
+              className="inline-flex items-center gap-2 h-10 px-4 text-sm font-semibold rounded-lg transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-indigo-500 disabled:opacity-50 disabled:cursor-not-allowed bg-white text-slate-700 ring-1 ring-slate-300 hover:bg-slate-50">
+              <Download className="w-4 h-4" aria-hidden /> {loading ? 'Working…' : 'Download file'}
             </button>
           )}
           {featureFlags.csvManualExport && settings.uploadToSync && (
             <button onClick={handleUploadCsv} disabled={loading}
-              className="inline-flex items-center gap-2 h-10 px-4 text-sm font-semibold rounded-xl transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-indigo-500 disabled:opacity-50 disabled:cursor-not-allowed bg-gradient-to-r from-purple-600 to-indigo-600 text-white hover:from-purple-700 hover:to-indigo-700 shadow-md shadow-purple-200">
-              <Upload className="w-4 h-4" aria-hidden /> {loading ? 'Working…' : 'Upload now'}
+              className="inline-flex items-center gap-2 h-10 px-4 text-sm font-semibold rounded-lg transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-indigo-500 disabled:opacity-50 disabled:cursor-not-allowed bg-indigo-600 text-white hover:bg-indigo-700">
+              <Upload className="w-4 h-4" aria-hidden /> {loading ? 'Working…' : 'Send now'}
             </button>
           )}
           {!settings.isScheduled ? (
             <button type="button" onClick={handleStartScheduler}
-              className="inline-flex items-center gap-2 h-10 px-4 text-sm font-semibold rounded-xl transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-indigo-500 disabled:opacity-50 disabled:cursor-not-allowed bg-gradient-to-r from-emerald-600 to-green-500 text-white hover:from-emerald-700 hover:to-green-600 shadow-md shadow-emerald-200">
-              <Play className="w-4 h-4" aria-hidden /> Start scheduler
+              className="inline-flex items-center gap-2 h-10 px-4 text-sm font-semibold rounded-lg transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-indigo-500 disabled:opacity-50 disabled:cursor-not-allowed bg-emerald-600 text-white hover:bg-emerald-700">
+              <Play className="w-4 h-4" aria-hidden /> Start automatic runs
             </button>
           ) : (
             <button type="button" onClick={handleStopScheduler}
-              className="inline-flex items-center gap-2 h-10 px-4 text-sm font-semibold rounded-xl transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-indigo-500 disabled:opacity-50 disabled:cursor-not-allowed bg-gradient-to-r from-red-600 to-rose-600 text-white hover:from-red-700 hover:to-rose-700 shadow-md shadow-red-200">
-              <Square className="w-4 h-4" aria-hidden /> Stop scheduler
+              className="inline-flex items-center gap-2 h-10 px-4 text-sm font-semibold rounded-lg transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-indigo-500 disabled:opacity-50 disabled:cursor-not-allowed bg-white text-rose-700 ring-1 ring-rose-300 hover:bg-rose-50">
+              <Square className="w-4 h-4" aria-hidden /> Stop automatic runs
             </button>
           )}
         </div>
@@ -869,35 +867,35 @@ const ExportCsvPage: React.FC = () => {
       <div className="grid xl:grid-cols-3 gap-5 items-start">
         {/* ── Settings ── */}
         <form onSubmit={handleSaveSettings} className="xl:col-span-2 bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
-          <div className="px-6 py-5 border-b border-slate-100 bg-gradient-to-r from-purple-50 via-indigo-50 to-blue-50 flex items-center gap-3">
-            <span className="w-10 h-10 rounded-xl bg-gradient-to-br from-purple-600 to-indigo-600 flex items-center justify-center shadow-sm" aria-hidden><Settings className="w-5 h-5 text-white" /></span>
+          <div className="px-6 py-4 border-b border-slate-100 flex items-center gap-2.5">
+            <Settings className="w-5 h-5 text-slate-400" aria-hidden />
             <div>
-              <h2 className="text-lg font-semibold text-slate-800">Export settings</h2>
-              <p className="text-sm text-slate-500">Saved settings apply to the next export</p>
+              <h2 className="text-base font-semibold text-slate-900">Settings</h2>
+              <p className="text-sm text-slate-500">Nothing changes until you press Save settings. Saved changes apply from the next run.</p>
             </div>
           </div>
 
           <div className="divide-y divide-slate-100">
             {/* Schedule & upload */}
-            <Section title="Schedule & upload" icon={<Timer className="w-3.5 h-3.5" />}>
+            <Section title="When it runs" hint="How often the file is built, and whether it is sent to Automatiq." icon={<Timer className="w-3.5 h-3.5" />}>
               <div className="flex items-center justify-between gap-4">
                 <div>
-                  <p className="text-sm font-medium text-slate-800">Upload to sync</p>
-                  <p className="text-xs text-slate-500">Send each scheduled CSV to the sync service</p>
+                  <p className="text-sm font-medium text-slate-900">Send each file to Automatiq</p>
+                  <p className="text-xs text-slate-600">Off: the file is still built, but the marketplaces keep what they had.</p>
                 </div>
-                <Switch on={settings.uploadToSync} label="Upload to sync" tone="indigo"
+                <Switch on={settings.uploadToSync} label="Send each file to Automatiq" tone="indigo"
                   onChange={() => setSettings(prev => ({ ...prev, uploadToSync: !prev.uploadToSync }))} />
               </div>
               <div className="grid sm:grid-cols-2 gap-3 mt-4">
-                <NumberField id="scheduleRateMinutes" label="Run every" unit="min" value={settings.scheduleRateMinutes} min={1} max={1440}
+                <NumberField id="scheduleRateMinutes" label="Build a new file every" unit="min" value={settings.scheduleRateMinutes} min={1} max={1440}
                   onChange={(v) => setSettings(prev => ({ ...prev, scheduleRateMinutes: v || 60 }))} />
-                <NumberField id="eventUpdateFilterMinutes" label="Only events updated in the last" unit="min" hint="0 = every event" value={settings.eventUpdateFilterMinutes} min={0} max={10080}
+                <NumberField id="eventUpdateFilterMinutes" label="Only include events refreshed in the last" unit="min" hint="Leaves out events whose prices we could not refresh recently. 0 = include every event." value={settings.eventUpdateFilterMinutes} min={0} max={10080}
                   onChange={(v) => setSettings(prev => ({ ...prev, eventUpdateFilterMinutes: v || 0 }))} />
               </div>
             </Section>
 
             {/* Filters */}
-            <Section title="Listing filters" icon={<Shield className="w-3.5 h-3.5" />}>
+            <Section title="What to leave out" hint="Listings that are risky or pointless to put on sale are skipped." icon={<Shield className="w-3.5 h-3.5" />}>
               <div className="grid lg:grid-cols-2 gap-3 items-start">
                 {featureFlags.minSeatFilter && (
                   <NlaControls
@@ -907,12 +905,12 @@ const ExportCsvPage: React.FC = () => {
                 <div className="rounded-xl ring-1 ring-slate-200 p-3.5">
                   <div className="flex items-start justify-between gap-3">
                     <div>
-                      <p className="text-sm font-medium text-slate-800 flex items-center gap-1.5"><Layers className="w-3.5 h-3.5 text-amber-500" aria-hidden />Dominated listings</p>
+                      <p className="text-sm font-medium text-slate-800 flex items-center gap-1.5"><Layers className="w-3.5 h-3.5 text-slate-400" aria-hidden />Skip rows nobody would pick</p>
                       <p className="text-xs text-slate-500 mt-0.5">
-                        Skip a listing when a row closer to the field is on sale at or below its per-seat price. Event exclusion rules can override it.
+                        If a better row (closer to the field) costs the same or less, the worse row is left out. Also called dominated listings. An event&rsquo;s own exclusion rules can override this.
                       </p>
                     </div>
-                    <Switch on={settings.dominatedListingsEnabled} label="Dominated listings" tone="amber"
+                    <Switch on={settings.dominatedListingsEnabled} label="Skip rows nobody would pick" tone="indigo"
                       onChange={() => setSettings(prev => ({ ...prev, dominatedListingsEnabled: !prev.dominatedListingsEnabled }))} />
                   </div>
                 </div>
@@ -920,12 +918,12 @@ const ExportCsvPage: React.FC = () => {
             </Section>
 
             {/* Internal notes */}
-            <Section title="Internal notes" icon={<StickyNote className="w-3.5 h-3.5" />}
+            <Section title="Marketplace codes" hint="Short codes written on each listing (the internal notes column) that tell Automatiq where it should not be listed." icon={<StickyNote className="w-3.5 h-3.5" />}
               aside={notesUnsaved ? <span className="text-xs font-medium text-amber-600">Unsaved</span> : <span className="text-xs text-slate-400">Saved</span>}>
               <div className="space-y-4">
                 <div>
-                  <p className="text-sm font-medium text-slate-800">Default notes</p>
-                  <p className="text-xs text-slate-500 mb-2">Automatiq routing flags the export puts on listings. Switch one off to stop sending it.</p>
+                  <p className="text-sm font-medium text-slate-900">Codes added automatically</p>
+                  <p className="text-xs text-slate-600 mb-2">Switch one off to stop writing it on listings.</p>
                   <ul className="space-y-2">
                     {[...DEFAULT_INTERNAL_NOTES, ...TEAM_INTERNAL_NOTES].map(n => {
                       const removed = noteRuleOf(settings, n) === 'remove';
@@ -984,11 +982,11 @@ const ExportCsvPage: React.FC = () => {
                 <div className="grid lg:grid-cols-2 gap-3">
                   {(['add', 'remove'] as const).map(rule => (
                     <NoteListEditor key={rule} rule={rule}
-                      label={{ add: 'Add notes', remove: 'Remove notes' }[rule]}
+                      label={{ add: 'Add a code to every listing', remove: 'Never write these codes' }[rule]}
                       color={({ add: 'emerald', remove: 'slate' } as const)[rule]}
                       hint={{
-                        add: 'Added to every exported listing. Separate several with spaces.',
-                        remove: 'Stripped from every listing, defaults included.',
+                        add: 'Written on every listing. Separate several with spaces.',
+                        remove: 'Removed from every listing, including the automatic ones above.',
                       }[rule]}
                       notes={settings[NOTE_LIST_KEY[rule]]}
                       ruleOf={(n) => noteRuleOf(settings, n)}
@@ -1001,7 +999,7 @@ const ExportCsvPage: React.FC = () => {
                   const show = (v: string) => v || <span className="text-amber-600">(blank)</span>;
                   return (
                     <div className="rounded-xl bg-slate-900 text-slate-100 px-3.5 py-2.5 text-xs font-mono space-y-1">
-                      <p className="font-sans text-xs text-slate-300">What the internal_notes column will contain</p>
+                      <p className="font-sans text-xs text-slate-300">Result: what gets written on each listing</p>
                       <p><span className="font-sans text-slate-300 inline-block w-32">Other events</span>{show(applyCsvNoteRules(defaultInternalNotes(false), rules))}</p>
                       <p><span className="font-sans text-slate-300 inline-block w-32">MLB/NFL events</span>{show(applyCsvNoteRules(defaultInternalNotes(true), rules))}</p>
                       {settings.goQuietNote && <p><span className="font-sans text-slate-300 inline-block w-32">{GO_NOTE} events</span>{show(applyCsvNoteRules(defaultInternalNotes(false, true), rules))}</p>}
@@ -1013,8 +1011,8 @@ const ExportCsvPage: React.FC = () => {
             </Section>
 
             {/* GoTickets */}
-            <Section title="GoTickets" icon={<Target className="w-3.5 h-3.5" />}
-              aside={settings.goQuietNote ? <span className="text-xs font-medium text-indigo-700">{GO_NOTE} on</span> : <span className="text-xs text-slate-400">{GO_NOTE} off</span>}>
+            <Section title="GoTickets" hint="Choose which events are listed on GoTickets." icon={<Target className="w-3.5 h-3.5" />}
+              aside={settings.goQuietNote ? <span className="text-xs font-medium text-emerald-700 bg-emerald-50 ring-1 ring-emerald-200 rounded-full px-2 py-0.5">On</span> : <span className="text-xs font-medium text-slate-500 bg-slate-100 rounded-full px-2 py-0.5">Off</span>}>
               <GoRuleSection enabled={settings.goQuietNote} rule={settings.goRule} Switch={Switch}
                 onToggle={() => setSettings(prev => ({ ...prev, goQuietNote: !prev.goQuietNote }))}
                 onChange={(goRule) => setSettings(prev => ({ ...prev, goRule }))} />
@@ -1022,9 +1020,9 @@ const ExportCsvPage: React.FC = () => {
 
             {/* Low seat auto-stop */}
             {featureFlags.lowSeatAutoStop && (
-              <Section title="Low-seat auto-stop" icon={<Zap className="w-3.5 h-3.5" />}>
+              <Section title="Stop events that are nearly sold out" hint="Protects against selling seats that are gone by the time we buy them." icon={<Zap className="w-3.5 h-3.5" />}>
                 <div className="flex flex-wrap items-center justify-between gap-4">
-                  <p className="text-xs text-slate-500 max-w-md">Stop an event and clear its inventory before each export when it has this many seats or fewer left.</p>
+                  <p className="text-sm text-slate-600 max-w-md">Before each run, an event with this many seats or fewer left is stopped and its listings are removed.</p>
                   <div className="flex items-center gap-3">
                     {settings.lowSeatAutoStop && (
                       <>
@@ -1035,7 +1033,7 @@ const ExportCsvPage: React.FC = () => {
                         <span className="text-xs text-slate-400 -ml-1">seats</span>
                       </>
                     )}
-                    <Switch on={settings.lowSeatAutoStop} label="Low-seat auto-stop" tone="amber"
+                    <Switch on={settings.lowSeatAutoStop} label="Stop events that are nearly sold out" tone="indigo"
                       onChange={() => setSettings(prev => ({ ...prev, lowSeatAutoStop: !prev.lowSeatAutoStop }))} />
                   </div>
                 </div>
@@ -1046,9 +1044,9 @@ const ExportCsvPage: React.FC = () => {
           {/* Save bar */}
           <div className="sticky bottom-0 px-6 py-3.5 border-t border-slate-200 bg-white/95 backdrop-blur flex items-center justify-between gap-3">
             <p role="status" className={`text-xs ${notesUnsaved ? 'text-amber-600 font-medium' : 'text-slate-400'}`}>
-              {notesUnsaved ? 'Unsaved note changes. Save to apply them to the next export.' : 'Changes apply to the next export.'}
+              {notesUnsaved ? 'You have unsaved changes to the marketplace codes.' : 'Changes apply from the next run.'}
             </p>
-            <button type="submit" className="inline-flex items-center gap-2 h-10 px-4 text-sm font-semibold rounded-xl transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-indigo-500 disabled:opacity-50 disabled:cursor-not-allowed h-11 px-6 bg-gradient-to-r from-purple-600 to-indigo-600 text-white hover:from-purple-700 hover:to-indigo-700 shadow-lg shadow-purple-200 hover:-translate-y-0.5">
+            <button type="submit" className="inline-flex items-center gap-2 h-10 px-4 text-sm font-semibold rounded-lg transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-indigo-500 disabled:opacity-50 disabled:cursor-not-allowed px-6 bg-indigo-600 text-white hover:bg-indigo-700">
               <CheckCircle2 className="w-4 h-4" aria-hidden /> Save settings
             </button>
           </div>
@@ -1061,7 +1059,7 @@ const ExportCsvPage: React.FC = () => {
           {/* Latest manual export and upload */}
           {(lastGen || performanceMetrics?.lastUploadAt) && (
             <section aria-label="Latest export" className="bg-white rounded-2xl shadow-sm border border-slate-200 p-4 sm:p-5 space-y-2 text-xs">
-              <h2 className="text-sm font-semibold text-slate-900 mb-1">Latest export</h2>
+              <h2 className="text-sm font-semibold text-slate-900 mb-1">Your last manual run</h2>
               {lastGen && (
                 <p className="flex items-start gap-2 text-slate-600">
                   <Download className="w-3.5 h-3.5 mt-0.5 text-indigo-500 shrink-0" aria-hidden />
@@ -1091,15 +1089,15 @@ const ExportCsvPage: React.FC = () => {
           {featureFlags.autoDelete && (
             <section aria-label="Auto-stop events" className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
               <div className="px-4 sm:px-5 py-3.5 border-b border-slate-100 flex items-center justify-between gap-2">
-                <h2 className="text-sm font-semibold text-slate-900 flex items-center gap-1.5"><Clock className="w-4 h-4 text-slate-400" aria-hidden />Auto-stop events</h2>
+                <h2 className="text-sm font-semibold text-slate-900 flex items-center gap-1.5"><Clock className="w-4 h-4 text-slate-400" aria-hidden />Stop events before they start</h2>
                 <span className={`text-[11px] font-medium px-2 py-0.5 rounded-full ${autoDeleteSettings.schedulerStatus === 'Running' ? 'bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200' : 'bg-slate-100 text-slate-500'}`}>
                   {autoDeleteSettings.schedulerStatus}
                 </span>
               </div>
               <div className="p-4 sm:p-5 space-y-4">
-                <p className="text-xs text-slate-500">Stops scraping and clears inventory before events start. Events stay in the database.</p>
+                <p className="text-xs text-slate-600">Shortly before an event starts, we stop tracking it and take its listings down. The event itself is kept.</p>
                 <div className="grid grid-cols-2 gap-3">
-                  <NumberField id="stopBeforeMinutes" label="Stop before" unit="min" value={autoDeleteSettings.stopBeforeMinutes} min={0} max={10080}
+                  <NumberField id="stopBeforeMinutes" label="Stop this long before the start" unit="min" value={autoDeleteSettings.stopBeforeMinutes} min={0} max={10080}
                     onChange={(v) => setAutoDeleteSettings((prev: AutoDeleteSettings) => ({ ...prev, stopBeforeMinutes: v || 120 }))} />
                   <NumberField id="scheduleIntervalMinutes" label="Check every" unit="min" value={autoDeleteSettings.scheduleIntervalMinutes} min={1} max={1440}
                     onChange={(v) => setAutoDeleteSettings((prev: AutoDeleteSettings) => ({ ...prev, scheduleIntervalMinutes: v || 15 }))} />
@@ -1108,7 +1106,7 @@ const ExportCsvPage: React.FC = () => {
                 <div className="rounded-xl ring-1 ring-rose-200 bg-rose-50/50 p-3 space-y-2">
                   <div className="flex items-center justify-between gap-3">
                     <div>
-                      <p className="text-xs font-semibold text-rose-800">Delete played events</p>
+                      <p className="text-xs font-semibold text-rose-800">Delete events that are over</p>
                       <p className="text-xs text-rose-700">Removes the event and its inventory after it has passed (a copy is archived)</p>
                     </div>
                     <Switch on={autoDeleteSettings.postEventDeleteEnabled} label="Delete played events" tone="rose"
@@ -1128,26 +1126,26 @@ const ExportCsvPage: React.FC = () => {
                 <div className="flex flex-wrap gap-2">
                   <button onClick={() => handleAutoDeleteSettingsUpdate({ stopBeforeMinutes: autoDeleteSettings.stopBeforeMinutes, scheduleIntervalMinutes: autoDeleteSettings.scheduleIntervalMinutes, postEventDeleteEnabled: autoDeleteSettings.postEventDeleteEnabled, postEventDeleteHoursAfter: autoDeleteSettings.postEventDeleteHoursAfter })}
                     disabled={isLoadingAutoDelete}
-                    className="inline-flex items-center gap-1.5 h-9 px-3.5 text-sm font-semibold rounded-xl shadow-sm transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-indigo-500 bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-50">
+                    className="inline-flex items-center gap-1.5 h-9 px-3.5 text-sm font-semibold rounded-lg transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-indigo-500 bg-indigo-600 text-white hover:bg-indigo-700 disabled:opacity-50">
                     <RefreshCw className="w-3.5 h-3.5" aria-hidden /> Save
                   </button>
                   {!autoDeleteSettings.isEnabled ? (
                     <button onClick={() => handleAutoDeleteToggle(true)} disabled={isLoadingAutoDelete}
-                      className="inline-flex items-center gap-1.5 h-9 px-3.5 text-sm font-semibold rounded-xl shadow-sm transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-indigo-500 bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-50">
+                      className="inline-flex items-center gap-1.5 h-9 px-3.5 text-sm font-semibold rounded-lg transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-indigo-500 bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-50">
                       <Play className="w-3.5 h-3.5" aria-hidden /> Start
                     </button>
                   ) : (
                     <button onClick={() => handleAutoDeleteToggle(false)} disabled={isLoadingAutoDelete}
-                      className="inline-flex items-center gap-1.5 h-9 px-3.5 text-sm font-semibold rounded-xl shadow-sm transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-indigo-500 bg-rose-600 text-white hover:bg-rose-700 disabled:opacity-50">
+                      className="inline-flex items-center gap-1.5 h-9 px-3.5 text-sm font-semibold rounded-lg transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-indigo-500 bg-rose-600 text-white hover:bg-rose-700 disabled:opacity-50">
                       <Square className="w-3.5 h-3.5" aria-hidden /> Stop
                     </button>
                   )}
                   <button onClick={handleAutoDeletePreview} disabled={isLoadingAutoDelete}
-                    className="inline-flex items-center gap-1.5 h-9 px-3.5 text-sm font-semibold rounded-xl shadow-sm transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-indigo-500 bg-white text-slate-700 ring-1 ring-slate-200 hover:bg-slate-50 disabled:opacity-50">
+                    className="inline-flex items-center gap-1.5 h-9 px-3.5 text-sm font-semibold rounded-lg transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-indigo-500 bg-white text-slate-700 ring-1 ring-slate-200 hover:bg-slate-50 disabled:opacity-50">
                     <Eye className="w-3.5 h-3.5" aria-hidden /> Preview
                   </button>
                   <button onClick={handleAutoDeleteRunNow} disabled={isLoadingAutoDelete || !autoDeleteSettings.isEnabled}
-                    className="inline-flex items-center gap-1.5 h-9 px-3.5 text-sm font-semibold rounded-xl shadow-sm transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-indigo-500 bg-amber-500 text-white hover:bg-amber-600 disabled:opacity-50">
+                    className="inline-flex items-center gap-1.5 h-9 px-3.5 text-sm font-semibold rounded-lg transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-indigo-500 bg-white text-slate-700 ring-1 ring-slate-300 hover:bg-slate-50 disabled:opacity-50">
                     <Zap className="w-3.5 h-3.5" aria-hidden /> Run now
                   </button>
                 </div>
@@ -1175,11 +1173,11 @@ const ExportCsvPage: React.FC = () => {
           <section aria-label="Inventory cleanup" className="bg-white rounded-2xl shadow-sm border border-slate-200 p-4 sm:p-5 space-y-3">
             <div className="flex items-start justify-between gap-3">
               <div>
-                <h2 className="text-sm font-semibold text-slate-900 flex items-center gap-1.5"><Trash2 className="w-4 h-4 text-slate-400" aria-hidden />Inventory cleanup</h2>
-                <p className="text-xs text-slate-500 mt-0.5">Remove inventory of stopped events and orphaned records.</p>
+                <h2 className="text-sm font-semibold text-slate-900 flex items-center gap-1.5"><Trash2 className="w-4 h-4 text-slate-400" aria-hidden />Clean up leftover listings</h2>
+                <p className="text-xs text-slate-600 mt-0.5">Removes listings that belong to stopped events or to events that no longer exist.</p>
               </div>
               <button onClick={handleCleanupStaleInventory} disabled={isCleaningStaleInventory}
-                className="shrink-0 inline-flex items-center gap-1.5 h-9 px-3.5 text-sm font-semibold rounded-xl shadow-sm transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-indigo-500 bg-amber-500 text-white hover:bg-amber-600 disabled:opacity-50">
+                className="shrink-0 inline-flex items-center gap-1.5 h-9 px-3.5 text-sm font-semibold rounded-lg transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-indigo-500 bg-white text-slate-700 ring-1 ring-slate-300 hover:bg-slate-50 disabled:opacity-50">
                 {isCleaningStaleInventory ? 'Cleaning…' : 'Clean up'}
               </button>
             </div>
@@ -1197,9 +1195,9 @@ const ExportCsvPage: React.FC = () => {
             </summary>
             <div className="px-4 sm:px-5 pb-5 pt-1 space-y-3">
               <div>
-                <p className="text-xs font-semibold text-slate-800">Upload a CSV file to sync (empty allowed)</p>
+                <p className="text-xs font-semibold text-slate-800">Send your own file to Automatiq (an empty one is allowed)</p>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  The <strong>only</strong> way to push an empty or header-only CSV. Scheduled and manual exports always refuse blank files.
+                  An empty file takes <strong>every listing down</strong> on every marketplace. This is the only place that allows it; normal runs always refuse an empty file.
                 </p>
               </div>
               <input type="file" accept=".csv,text/csv" aria-label="CSV file to upload"
@@ -1209,7 +1207,7 @@ const ExportCsvPage: React.FC = () => {
                 <p className="text-xs text-slate-500">Selected <span className="font-mono">{dangerFile.name}</span> ({dangerFile.size.toLocaleString()} bytes)</p>
               )}
               <button onClick={dangerUpload} disabled={!dangerFile || isDangerUploading}
-                className="inline-flex items-center gap-1.5 h-9 px-3.5 text-sm font-semibold rounded-xl shadow-sm transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-indigo-500 bg-rose-600 text-white hover:bg-rose-700 disabled:opacity-40 disabled:cursor-not-allowed">
+                className="inline-flex items-center gap-1.5 h-9 px-3.5 text-sm font-semibold rounded-lg transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-indigo-500 bg-rose-600 text-white hover:bg-rose-700 disabled:opacity-40 disabled:cursor-not-allowed">
                 <AlertTriangle className="w-3.5 h-3.5" aria-hidden /> {isDangerUploading ? 'Uploading…' : 'Upload to sync'}
               </button>
               {dangerStatus && (
@@ -1414,11 +1412,11 @@ function NlaControls({ mode, min, onChange }: {
   return (
     <fieldset className="rounded-xl ring-1 ring-slate-200 p-3.5">
       <legend className="sr-only">NLA protection</legend>
-      <p className="text-sm font-medium text-slate-800 flex items-center gap-1.5"><Shield className="w-3.5 h-3.5 text-indigo-500" aria-hidden />NLA protection</p>
-      <p className="text-xs text-slate-600 mb-3">Keep thin listings out of the CSV. 0 turns it off.</p>
+      <p className="text-sm font-medium text-slate-800 flex items-center gap-1.5"><Shield className="w-3.5 h-3.5 text-slate-400" aria-hidden />Skip nearly sold-out seats</p>
+      <p className="text-xs text-slate-600 mb-3">When only a few seats are left they often sell before we can buy them (no longer available, NLA). 0 turns this off.</p>
 
-      <div role="radiogroup" aria-label="Rule" className="grid grid-cols-2 rounded-lg bg-slate-100 p-0.5 text-xs mb-3">
-        {([['row', 'Row'], ['section', 'Section']] as const).map(([m, label]) => (
+      <div role="radiogroup" aria-label="Count seats by" className="grid grid-cols-2 rounded-lg bg-slate-100 p-0.5 text-xs mb-3">
+        {([['row', 'Count per listing'], ['section', 'Count per section']] as const).map(([m, label]) => (
           <button key={m} type="button" role="radio" aria-checked={mode === m}
             onClick={() => onChange({ minSeatFilterMode: m })}
             className={`py-1.5 rounded-md transition focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${mode === m ? 'bg-white text-slate-900 font-semibold shadow-sm' : 'text-slate-600 hover:text-slate-900'}`}>
@@ -1427,13 +1425,13 @@ function NlaControls({ mode, min, onChange }: {
         ))}
       </div>
 
-      <label htmlFor="minSeatFilter" className="block text-xs font-medium text-slate-700 mb-1">{mode === 'row' ? 'Listing has' : 'Section totals'}</label>
+      <label htmlFor="minSeatFilter" className="block text-xs font-medium text-slate-700 mb-1">{mode === 'row' ? 'Skip a listing that has' : 'Skip a section that has'}</label>
       <div className="flex items-center rounded-lg ring-1 ring-slate-300 focus-within:ring-2 focus-within:ring-indigo-500 bg-white">
         <span className="pl-3 text-sm text-slate-500" aria-hidden>&le;</span>
         <input id="minSeatFilter" type="number" min={0} max={100} value={min} aria-describedby="nla-summary"
           onChange={(e) => onChange({ minSeatFilter: Math.min(100, Math.max(0, parseInt(e.target.value) || 0)) })}
           className="w-full h-9 px-2 bg-transparent text-sm tabular-nums focus:outline-none" />
-        <span className="pr-3 text-xs text-slate-500">seats</span>
+        <span className="pr-3 text-xs text-slate-500 whitespace-nowrap">seats or fewer</span>
       </div>
 
       <p id="nla-summary" aria-live="polite" className={`mt-3 text-xs rounded-lg px-3 py-2 ${min ? 'bg-indigo-50 text-indigo-900' : 'bg-slate-50 text-slate-600'}`}>
@@ -1443,13 +1441,16 @@ function NlaControls({ mode, min, onChange }: {
   );
 }
 
-function Section({ title, icon, aside, children }: { title: string; icon: React.ReactNode; aside?: React.ReactNode; children: React.ReactNode }) {
+function Section({ title, hint, icon, aside, children }: { title: string; hint?: string; icon: React.ReactNode; aside?: React.ReactNode; children: React.ReactNode }) {
   return (
-    <section aria-label={title} className="px-6 py-5">
-      <div className="flex items-center justify-between gap-2 mb-4">
-        <h3 className="text-base font-semibold text-slate-800 flex items-center gap-2.5">
-          <span className="w-8 h-8 rounded-lg bg-indigo-50 text-indigo-600 flex items-center justify-center [&>svg]:w-4 [&>svg]:h-4" aria-hidden>{icon}</span>{title}
-        </h3>
+    <section aria-label={title} className="px-6 py-6">
+      <div className="flex items-start justify-between gap-3 mb-4">
+        <div>
+          <h3 className="text-base font-semibold text-slate-900 flex items-center gap-2">
+            <span className="text-slate-400 [&>svg]:w-4 [&>svg]:h-4" aria-hidden>{icon}</span>{title}
+          </h3>
+          {hint && <p className="text-sm text-slate-600 mt-0.5">{hint}</p>}
+        </div>
         {aside}
       </div>
       {children}

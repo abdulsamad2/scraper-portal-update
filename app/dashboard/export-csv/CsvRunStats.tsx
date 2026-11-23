@@ -54,7 +54,7 @@ export default function CsvRunStats() {
     <section aria-label="CSV generation time" className="bg-white rounded-2xl shadow-sm border border-slate-200 p-4 sm:p-5">
       <div className="flex flex-wrap items-center gap-2">
         <h2 className="text-sm font-semibold text-slate-900 flex items-center gap-1.5 mr-auto">
-          <Gauge className="w-4 h-4 text-slate-400" aria-hidden /> Generation time
+          <Gauge className="w-4 h-4 text-slate-400" aria-hidden /> How long each run takes
         </h2>
         {current.running ? (
           <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-amber-50 text-amber-800 ring-1 ring-amber-200">
@@ -70,10 +70,10 @@ export default function CsvRunStats() {
       {/* Averages, one row */}
       <dl className="mt-3 grid grid-cols-4 gap-2 text-center">
         {[
-          ['Build', formatMs(averages.generationMs)],
-          ['Upload', formatMs(averages.uploadMs)],
+          ['Building', formatMs(averages.generationMs)],
+          ['Sending', formatMs(averages.uploadMs)],
           ['Total', formatMs(averages.durationMs)],
-          ['Records', averages.recordCount != null ? averages.recordCount.toLocaleString() : '—'],
+          ['Listings', averages.recordCount != null ? averages.recordCount.toLocaleString() : '—'],
         ].map(([label, value]) => (
           <div key={label} className="rounded-xl bg-slate-50 px-2 py-2">
             <dt className="text-[11px] text-slate-500">{label}</dt>
@@ -103,7 +103,7 @@ export default function CsvRunStats() {
                     {r.recordCount != null && r.goHeldCount != null && (
                       <span className="text-slate-500">
                         {' · '}GoTickets <span className="text-emerald-700 font-medium">{(r.recordCount - r.goHeldCount).toLocaleString()}</span>
-                        {' · '}removed <span className="text-violet-700 font-medium">{r.goHeldCount.toLocaleString()}</span>
+                        {' · '}held back <span className="text-violet-700 font-medium">{r.goHeldCount.toLocaleString()}</span>
                       </span>
                     )}
                   </span>

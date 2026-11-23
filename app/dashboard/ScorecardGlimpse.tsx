@@ -19,14 +19,12 @@ export default async function ScorecardGlimpse() {
   const d = await getScorecardGlimpse().catch(() => null);
 
   return (
-    <section aria-label="Event scorecard" className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
+    <section aria-label="Event scorecard" className="bg-white rounded-xl ring-1 ring-slate-200 overflow-hidden">
       <div className="px-5 sm:px-6 py-4 border-b border-slate-100 flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3 min-w-0">
-          <span className="w-10 h-10 rounded-xl bg-gradient-to-br from-indigo-500 to-violet-600 text-white flex items-center justify-center shadow-sm shadow-indigo-500/30" aria-hidden>
-            <Trophy className="w-5 h-5" />
-          </span>
+          <Trophy className="w-5 h-5 text-slate-400 shrink-0" aria-hidden />
           <div className="min-w-0">
-            <h3 className="text-lg font-semibold text-slate-800">Event Scorecard</h3>
+            <h2 className="text-base font-semibold text-slate-900">How events are selling</h2>
             <p className="text-sm text-slate-500 flex items-center gap-2">
               {d?.periodLabel ?? 'This month'}
               {d && (

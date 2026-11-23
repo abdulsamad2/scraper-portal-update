@@ -4,6 +4,7 @@ import dbConnect from '@/lib/dbConnect';
 import { Event } from '@/models/eventModel';
 import { EVENUE_EVENTS_COLLECTION, EVENUE_GROUPS_COLLECTION } from '@/lib/evenue';
 import { ConsecutiveGroup } from '@/models/seatModel';
+import { SchedulerSettings } from '@/models/schedulerModel';
 import { getAutoDeleteSettings, getAutoDeletePreview } from '@/actions/csvActions';
 import { getLastDeletedEvents } from '@/actions/autoDeleteActions';
 import { getMonthlyStats } from '@/actions/orderActions';
@@ -101,23 +102,22 @@ function timeUntilStop(eventDateTime: string, stopBeforeMinutes: number) {
   return `in ${minutes}m`;
 }
 
-const card = 'bg-white rounded-2xl shadow-sm border border-slate-200';
+const card = 'bg-white rounded-xl ring-1 ring-slate-200';
 
 export default function DashboardPage() {
   return (
-    <div className="space-y-8">
+    <div className="space-y-6">
       <SchedulerPing />
 
-      <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between">
+      <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h1 className="text-3xl font-bold bg-gradient-to-r from-slate-800 to-slate-600 bg-clip-text text-transparent">Dashboard</h1>
-          <p className="text-slate-600 mt-2">Welcome back! Here&apos;s what&apos;s happening with your events and inventory.</p>
+          <h1 className="text-2xl font-semibold text-slate-900">Dashboard</h1>
+          <p className="text-sm text-slate-600 mt-1">Is everything running, what needs you, and how sales are going.</p>
         </div>
-        <div className="mt-4 lg:mt-0 text-sm text-slate-500">
-          Last updated: <LocalTime iso={new Date().toISOString()} format="time" />
-        </div>
+        <p className="text-xs text-slate-500">Loaded at <LocalTime iso={new Date().toISOString()} format="time" /></p>
       </div>
 
+      <Suspense fallback={<SkeletonPanel lines={1} />}><SystemStatus /></Suspense>
       <Suspense fallback={<SkeletonCards n={4} />}><StatCards /></Suspense>
       <Suspense fallback={<SkeletonCards n={5} title />}><MonthlyOrders /></Suspense>
       <Suspense fallback={<SkeletonPanel lines={3} />}><ScorecardGlimpse /></Suspense>
@@ -130,6 +130,60 @@ export default function DashboardPage() {
 
 /* ─────────────────────────── sections ───────────────────────────────────── */
 
+/** The two jobs that keep listings right, in plain words: green when working, amber when not. */
+async function SystemStatus() {
+  await dbConnect();
+  const [sched, a] = await Promise.all([
+    SchedulerSettings.findOne({}, { isScheduled: 1, uploadToSync: 1, scheduleRateMinutes: 1, lastRunAt: 1, lastUploadAt: 1, lastUploadStatus: 1 }).lean().catch(() => null) as Promise<
+      { isScheduled?: boolean; uploadToSync?: boolean; scheduleRateMinutes?: number; lastRunAt?: Date; lastUploadAt?: Date; lastUploadStatus?: string } | null>,
+    loadAutoStop().catch(() => null),
+  ]);
+  const every = sched?.scheduleRateMinutes ?? 0;
+  const lastRun = sched?.lastRunAt ? new Date(sched.lastRunAt) : null;
+  // Three missed runs in a row (and at least 30 minutes) is late, not a slow build
+  const late = !!sched?.isScheduled && (!lastRun || Date.now() - lastRun.getTime() > Math.max(30, every * 3) * 60_000);
+  const uploadFailed = !!sched?.uploadToSync && !!sched?.lastUploadStatus && sched.lastUploadStatus !== 'success';
+  const items: Array<{ ok: boolean; title: string; detail: React.ReactNode; href: string }> = [
+    !sched?.isScheduled
+      ? { ok: false, title: 'Listings are not being updated', detail: 'Automatic export runs are stopped.', href: '/dashboard/export-csv' }
+      : late
+        ? { ok: false, title: 'The export is running late', detail: <>Last run {lastRun ? <LocalTime iso={lastRun.toISOString()} /> : 'never'}; expected every {every} minutes.</>, href: '/dashboard/export-csv' }
+        : { ok: true, title: 'Listings are being updated', detail: <>Every {every} minutes. Last run <LocalTime iso={lastRun!.toISOString()} />.</>, href: '/dashboard/export-csv' },
+    !sched?.uploadToSync
+      ? { ok: false, title: 'Files are not sent to Automatiq', detail: 'Sending is switched off, so marketplaces keep what they had.', href: '/dashboard/export-csv' }
+      : uploadFailed
+        ? { ok: false, title: 'The last send to Automatiq failed', detail: sched?.lastUploadAt ? <LocalTime iso={new Date(sched.lastUploadAt).toISOString()} /> : 'No time recorded.', href: '/dashboard/export-csv' }
+        : { ok: true, title: 'Automatiq is receiving our files', detail: sched?.lastUploadAt ? <>Last sent <LocalTime iso={new Date(sched.lastUploadAt).toISOString()} />.</> : 'Nothing sent yet.', href: '/dashboard/export-csv' },
+    !a
+      ? { ok: false, title: 'Could not check event auto-stop', detail: 'Try reloading the page.', href: '/dashboard/export-csv' }
+      : !a.isEnabled
+        ? { ok: false, title: 'Events are not stopped before they start', detail: 'Auto-stop is off, so tickets can stay on sale after an event begins.', href: '/dashboard/export-csv' }
+        : { ok: true, title: 'Events stop before they start', detail: a.count ? `${a.count} will be stopped on the next check.` : `${a.stopBeforeMinutes} minutes before start. None due right now.`, href: '/dashboard/export-csv' },
+  ];
+  const problems = items.filter((i) => !i.ok).length;
+  return (
+    <section aria-label="System status" className={`${card} overflow-hidden`}>
+      <div className={`px-5 py-3 flex items-center gap-2 text-sm font-semibold ${problems ? 'bg-amber-50 text-amber-900' : 'bg-emerald-50 text-emerald-900'}`}>
+        {problems ? <AlertTriangle className="w-4 h-4" aria-hidden /> : <CheckCircle2 className="w-4 h-4" aria-hidden />}
+        {problems ? `${problems} thing${problems === 1 ? '' : 's'} need${problems === 1 ? 's' : ''} attention` : 'Everything is running'}
+      </div>
+      <ul className="grid md:grid-cols-3 divide-y md:divide-y-0 md:divide-x divide-slate-100">
+        {items.map((i) => (
+          <li key={i.title}>
+            <Link href={i.href} className="flex items-start gap-2.5 px-5 py-3.5 h-full hover:bg-slate-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-500">
+              <span className={`mt-1.5 w-2 h-2 rounded-full shrink-0 ${i.ok ? 'bg-emerald-500' : 'bg-amber-500'}`} aria-hidden />
+              <span className="min-w-0">
+                <span className="block text-sm font-medium text-slate-900">{i.title}</span>
+                <span className="block text-xs text-slate-600 mt-0.5">{i.detail}</span>
+              </span>
+            </Link>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
 async function StatCards() {
   const [events, totalSeats] = await Promise.all([loadEvents(), loadSeatTotal()]);
   const active = events.filter((e) => e.Skip_Scraping === false).length;
@@ -137,15 +191,15 @@ async function StatCards() {
   const addedThisWeek = events.filter((e) => new Date(e.createdAt).getTime() >= weekAgo).length;
 
   return (
-    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
-      <StatCard label="Total Events" value={events.length.toLocaleString()} icon={<Calendar className="w-6 h-6 text-white" />} iconBg="from-blue-500 to-blue-600"
-        foot={<><TrendingUp className="w-4 h-4 text-green-500 mr-1" /><span className="text-green-600 font-medium">{addedThisWeek}</span><span className="text-slate-500 ml-1">this week</span></>} />
-      <StatCard label="Total Inventory" value={totalSeats.toLocaleString()} icon={<Package className="w-6 h-6 text-white" />} iconBg="from-emerald-500 to-emerald-600"
-        foot={<><Package className="w-4 h-4 text-emerald-500 mr-1" /><span className="text-emerald-600 font-medium">Seats</span><span className="text-slate-500 ml-1">available</span></>} />
-      <StatCard label="Active Scraping" value={active.toLocaleString()} icon={<Activity className="w-6 h-6 text-white" />} iconBg="from-purple-500 to-purple-600"
-        foot={<><span className="w-2 h-2 bg-green-500 rounded-full mr-2 animate-pulse" /><span className="text-green-600 font-medium">Active</span><span className="text-slate-500 ml-1">{active === 1 ? 'event' : 'events'}</span></>} />
+    <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+      <StatCard label="Events on sale" value={active.toLocaleString()} icon={<Activity className="w-4 h-4" />}
+        foot={<>of {events.length.toLocaleString()} in the system</>} />
+      <StatCard label="Tickets listed" value={totalSeats.toLocaleString()} icon={<Package className="w-4 h-4" />}
+        foot={<>across every event on sale</>} />
+      <StatCard label="Events added this week" value={addedThisWeek.toLocaleString()} icon={<TrendingUp className="w-4 h-4" />}
+        foot={<>in the last 7 days</>} />
       {/* The auto-stop preview can be slow; it fills its own card when ready */}
-      <Suspense fallback={<div className={`${card} h-full min-h-28 animate-pulse`} aria-busy="true" />}><AutoStopCard /></Suspense>
+      <Suspense fallback={<div className={`${card} h-full min-h-24 animate-pulse`} aria-busy="true" />}><AutoStopCard /></Suspense>
     </div>
   );
 }
@@ -153,34 +207,30 @@ async function StatCards() {
 async function AutoStopCard() {
   const a = await loadAutoStop();
   return (
-    <StatCard label="Auto-Stop" value={String(a.count)} icon={<Timer className="w-6 h-6 text-white" />}
-      iconBg={a.isEnabled ? 'from-orange-500 to-orange-600' : 'from-slate-400 to-slate-500'}
-      foot={a.isEnabled
-        ? <><span className="w-2 h-2 bg-orange-500 rounded-full mr-2 animate-pulse" /><span className="text-orange-600 font-medium">Pending</span><span className="text-slate-500 ml-1">stop</span></>
-        : <><Shield className="w-4 h-4 text-slate-400 mr-1" /><span className="text-slate-500 font-medium">Disabled</span></>} />
+    <StatCard label="Stopping soon" value={a.isEnabled ? String(a.count) : 'Off'} icon={<Timer className="w-4 h-4" />}
+      foot={a.isEnabled ? <>events about to start</> : <span className="text-amber-700 font-medium">auto-stop is switched off</span>} />
   );
 }
 
 async function MonthlyOrders() {
   const s = await getMonthlyStats().catch(() => null);
   const rate = s?.fulfillRate ?? 0;
-  const rateColor = rate >= 80 ? 'text-emerald-600' : rate >= 50 ? 'text-amber-600' : 'text-red-600';
-  const rateBg = rate >= 80 ? 'from-emerald-500 to-emerald-600' : rate >= 50 ? 'from-amber-500 to-amber-600' : 'from-red-500 to-red-600';
+  const rateColor = rate >= 80 ? 'text-emerald-700' : rate >= 50 ? 'text-amber-700' : 'text-rose-700';
   const v = (n: number | undefined) => (s ? String(n ?? 0) : '—');
   return (
-    <div>
-      <h3 className="text-lg font-semibold text-slate-800 mb-4">{new Date().toLocaleString('en-US', { month: 'long' })} Orders</h3>
-      <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
-        <MiniStat label="Total" value={v(s?.totalOrders)} icon={<ShoppingCart className="w-5 h-5 text-white" />} iconBg="from-slate-600 to-slate-700" />
-        <MiniStat label="Delivered" value={v(s?.delivered)} icon={<Package className="w-5 h-5 text-white" />} iconBg="from-emerald-500 to-emerald-600" />
-        <MiniStat label="Pending" value={v(s?.pending)} valueClass={(s?.pending ?? 0) > 0 ? 'text-blue-600' : undefined}
-          icon={<Clock className="w-5 h-5 text-white" />} iconBg="from-blue-500 to-blue-600" />
-        <MiniStat label="Rejected" value={v(s?.rejected)} valueClass={(s?.rejected ?? 0) > 0 ? 'text-red-600' : undefined}
-          icon={<XCircle className="w-5 h-5 text-white" />} iconBg={(s?.rejected ?? 0) > 0 ? 'from-red-500 to-red-600' : 'from-slate-400 to-slate-500'} />
-        <MiniStat label="Fill Rate" value={s ? `${rate}%` : '—'} valueClass={s ? rateColor : undefined}
-          icon={<CheckCircle2 className="w-5 h-5 text-white" />} iconBg={s ? rateBg : 'from-slate-400 to-slate-500'} />
+    <section aria-label="Orders this month">
+      <div className="flex items-baseline justify-between gap-3 mb-3">
+        <h2 className="text-base font-semibold text-slate-900">Orders in {new Date().toLocaleString('en-US', { month: 'long' })}</h2>
+        <Link href="/dashboard/orders" className="text-sm font-medium text-indigo-700 hover:text-indigo-900 inline-flex items-center">All orders <ArrowUpRight className="w-3.5 h-3.5 ml-0.5" aria-hidden /></Link>
       </div>
-    </div>
+      <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
+        <MiniStat label="Orders" value={v(s?.totalOrders)} icon={<ShoppingCart className="w-4 h-4" />} />
+        <MiniStat label="Delivered" hint="tickets sent to the buyer" value={v(s?.delivered)} icon={<Package className="w-4 h-4" />} />
+        <MiniStat label="Waiting on us" hint="still to be delivered" value={v(s?.pending)} valueClass={(s?.pending ?? 0) > 0 ? 'text-amber-700' : undefined} icon={<Clock className="w-4 h-4" />} />
+        <MiniStat label="Rejected" hint="we could not fill them" value={v(s?.rejected)} valueClass={(s?.rejected ?? 0) > 0 ? 'text-rose-700' : undefined} icon={<XCircle className="w-4 h-4" />} />
+        <MiniStat label="Filled" hint="share of orders delivered" value={s ? `${rate}%` : '—'} valueClass={s ? rateColor : undefined} icon={<CheckCircle2 className="w-4 h-4" />} />
+      </div>
+    </section>
   );
 }
 
@@ -188,16 +238,14 @@ async function AutoStop() {
   const a = await loadAutoStop();
   return (
     <div className={`${card} overflow-hidden`}>
-      <div className="px-6 py-5 border-b border-slate-100 bg-gradient-to-r from-red-50 via-orange-50 to-amber-50">
+      <div className="px-5 py-4 border-b border-slate-100">
         <div className="flex items-center justify-between gap-3">
           <div className="flex items-center space-x-3">
-            <div className={`w-10 h-10 rounded-xl flex items-center justify-center ${a.isEnabled ? 'bg-gradient-to-br from-red-500 to-orange-500' : 'bg-slate-300'}`}>
-              <Timer className="w-5 h-5 text-white" />
-            </div>
+            <Timer className="w-5 h-5 text-slate-400 shrink-0" aria-hidden />
             <div>
-              <h3 className="text-lg font-semibold text-slate-800">Upcoming Auto-Stop</h3>
+              <h2 className="text-base font-semibold text-slate-900">Events about to be stopped</h2>
               <p className="text-sm text-slate-500">
-                Events that will be stopped <span className="font-medium text-orange-600">{a.stopBeforeMinutes}min</span> before event time (inventory cleared, event kept in DB)
+                {a.stopBeforeMinutes} minutes before an event starts we take its tickets off sale. The event itself is kept.
               </p>
             </div>
           </div>
@@ -221,8 +269,8 @@ async function AutoStop() {
         {!a.isEnabled ? (
           <div className="text-center py-10">
             <div className="w-16 h-16 bg-slate-100 rounded-2xl flex items-center justify-center mx-auto mb-4"><Shield className="w-8 h-8 text-slate-400" /></div>
-            <p className="text-slate-600 font-medium mb-1">Auto-Stop is Disabled</p>
-            <p className="text-slate-400 text-sm mb-4">Enable auto-stop in settings to automatically stop scraping and clear inventory before events take place.</p>
+            <p className="text-slate-800 font-medium mb-1">Auto-stop is switched off</p>
+            <p className="text-slate-600 text-sm mb-4">Tickets can stay on sale after an event has started. Switch it on in the export settings.</p>
             <Link href="/dashboard/export-csv" className="inline-flex items-center px-4 py-2 text-sm font-medium text-blue-600 bg-blue-50 hover:bg-blue-100 rounded-lg transition-colors">
               Go to Settings <ArrowUpRight className="w-4 h-4 ml-1" />
             </Link>
@@ -230,8 +278,8 @@ async function AutoStop() {
         ) : a.count === 0 ? (
           <div className="text-center py-10">
             <div className="w-16 h-16 bg-green-50 rounded-2xl flex items-center justify-center mx-auto mb-4"><CheckCircle2 className="w-8 h-8 text-green-500" /></div>
-            <p className="text-green-700 font-medium mb-1">All Clear!</p>
-            <p className="text-slate-400 text-sm">
+            <p className="text-slate-800 font-medium mb-1">Nothing to stop right now</p>
+            <p className="text-slate-600 text-sm">
               No events are within the {a.stopBeforeMinutes}-minute stop window right now. Checking every {a.scheduleIntervalMinutes} minutes.
             </p>
           </div>
@@ -250,9 +298,7 @@ async function AutoStop() {
             <ExpandableList moreLabel="Show {n} More Events">
               {a.events.map((e, i) => (
                 <div key={e.id || i} className="flex items-center space-x-4 p-3 rounded-xl hover:bg-red-50/50 transition-colors duration-150 border border-transparent hover:border-red-100">
-                  <div className="w-10 h-10 bg-gradient-to-br from-amber-100 to-orange-100 rounded-lg flex items-center justify-center flex-shrink-0">
-                    <Shield className="w-5 h-5 text-amber-500" />
-                  </div>
+                  <Timer className="w-4 h-4 text-amber-500 shrink-0" aria-hidden />
                   <div className="flex-1 min-w-0">
                     <h4 className="text-sm font-medium text-slate-800 truncate">{e.name}</h4>
                     <div className="flex items-center space-x-3 mt-0.5">
@@ -302,19 +348,19 @@ async function RecentlyStopped() {
   if (stopped.length === 0) return null;
   return (
     <div className={`${card} overflow-hidden`}>
-      <div className="px-6 py-5 border-b border-slate-100 bg-gradient-to-r from-amber-50 via-orange-50 to-rose-50">
+      <div className="px-5 py-4 border-b border-slate-100">
         <div className="flex items-center space-x-3">
-          <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-amber-500 to-orange-500 flex items-center justify-center"><Shield className="w-5 h-5 text-white" /></div>
+          <Shield className="w-5 h-5 text-slate-400 shrink-0" aria-hidden />
           <div>
-            <h3 className="text-lg font-semibold text-slate-800">Recently Auto-Stopped</h3>
-            <p className="text-sm text-slate-500">{stopped.length} event{stopped.length !== 1 ? 's' : ''} stopped &amp; inventory cleared (auto-clears after 24h)</p>
+            <h2 className="text-base font-semibold text-slate-900">Stopped in the last 24 hours</h2>
+            <p className="text-sm text-slate-500">{stopped.length} event{stopped.length !== 1 ? 's' : ''} taken off sale. This list clears itself after a day.</p>
           </div>
         </div>
       </div>
       <div className="p-6">
         <ExpandableList className="space-y-3" moreLabel="Show {n} More">
           {stopped.map((evt, i) => (
-            <div key={`${evt.eventId}-${i}`} className="p-4 rounded-xl bg-gradient-to-r from-slate-50 to-amber-50/30 border border-slate-100 hover:border-amber-200 transition-colors">
+            <div key={`${evt.eventId}-${i}`} className="p-4 rounded-lg bg-slate-50">
               <div className="flex items-start justify-between">
                 <div className="flex-1 min-w-0">
                   <h4 className="text-sm font-semibold text-slate-800 truncate">{evt.eventName}</h4>
@@ -364,7 +410,7 @@ async function RecentEvents() {
   return (
     <div className={`${card} p-6`}>
       <div className="flex items-center justify-between mb-6">
-        <h3 className="text-lg font-semibold text-slate-800">Recent Events</h3>
+        <h2 className="text-base font-semibold text-slate-900">Latest events added</h2>
         <Link href="/dashboard/events" className="text-blue-600 hover:text-blue-700 font-medium text-sm flex items-center transition-colors duration-200 hover:bg-blue-50 px-3 py-1 rounded-lg">
           View All <ArrowUpRight className="w-4 h-4 ml-1" />
         </Link>
@@ -379,7 +425,7 @@ async function RecentEvents() {
         <div className="space-y-4">
           {recent.map((e) => (
             <div key={String(e._id)} className="flex items-center space-x-4 p-4 hover:bg-slate-50 rounded-xl transition-colors duration-200">
-              <div className="w-12 h-12 bg-gradient-to-br from-blue-100 to-indigo-100 rounded-lg flex items-center justify-center"><Calendar className="w-6 h-6 text-blue-600" /></div>
+              <Calendar className="w-5 h-5 text-slate-400 shrink-0" aria-hidden />
               <div className="flex-1 min-w-0">
                 <h4 className="font-medium text-slate-800 truncate">{e.Event_Name}</h4>
                 <div className="flex items-center space-x-4 mt-1">
@@ -402,31 +448,22 @@ async function RecentEvents() {
 
 /* ─────────────────────────── small pieces ───────────────────────────────── */
 
-function StatCard({ label, value, icon, iconBg, foot }: { label: string; value: string; icon: React.ReactNode; iconBg: string; foot: React.ReactNode }) {
+function StatCard({ label, value, icon, foot }: { label: string; value: string; icon: React.ReactNode; foot: React.ReactNode }) {
   return (
-    <div className={`${card} p-6 hover:shadow-md transition-shadow duration-200`}>
-      <div className="flex items-center justify-between">
-        <div>
-          <p className="text-sm font-medium text-slate-500 mb-1">{label}</p>
-          <div className="text-3xl font-bold text-slate-800">{value}</div>
-          <div className="flex items-center mt-2 text-sm">{foot}</div>
-        </div>
-        <div className={`w-12 h-12 bg-gradient-to-br ${iconBg} rounded-xl flex items-center justify-center`}>{icon}</div>
-      </div>
+    <div className={`${card} p-5`}>
+      <p className="text-sm font-medium text-slate-600 flex items-center gap-1.5"><span className="text-slate-400" aria-hidden>{icon}</span>{label}</p>
+      <div className="text-3xl font-semibold text-slate-900 tabular-nums mt-1.5">{value}</div>
+      <div className="text-xs text-slate-500 mt-1">{foot}</div>
     </div>
   );
 }
 
-function MiniStat({ label, value, icon, iconBg, valueClass }: { label: string; value: string; icon: React.ReactNode; iconBg: string; valueClass?: string }) {
+function MiniStat({ label, hint, value, icon, valueClass }: { label: string; hint?: string; value: string; icon: React.ReactNode; valueClass?: string }) {
   return (
-    <div className={`${card} p-5 hover:shadow-md transition-shadow duration-200`}>
-      <div className="flex items-center justify-between">
-        <div>
-          <p className="text-sm font-medium text-slate-500 mb-1">{label}</p>
-          <div className={`text-3xl font-bold tabular-nums ${valueClass ?? 'text-slate-800'}`}>{value}</div>
-        </div>
-        <div className={`w-11 h-11 bg-gradient-to-br ${iconBg} rounded-xl flex items-center justify-center`}>{icon}</div>
-      </div>
+    <div className={`${card} p-4`}>
+      <p className="text-sm font-medium text-slate-600 flex items-center gap-1.5"><span className="text-slate-400" aria-hidden>{icon}</span>{label}</p>
+      <div className={`text-2xl font-semibold tabular-nums mt-1 ${valueClass ?? 'text-slate-900'}`}>{value}</div>
+      {hint && <p className="text-xs text-slate-500 mt-0.5">{hint}</p>}
     </div>
   );
 }

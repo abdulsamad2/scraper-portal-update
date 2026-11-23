@@ -1,7 +1,7 @@
 // The GoTickets -gotick rule (lib/goRule). Run: npm test
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { matchGoRule, normalizeGoRule, describeGoRule, DEFAULT_GO_RULE, goHolds, goReleased, stockDrop, factsAt, backtestGoRule } from '../lib/goRule.ts';
+import { matchGoRule, normalizeGoRule, describeGoRule, DEFAULT_GO_RULE, GO_PRESETS, presetOf, goHolds, goReleased, stockDrop, factsAt, backtestGoRule } from '../lib/goRule.ts';
 
 const ev = (o) => ({ id: 'x', name: 'x', category: 'NBA', daysActive: 30, daysOut: 40, daysSinceGoSale: null, daysSinceSale: null, goSales: 0, sales: 0, sales14d: 0, seats: 100, stockDrop1d: 0, stockDrop2d: 0, ...o });
 
@@ -11,15 +11,26 @@ const QUIET = { match: 'all', conditions: [
   { field: 'sales14d', op: 'lte', value: 2 }, { field: 'stockDrop2d', op: 'lte', value: 10 },
 ] };
 
-test('default rule: held only when far out, known for 14 days, and not selling', () => {
+test('default rule (Balanced): held only when 45+ days out, known for 14 days, and not sold anywhere in 30', () => {
   const far = (o) => ev({ daysOut: 90, ...o });
-  assert.equal(goHolds(DEFAULT_GO_RULE, far({})), true, 'far out and quiet');
-  assert.equal(goHolds(DEFAULT_GO_RULE, far({ daysOut: 74 })), false, 'inside 75 days: on GoTickets');
+  assert.equal(presetOf(DEFAULT_GO_RULE), 'balanced');
+  assert.equal(goHolds(DEFAULT_GO_RULE, far({})), true, 'far out and never sold');
+  assert.equal(goHolds(DEFAULT_GO_RULE, far({ daysSinceSale: 30 })), true, 'last sale 30 days ago: quiet');
+  assert.equal(goHolds(DEFAULT_GO_RULE, far({ daysOut: 44 })), false, 'inside 45 days: on GoTickets');
   assert.equal(goHolds(DEFAULT_GO_RULE, far({ daysActive: 5 })), false, 'activated recently: we do not know yet');
   assert.equal(goHolds(DEFAULT_GO_RULE, far({ daysActive: null })), false, 'unknown start: not held');
-  assert.equal(goHolds(DEFAULT_GO_RULE, far({ sales14d: 3 })), false, 'already selling: not removed');
-  assert.equal(goHolds(DEFAULT_GO_RULE, far({ goSales: 1 })), false, 'sold on GoTickets: not removed');
+  assert.equal(goHolds(DEFAULT_GO_RULE, far({ daysSinceSale: 29 })), false, 'sold somewhere this month: not removed');
   assert.equal(goHolds(DEFAULT_GO_RULE, far({ daysOut: null })), false, 'no event date: not held');
+});
+
+test('presets: every one waits 14 days, needs an event date, and is recognised whatever the condition order', () => {
+  for (const p of GO_PRESETS) {
+    assert.equal(goHolds(p.rule, ev({ daysOut: 200, daysActive: 13 })), false, `${p.key}: new event`);
+    assert.equal(goHolds(p.rule, ev({ daysOut: null })), false, `${p.key}: no event date`);
+    assert.equal(goHolds(p.rule, ev({ daysOut: 200 })), true, `${p.key}: far out, never sold`);
+    assert.equal(presetOf(normalizeGoRule({ ...p.rule, conditions: [...p.rule.conditions].reverse() })), p.key);
+  }
+  assert.equal(presetOf({ match: 'all', conditions: [{ field: 'daysOut', op: 'gte', value: 46 }] }), null, 'custom rule');
 });
 
 test('rule facts: sales elsewhere, GoTickets history and inventory movement', () => {

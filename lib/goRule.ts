@@ -66,27 +66,60 @@ export const GO_FIELD_KEYS = Object.keys(GO_FIELDS) as GoField[];
 
 export const GO_RELEASE_DEFAULTS = { releaseDays: 14, trialEvery: 14, trialDays: 3 };
 
+const NO_RELEASE = { releaseDays: 0, trialEvery: 0, trialDays: 0 };
+const SETTLED: GoCondition = { field: 'daysActive', op: 'gte', value: 14 };
+
 /**
- * Keep an event off GoTickets only when we know it is far out and quiet:
- *   - more than 75 days away (the lever: in the Nov 2026 forward test this
- *     withheld 32% of inventory for 1 of 45 GoTickets sales), and
- *   - live 14+ days, so a newly activated event always gets its chance, and
- *   - not selling: at most 2 sales on any market in 14 days, none on GoTickets.
- * An unknown (no start date, no event date) never holds an event. No trial
- * days: every event comes back as its date approaches.
+ * One-click rules for the Export CSV page, gentlest first. Every one waits 14
+ * days after activation, so a new event always gets its chance, and never holds
+ * an event with no start or event date. None has trial days: an event comes
+ * back by itself as its date approaches or once it sells.
+ *
+ * Measured Nov 2026 on 180 days of GoTickets sales (1,166) against that day's
+ * listings: far-out sales are few but large, so a days-out cut alone gives up
+ * more revenue than it removes listings; adding "not selling anywhere" is what
+ * makes the trade worth it. The page shows live numbers, so none are repeated here.
  */
-export const DEFAULT_GO_RULE: GoGroup = {
-  match: 'all',
-  conditions: [
-    { field: 'daysOut', op: 'gte', value: 75 },
-    { field: 'daysActive', op: 'gte', value: 14 },
-    { field: 'sales14d', op: 'lte', value: 2 },
-    { field: 'goSales', op: 'lte', value: 0 },
-  ],
-  releaseDays: 0,
-  trialEvery: 0,
-  trialDays: 0,
-};
+export const GO_PRESETS: Array<{ key: string; name: string; summary: string; rule: GoGroup }> = [
+  {
+    key: 'light', name: 'Light',
+    summary: 'Hold events 75+ days away that are barely selling and have never sold on GoTickets.',
+    rule: { match: 'all', conditions: [
+      { field: 'daysOut', op: 'gte', value: 75 }, SETTLED,
+      { field: 'sales14d', op: 'lte', value: 2 }, { field: 'goSales', op: 'lte', value: 0 },
+    ], ...NO_RELEASE },
+  },
+  {
+    key: 'balanced', name: 'Balanced',
+    summary: 'Hold events 45+ days away with no sale on any marketplace in the last 30 days.',
+    rule: { match: 'all', conditions: [
+      SETTLED, { field: 'daysOut', op: 'gte', value: 45 }, { field: 'daysSinceSale', op: 'gte', value: 30 },
+    ], ...NO_RELEASE },
+  },
+  {
+    key: 'strong', name: 'Strong',
+    summary: 'Hold events 30+ days away with no sale on any marketplace in the last 30 days.',
+    rule: { match: 'all', conditions: [
+      SETTLED, { field: 'daysOut', op: 'gte', value: 30 }, { field: 'daysSinceSale', op: 'gte', value: 30 },
+    ], ...NO_RELEASE },
+  },
+  {
+    key: 'max', name: 'Maximum',
+    summary: 'Hold events 21+ days away with no sale on any marketplace in the last 14 days.',
+    rule: { match: 'all', conditions: [
+      SETTLED, { field: 'daysOut', op: 'gte', value: 21 }, { field: 'sales14d', op: 'lte', value: 0 },
+    ], ...NO_RELEASE },
+  },
+];
+
+/** Balanced: the most listings removed per GoTickets sale given up in that measurement. */
+export const DEFAULT_GO_RULE: GoGroup = GO_PRESETS[1].rule;
+
+/** The preset a rule is, ignoring condition order, or null for a custom rule. */
+export function presetOf(g: GoGroup): string | null {
+  const sig = (r: GoGroup) => JSON.stringify([r.match, r.conditions.map((c) => JSON.stringify(c)).sort(), r.releaseDays ?? 0, r.trialEvery ?? 0, r.trialDays ?? 0]);
+  return GO_PRESETS.find((p) => sig(p.rule) === sig(g))?.key ?? null;
+}
 
 const MAX_CONDITIONS = 20;
 const MAX_NUMBER = 100_000;

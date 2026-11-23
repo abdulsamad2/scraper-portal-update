@@ -2,10 +2,10 @@
 
 import React, { useEffect, useRef, useState } from 'react';
 import moment from 'moment';
-import { Plus, Trash2, RotateCcw, ChevronDown, Loader2 } from 'lucide-react';
+import { Plus, Trash2, RotateCcw, ChevronDown, Loader2, Check } from 'lucide-react';
 import { previewGoRule } from '../../../actions/csvActions';
 import {
-  GO_FIELDS, GO_FIELD_KEYS, DEFAULT_GO_RULE, GO_RELEASE_DEFAULTS, describeGoRule, describeGoRelease, isGroup,
+  GO_FIELDS, GO_FIELD_KEYS, DEFAULT_GO_RULE, GO_PRESETS, GO_RELEASE_DEFAULTS, presetOf, describeGoRule, describeGoRelease, isGroup,
   type GoGroup, type GoCondition, type GoField, type GoMatch,
 } from '../../../lib/goRule';
 import { GO_NOTE } from '../../../lib/csvNotes';
@@ -60,27 +60,61 @@ export default function GoRuleSection({ enabled, onToggle, rule, onChange, Switc
     setAt(path, { ...g, conditions: [...g.conditions, item] });
   };
 
+  const preset = presetOf(rule);
+
   return (
-    <div className="space-y-4">
-      <div className="flex items-start gap-3">
+    <div className="space-y-5">
+      <div className="flex items-start gap-4">
         <div className="flex-1 min-w-0">
-          <p className="text-sm font-medium text-slate-800"><code className="font-semibold">{GO_NOTE}</code> on events that don&rsquo;t sell on GoTickets</p>
-          <p className="text-xs text-slate-500 mt-0.5">
-            Listings with <code>{GO_NOTE}</code> are kept off GoTickets, so it gets only the events that sell there.
-            Pick which events with the rule below. Event pages can force it on or off for one event.
+          <p className="text-sm font-medium text-slate-900">Keep slow events off GoTickets</p>
+          <p className="text-sm text-slate-600 mt-1 max-w-prose">
+            Events that are far away and not selling are held back from GoTickets, so it only gets the ones likely to sell there.
+            A held event goes back by itself when it gets closer or starts selling. Other marketplaces are not affected.
           </p>
         </div>
-        <Switch on={enabled} label={`${GO_NOTE} on events matching the GoTickets rule`} tone="indigo" onChange={onToggle} />
+        <Switch on={enabled} label="Keep slow events off GoTickets" tone="indigo" onChange={onToggle} />
       </div>
 
-      <Impact preview={preview} failed={failed} loading={loading} enabled={enabled} />
+      {/* Step 1: how strict */}
+      <div>
+        <p className="text-xs font-semibold text-slate-500 uppercase tracking-wide mb-2">1. How strict should it be?</p>
+        <div role="radiogroup" aria-label="Rule strength" className="grid sm:grid-cols-2 gap-2">
+          {GO_PRESETS.map((p) => {
+            const on = preset === p.key;
+            return (
+              <button key={p.key} type="button" role="radio" aria-checked={on} onClick={() => onChange(p.rule)}
+                className={`text-left rounded-xl px-3.5 py-3 ring-1 transition focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${on ? 'bg-indigo-50 ring-indigo-400' : 'bg-white ring-slate-200 hover:ring-slate-300'}`}>
+                <span className="flex items-center gap-2 text-sm font-semibold text-slate-900">
+                  <span className={`w-4 h-4 rounded-full flex items-center justify-center ring-1 ${on ? 'bg-indigo-600 ring-indigo-600 text-white' : 'bg-white ring-slate-300 text-transparent'}`} aria-hidden><Check className="w-3 h-3" /></span>
+                  {p.name}
+                  {p.rule === DEFAULT_GO_RULE && <span className="text-[11px] font-medium text-emerald-700 bg-emerald-50 ring-1 ring-emerald-200 rounded-full px-2 py-0.5">Recommended</span>}
+                </span>
+                <span className="block text-xs text-slate-600 mt-1 pl-6">{p.summary}</span>
+              </button>
+            );
+          })}
+        </div>
+        {preset === null && (
+          <p className="mt-2 text-xs text-slate-600">You are using a <b className="text-slate-800">custom rule</b>. Pick one above to replace it, or adjust it under &ldquo;Fine-tune&rdquo; below.</p>
+        )}
+      </div>
 
-      {/* Rule builder */}
-      <div className="rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-        <div className="px-4 py-3 bg-gradient-to-r from-purple-50 via-indigo-50 to-blue-50 border-b border-slate-100 text-sm font-semibold text-slate-800">Which events get <code>{GO_NOTE}</code></div>
-        <div className="p-4 space-y-3">
-        <div className="flex flex-wrap items-center gap-2 text-sm text-slate-800">
-          <span>Add <code className="font-semibold">{GO_NOTE}</code> when</span>
+      {/* Step 2: what it does */}
+      <div>
+        <p className="text-xs font-semibold text-slate-500 uppercase tracking-wide mb-2">2. What this does</p>
+        <Impact preview={preview} failed={failed} loading={loading} enabled={enabled} />
+      </div>
+
+      {/* Step 3: the exact rule, for those who want it */}
+      <details className="group rounded-xl ring-1 ring-slate-200">
+        <summary className="cursor-pointer select-none px-4 py-3 flex items-center gap-2 text-sm font-medium text-slate-800 list-none [&::-webkit-details-marker]:hidden">
+          <ChevronDown className="w-4 h-4 text-slate-400 transition-transform group-open:rotate-180" aria-hidden />
+          3. Fine-tune the rule
+          <span className="ml-auto text-xs font-normal text-slate-500">optional</span>
+        </summary>
+        <div className="px-4 pb-4 pt-1 space-y-3 border-t border-slate-100">
+        <div className="flex flex-wrap items-center gap-2 text-sm text-slate-800 pt-3">
+          <span>Hold an event when</span>
           <MatchToggle value={rule.match} onChange={(m) => onChange({ ...rule, match: m })} label="Top-level match" />
           <span>of these are true</span>
         </div>
@@ -89,7 +123,7 @@ export default function GoRuleSection({ enabled, onToggle, rule, onChange, Switc
           {rule.conditions.map((c, i) => (
             <li key={i}>
               {isGroup(c) ? (
-                <div className="rounded-xl bg-purple-50/40 border border-dashed border-purple-200 p-3 space-y-2.5">
+                <div className="rounded-xl bg-slate-50 border border-dashed border-slate-300 p-3 space-y-2.5">
                   <div className="flex flex-wrap items-center gap-2 text-xs text-slate-700">
                     <span className="font-semibold text-slate-500 uppercase tracking-wide">{rule.match === 'all' ? 'and' : 'or'}</span>
                     <MatchToggle value={c.match} onChange={(m) => setAt([i], { ...c, match: m })} label={`Group ${i + 1} match`} />
@@ -115,30 +149,31 @@ export default function GoRuleSection({ enabled, onToggle, rule, onChange, Switc
           ))}
         </ul>
 
-        <div className="flex flex-wrap gap-2 pt-1 border-t border-slate-100 mt-1 !pt-3">
+        <div className="flex flex-wrap gap-2 border-t border-slate-100 pt-3">
           <AddButton primary onClick={() => addTo([], newCondition())}>Add condition</AddButton>
           <AddButton onClick={() => addTo([], { match: rule.match === 'all' ? 'any' : 'all', conditions: [newCondition('daysSinceGoSale'), newCondition('category')] })}>
             Add {rule.match === 'all' ? 'OR' : 'AND'} group
           </AddButton>
           <button type="button" onClick={() => onChange(DEFAULT_GO_RULE)}
-            className="ml-auto inline-flex items-center gap-1.5 h-9 px-3.5 rounded-xl text-sm font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 shadow-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-indigo-500">
-            <RotateCcw className="w-3.5 h-3.5" aria-hidden /> Default rule
+            className="ml-auto inline-flex items-center gap-1.5 h-9 px-3.5 rounded-lg text-sm font-medium text-slate-700 bg-white ring-1 ring-slate-200 hover:bg-slate-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-indigo-500">
+            <RotateCcw className="w-3.5 h-3.5" aria-hidden /> Back to recommended
           </button>
         </div>
 
         <Release rule={rule} onChange={onChange} />
 
-        <p className="text-sm rounded-xl bg-indigo-50 text-indigo-900 px-3.5 py-2.5 ring-1 ring-indigo-100" aria-live="polite">
-          <span className="font-semibold">Rule:</span> {describeGoRule(rule)}. {describeGoRelease(rule)}
+        <p className="text-sm rounded-lg bg-slate-50 text-slate-700 px-3.5 py-2.5" aria-live="polite">
+          <span className="font-semibold text-slate-900">In words:</span> hold when {describeGoRule(rule)}. {describeGoRelease(rule)}
+          <span className="block text-xs text-slate-500 mt-1">Held listings carry the note <code>{GO_NOTE}</code> in the CSV. An event page can force one event on or off.</span>
         </p>
         </div>
-      </div>
+      </details>
 
       {preview && preview.examples.length > 0 && (
-        <details className="group rounded-2xl border border-slate-200 shadow-sm px-4 py-3">
-          <summary className="cursor-pointer select-none text-sm font-medium text-slate-800 flex items-center gap-1.5 list-none [&::-webkit-details-marker]:hidden">
+        <details className="group rounded-xl ring-1 ring-slate-200 px-4 py-3">
+          <summary className="cursor-pointer select-none text-sm font-medium text-slate-800 flex items-center gap-2 list-none [&::-webkit-details-marker]:hidden">
             <ChevronDown className="w-4 h-4 text-slate-400 transition-transform group-open:rotate-180" aria-hidden />
-            Matching events with the most seats
+            Which events would be held
             {preview.byCategory.length > 0 && (
               <span className="ml-auto text-xs font-normal text-slate-500 truncate">
                 {preview.byCategory.slice(0, 4).map(([c, n]) => `${c} ${n}`).join(' · ')}
@@ -146,16 +181,17 @@ export default function GoRuleSection({ enabled, onToggle, rule, onChange, Switc
             )}
           </summary>
           <div className="mt-2 overflow-x-auto">
+            <p className="text-xs text-slate-500 mb-1">The ten with the most tickets.</p>
             <table className="w-full text-xs">
               <thead className="text-left text-slate-500">
-                <tr><th className="font-medium py-1 pr-2">Event</th><th className="font-medium py-1 px-2 text-right">Seats</th><th className="font-medium py-1 px-2 text-right">Live</th><th className="font-medium py-1 px-2 text-right">Last GoTickets sale</th><th className="font-medium py-1 pl-2 text-right">Sales</th></tr>
+                <tr><th className="font-medium py-1 pr-2">Event</th><th className="font-medium py-1 px-2 text-right">Tickets</th><th className="font-medium py-1 px-2 text-right">Listed for</th><th className="font-medium py-1 px-2 text-right">Last GoTickets sale</th><th className="font-medium py-1 pl-2 text-right">Sales so far</th></tr>
               </thead>
               <tbody className="text-slate-700">
                 {preview.examples.map((e, i) => (
                   <tr key={i} className="border-t border-slate-100">
                     <td className="py-1.5 pr-2"><span className="block truncate max-w-[16rem]">{e.name}</span><span className="text-slate-500">{e.category}</span></td>
                     <td className="py-1.5 px-2 text-right tabular-nums">{e.seats.toLocaleString()}</td>
-                    <td className="py-1.5 px-2 text-right tabular-nums">{e.daysActive ?? '?'}d</td>
+                    <td className="py-1.5 px-2 text-right tabular-nums">{e.daysActive ?? '?'} days</td>
                     <td className="py-1.5 px-2 text-right tabular-nums">{e.daysSinceGoSale == null ? 'never' : `${e.daysSinceGoSale}d ago`}</td>
                     <td className="py-1.5 pl-2 text-right tabular-nums">{e.sales}</td>
                   </tr>
@@ -169,33 +205,53 @@ export default function GoRuleSection({ enabled, onToggle, rule, onChange, Switc
   );
 }
 
+/** The rule's effect in plain numbers: how much stays on GoTickets, how much is held, and what it would have cost. */
 function Impact({ preview, failed, loading, enabled }: { preview: Preview | null; failed: boolean; loading: boolean; enabled: boolean }) {
-  if (failed) return <p className="text-xs text-amber-700 rounded-lg bg-amber-50 px-3 py-2">Couldn&rsquo;t work out the effect of this rule. Try again in a moment.</p>;
-  if (!preview) return <p className="text-xs text-slate-500 flex items-center gap-1.5"><Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden />Working out what this rule does…</p>;
-  const now = preview.actualSent, next = preview.sent;
-  const change = next.seats - now.seats;
+  if (failed) return <p className="text-sm text-amber-800 rounded-lg bg-amber-50 px-3.5 py-2.5">Couldn&rsquo;t work out the effect of this rule. Try again in a moment.</p>;
+  if (!preview) return <p className="text-sm text-slate-500 flex items-center gap-1.5"><Loader2 className="w-4 h-4 animate-spin" aria-hidden />Working out what this rule does…</p>;
+  const { held, sent } = preview;
+  const total = held.rows + sent.rows;
+  const heldPct = total ? Math.round((held.rows / total) * 100) : 0;
   return (
-    <section aria-label="GoTickets inventory" className={`rounded-2xl border p-4 shadow-sm ${enabled ? 'border-indigo-200 bg-gradient-to-br from-white via-indigo-50/40 to-purple-50/50' : 'border-slate-200 bg-slate-50'}`}>
-      <div className="flex items-center gap-2">
-        <h4 className="text-sm font-semibold text-slate-900">GoTickets inventory</h4>
-        {loading && <Loader2 className="w-3.5 h-3.5 animate-spin text-slate-400" aria-label="Updating" />}
-      </div>
+    <section aria-label="Effect on GoTickets" className="rounded-xl ring-1 ring-slate-200 bg-white p-4 space-y-3">
       {preview.lastExportAt == null ? (
-        <p className="mt-2 text-xs text-slate-600">No export recorded yet. Inventory shows after the next one.</p>
+        <p className="text-sm text-slate-600">No export recorded yet. The numbers show after the next one.</p>
       ) : (
         <>
-          <dl className="mt-3 grid grid-cols-2 gap-3">
-            <Inventory label="On GoTickets now" tone="text-emerald-700" n={now} />
-            <Inventory label={enabled ? 'With this rule' : 'With this rule switched on'} tone="text-indigo-700" n={next}
-              note={change === 0 ? 'no change' : `${change > 0 ? '+' : '−'}${Math.abs(change).toLocaleString()} tickets`} />
+          <div className="flex items-baseline gap-2">
+            <p className="text-sm text-slate-900">
+              <b className="text-2xl font-bold tabular-nums text-slate-900">{heldPct}%</b> of listings would be held back
+            </p>
+            {loading && <Loader2 className="w-3.5 h-3.5 animate-spin text-slate-400" aria-label="Updating" />}
+          </div>
+          <div className="flex h-3 rounded-full overflow-hidden bg-slate-100" role="img"
+            aria-label={`${sent.rows.toLocaleString()} listings stay on GoTickets, ${held.rows.toLocaleString()} are held back`}>
+            <span className="bg-emerald-500" style={{ width: `${100 - heldPct}%` }} />
+            <span className="bg-slate-300" style={{ width: `${heldPct}%` }} />
+          </div>
+          <dl className="grid grid-cols-2 gap-3 text-sm">
+            <div>
+              <dt className="flex items-center gap-1.5 text-slate-600"><span className="w-2 h-2 rounded-full bg-emerald-500" aria-hidden />Stay on GoTickets</dt>
+              <dd className="font-semibold text-slate-900 tabular-nums">{sent.rows.toLocaleString()} listings</dd>
+              <dd className="text-xs text-slate-500 tabular-nums">{sent.seats.toLocaleString()} tickets · {sent.events.toLocaleString()} events</dd>
+            </div>
+            <div>
+              <dt className="flex items-center gap-1.5 text-slate-600"><span className="w-2 h-2 rounded-full bg-slate-300" aria-hidden />Held back</dt>
+              <dd className="font-semibold text-slate-900 tabular-nums">{held.rows.toLocaleString()} listings</dd>
+              <dd className="text-xs text-slate-500 tabular-nums">{held.seats.toLocaleString()} tickets · {held.events.toLocaleString()} events</dd>
+            </div>
           </dl>
-          <p className="mt-2 text-xs text-slate-500">From the last export, {moment(preview.lastExportAt).fromNow()}.</p>
+          <p className="text-xs text-slate-500">
+            Counted on the last export, {moment(preview.lastExportAt).fromNow()}. On GoTickets right now: {preview.actualSent.rows.toLocaleString()} listings.
+          </p>
         </>
       )}
-      <p className="mt-3 text-xs text-slate-600">
-        <b className="tabular-nums text-slate-800">{preview.matched.toLocaleString()}</b> of {preview.active.toLocaleString()} active events kept off GoTickets by this rule.
-      </p>
       <PastCheck check={preview.pastCheck} />
+      {!enabled && (
+        <p className="text-sm rounded-lg bg-slate-50 text-slate-700 px-3.5 py-2.5">
+          <b className="text-slate-900">Not active yet.</b> Nothing is held until you turn the switch on and press Save settings.
+        </p>
+      )}
     </section>
   );
 }
@@ -204,14 +260,14 @@ function Impact({ preview, failed, loading, enabled }: { preview: Preview | null
 function PastCheck({ check }: { check: Preview['pastCheck'] }) {
   const bad = check.blocked > 0;
   return (
-    <p className={`mt-3 text-sm rounded-xl px-3.5 py-2.5 ring-1 ${bad ? 'bg-amber-50 text-amber-900 ring-amber-200' : 'bg-emerald-50 text-emerald-900 ring-emerald-200'}`}>
-      <span className="font-semibold">Past sales check:</span>{' '}
+    <p className={`text-sm rounded-lg px-3.5 py-2.5 ${bad ? 'bg-amber-50 text-amber-900' : 'bg-emerald-50 text-emerald-900'}`}>
+      <span className="font-semibold">The cost, looking back {check.days} days:</span>{' '}
       {check.sales === 0
-        ? `no GoTickets sales on today's events in the last ${check.days} days to check against.`
+        ? 'there were no GoTickets sales on today’s events to compare with.'
         : bad
-          ? <>this rule would have blocked at least <b className="tabular-nums">{check.blocked}</b> of {check.sales} GoTickets sales (<b className="tabular-nums">${check.blockedRevenue.toLocaleString()}</b> of ${check.revenue.toLocaleString()}) on today&rsquo;s events in the last {check.days} days.</>
-          : `none of the ${check.sales} GoTickets sales on today's events in the last ${check.days} days would have been blocked.`}
-      <span className="block text-xs opacity-80 mt-0.5">Days with no inventory snapshot count as inventory not moving.</span>
+          ? <>this rule would have stopped <b className="tabular-nums">{check.blocked}</b> of {check.sales} GoTickets sales, worth <b className="tabular-nums">${check.blockedRevenue.toLocaleString()}</b> of ${check.revenue.toLocaleString()}.</>
+          : `none of the ${check.sales} GoTickets sales would have been stopped.`}
+      <span className="block text-xs opacity-80 mt-0.5">Only events still listed today are counted, so this leans towards sales made far ahead of the event.</span>
     </p>
   );
 }
@@ -223,9 +279,9 @@ function Release({ rule, onChange }: { rule: GoGroup; onChange: (r: GoGroup) => 
     onChange({ ...rule, [k]: Math.max(0, parseInt(e.target.value) || 0) });
   const v = (k: 'releaseDays' | 'trialEvery' | 'trialDays') => rule[k] ?? GO_RELEASE_DEFAULTS[k];
   return (
-    <fieldset className="rounded-xl bg-emerald-50/50 ring-1 ring-emerald-100 px-3.5 py-3 space-y-2 text-sm text-slate-800">
+    <fieldset className="rounded-lg bg-slate-50 px-3.5 py-3 space-y-2 text-sm text-slate-800">
       <legend className="sr-only">When held events still go to GoTickets</legend>
-      <p className="text-xs font-semibold text-emerald-800 uppercase tracking-wide">Still send to GoTickets</p>
+      <p className="text-xs font-semibold text-slate-600 uppercase tracking-wide">Send a held event to GoTickets anyway</p>
       <label className="flex flex-wrap items-center gap-2">
         In the last <input type="number" min={0} className={num} value={v('releaseDays')} onChange={set('releaseDays')} aria-label="Days before the event" /> days before the event
         <span className="text-xs text-slate-500">(most GoTickets sales happen then; 0 = off)</span>
@@ -236,16 +292,6 @@ function Release({ rule, onChange }: { rule: GoGroup; onChange: (r: GoGroup) => 
         <span className="text-xs text-slate-500">(a sale there takes it off the hold list; 0 = off)</span>
       </label>
     </fieldset>
-  );
-}
-
-function Inventory({ label, tone, n, note }: { label: string; tone: string; n: { seats: number; rows: number }; note?: string }) {
-  return (
-    <div className="rounded-xl bg-white ring-1 ring-slate-200 px-3.5 py-3">
-      <dt className="text-xs font-medium text-slate-600">{label}</dt>
-      <dd className={`text-2xl font-bold tabular-nums ${tone}`}>{n.seats.toLocaleString()} <span className="text-sm font-medium text-slate-500">tickets</span></dd>
-      <dd className="text-xs text-slate-600 tabular-nums">{n.rows.toLocaleString()} listings{note && <span className="text-slate-500"> · {note}</span>}</dd>
-    </div>
   );
 }
 
@@ -316,9 +362,9 @@ function MatchToggle({ value, onChange, label }: { value: GoMatch; onChange: (m:
 function AddButton({ onClick, children, primary }: { onClick: () => void; children: React.ReactNode; primary?: boolean }) {
   return (
     <button type="button" onClick={onClick}
-      className={`inline-flex items-center gap-1.5 h-9 px-3.5 rounded-xl text-sm font-semibold transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-indigo-500 ${primary
-        ? 'bg-gradient-to-r from-purple-600 to-indigo-600 text-white hover:from-purple-700 hover:to-indigo-700 shadow-md shadow-purple-200'
-        : 'bg-white text-indigo-700 border border-indigo-200 hover:bg-indigo-50 shadow-sm'}`}>
+      className={`inline-flex items-center gap-1.5 h-9 px-3.5 rounded-lg text-sm font-semibold transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-indigo-500 ${primary
+        ? 'bg-indigo-600 text-white hover:bg-indigo-700'
+        : 'bg-white text-indigo-700 ring-1 ring-indigo-200 hover:bg-indigo-50'}`}>
       <Plus className="w-4 h-4" aria-hidden /> {children}
     </button>
   );
