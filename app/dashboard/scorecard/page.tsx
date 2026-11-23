@@ -1021,61 +1021,76 @@ function MonthChart({ months, picked, href, now }: {
     const done = (now - start) / (end - start);
     return done > 0.05 ? Math.round((m.orders - m.failed) / done) : null;
   };
-  const top = niceTop(Math.max(...months.map((m) => Math.max(m.orders, pace(m) ?? 0))));
+  const top = niceTop(Math.max(1, ...months.map((m) => Math.max(m.orders, pace(m) ?? 0))));
   const h = (n: number) => `${(n / top) * 100}%`;
+  const cols = { gridTemplateColumns: `repeat(${months.length}, minmax(0, 1fr))` };
+  const best = Math.max(...months.map((m) => m.orders - m.failed));
   return (
     <div>
-      <div className="flex items-center gap-4 text-[11px] text-slate-500 mb-3">
-        <span className="inline-flex items-center gap-1.5"><span className="w-3 h-2 rounded-sm bg-indigo-500" aria-hidden />Sales</span>
-        <span className="inline-flex items-center gap-1.5"><span className="w-3 h-2 rounded-sm bg-rose-400" aria-hidden />Failed</span>
-        <span className="inline-flex items-center gap-1.5"><span className="w-3 h-2 rounded-sm border border-dashed border-indigo-400" aria-hidden />On pace</span>
+      <div className="flex flex-wrap items-center gap-x-5 gap-y-1 text-xs text-slate-600 mb-5">
+        <span className="inline-flex items-center gap-1.5"><span className="w-3 h-3 rounded-sm bg-indigo-500" aria-hidden />Orders sold</span>
+        <span className="inline-flex items-center gap-1.5"><span className="w-3 h-3 rounded-sm bg-rose-400" aria-hidden />Rejected</span>
+        <span className="inline-flex items-center gap-1.5"><span className="w-3 h-3 rounded-sm bg-indigo-100 ring-1 ring-inset ring-indigo-300" aria-hidden />Expected by month end, at today&rsquo;s pace</span>
       </div>
-      <div className="relative h-52 ml-9">
-        {[1, 0.5, 0].map((f) => (
-          <div key={f} className="absolute inset-x-0 border-t border-dashed border-slate-200" style={{ bottom: `${f * 100}%` }} aria-hidden>
-            <span className="absolute -left-9 -translate-y-1/2 w-7 text-right text-[10px] tabular-nums text-slate-400">{num(top * f)}</span>
+
+      <div className="relative h-60 ml-11">
+        {[1, 0.75, 0.5, 0.25, 0].map((f) => (
+          <div key={f} className={`absolute inset-x-0 border-t ${f === 0 ? 'border-slate-300' : 'border-slate-100'}`} style={{ bottom: `${f * 100}%` }} aria-hidden>
+            <span className="absolute -left-11 -translate-y-1/2 w-9 text-right text-[11px] tabular-nums text-slate-400">{num(top * f)}</span>
           </div>
         ))}
-        <div className="absolute inset-0 grid grid-cols-6 gap-2 sm:gap-4">
+        <div className="absolute inset-0 grid gap-3 sm:gap-6 px-1" style={cols}>
           {months.map((m) => {
             const good = m.orders - m.failed;
             const on = picked === m.key;
             const p = pace(m);
             return (
               <Link key={m.key} href={href(m.key)} aria-current={on ? 'page' : undefined}
-                aria-label={`${m.label}: ${good} sales, ${m.failed} failed${p ? `, on pace for ${p}` : ''}`}
-                title={`${m.label}\n${num(good)} sales · ${num(m.failed)} failed${m.orders ? ` · ${money(m.avgSale)} avg` : ''}${p ? `\nOn pace for ${num(p)}` : ''}`}
-                className={`group relative h-full flex justify-center rounded-lg transition focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${on ? 'bg-indigo-50/60' : 'hover:bg-slate-50'}`}>
+                aria-label={`${m.label}: ${good} orders sold, ${m.failed} rejected${p ? `, expected ${p} by month end` : ''}`}
+                title={`${m.label}\n${num(good)} sold · ${num(m.failed)} rejected${m.orders ? ` · ${money(m.avgSale)} average order` : ''}${p ? `\nExpected by month end: ${num(p)}` : ''}`}
+                className={`group relative h-full flex justify-center rounded-xl transition focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${on ? 'bg-indigo-50' : 'hover:bg-slate-50'}`}>
                 {p != null && p > good && (
-                  <span className="absolute bottom-0 w-3/5 max-w-[3rem] rounded-t-md border-2 border-dashed border-indigo-300" style={{ height: h(p) }} aria-hidden />
+                  <span className="absolute bottom-0 w-4/5 max-w-[4.5rem] rounded-t-lg bg-indigo-100 ring-1 ring-inset ring-indigo-300" style={{ height: h(p) }} aria-hidden />
                 )}
-                <span className="absolute bottom-0 w-3/5 max-w-[3rem] flex flex-col justify-end rounded-t-md overflow-hidden" style={{ height: h(m.orders), minHeight: m.orders ? 3 : 0 }} aria-hidden>
-                  {m.failed > 0 && <span className="bg-rose-400" style={{ height: `${(m.failed / m.orders) * 100}%` }} />}
-                  <span className={`flex-1 transition ${on ? 'bg-indigo-600' : 'bg-indigo-400 group-hover:bg-indigo-500'}`} />
+                <span className="absolute bottom-0 w-4/5 max-w-[4.5rem] flex flex-col justify-end rounded-t-lg overflow-hidden shadow-sm" style={{ height: h(m.orders), minHeight: m.orders ? 4 : 0 }} aria-hidden>
+                  {m.failed > 0 && <span className="bg-rose-400" style={{ height: `${(m.failed / m.orders) * 100}%`, minHeight: 2 }} />}
+                  <span className={`flex-1 transition ${on ? 'bg-indigo-600' : m.current ? 'bg-indigo-500 group-hover:bg-indigo-600' : 'bg-indigo-400 group-hover:bg-indigo-500'}`} />
                 </span>
-                <span className="absolute text-[11px] font-semibold text-slate-900 tabular-nums" style={{ bottom: `calc(${h(Math.max(m.orders, p ?? 0))} + 4px)` }}>{num(good)}</span>
+                <span className="absolute flex flex-col items-center leading-tight" style={{ bottom: `calc(${h(Math.max(m.orders, p ?? 0))} + 6px)` }}>
+                  <span className={`text-sm font-semibold tabular-nums ${on ? 'text-indigo-700' : 'text-slate-900'}`}>{num(good)}</span>
+                  {good === best && good > 0 && months.length > 1 && <span className="text-[10px] font-medium text-emerald-700">best</span>}
+                </span>
               </Link>
             );
           })}
         </div>
       </div>
-      <div className="ml-9 mt-2 grid grid-cols-6 gap-2 sm:gap-4">
+
+      <div className="ml-11 mt-3 grid gap-3 sm:gap-6 px-1" style={cols}>
         {months.map((m, i) => {
           const good = m.orders - m.failed;
           const before = i ? months[i - 1].orders - months[i - 1].failed : 0;
           const basis = pace(m) ?? good;
           const d = i && before ? ((basis - before) / before) * 100 : null;
           const on = picked === m.key;
+          const [name, year] = m.label.split(' ');
           return (
-            <div key={m.key} className="text-center">
-              <p className={`text-[11px] ${on ? 'text-indigo-700 font-semibold' : 'text-slate-600'}`}>{m.label.split(' ')[0].slice(0, 3)}</p>
-              {d != null && Math.abs(d) >= 1 && (
-                <p className={`text-[10px] tabular-nums ${d > 0 ? 'text-emerald-600' : 'text-rose-600'}`}>{d > 0 ? '▲' : '▼'} {Math.abs(Math.round(d))}%</p>
-              )}
+            <div key={m.key} className="text-center space-y-1">
+              <p className={`text-xs ${on ? 'text-indigo-700 font-semibold' : 'text-slate-700 font-medium'}`}>
+                {name.slice(0, 3)}{(i === 0 || name.startsWith('Jan')) && year ? <span className="text-slate-400 font-normal"> {year}</span> : null}
+              </p>
+              <p className="text-[11px] tabular-nums text-slate-500" title="Revenue from the orders sold">{good ? money(m.avgSale * good) : '—'}</p>
+              {d != null && Math.abs(d) >= 1 ? (
+                <p className={`inline-block rounded-full px-1.5 py-0.5 text-[10px] font-medium tabular-nums ${d > 0 ? 'bg-emerald-50 text-emerald-700' : 'bg-rose-50 text-rose-700'}`}
+                  title={m.current ? 'Expected by month end against the month before' : 'Against the month before'}>
+                  {d > 0 ? '▲' : '▼'} {Math.abs(Math.round(d))}%
+                </p>
+              ) : <p className="text-[10px] text-transparent select-none" aria-hidden>·</p>}
             </div>
           );
         })}
       </div>
+      <p className="mt-3 text-[11px] text-slate-400">Under each month: revenue, and the change from the month before. The month in progress is compared at its expected total.</p>
     </div>
   );
 }
