@@ -226,7 +226,7 @@ async function MonthlyOrders() {
       <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
         <MiniStat label="Orders" value={v(s?.totalOrders)} icon={<ShoppingCart className="w-4 h-4" />} />
         <MiniStat label="Delivered" hint="tickets sent to the buyer" value={v(s?.delivered)} icon={<Package className="w-4 h-4" />} />
-        <MiniStat label="Waiting on us" hint="still to be delivered" value={v(s?.pending)} valueClass={(s?.pending ?? 0) > 0 ? 'text-amber-700' : undefined} icon={<Clock className="w-4 h-4" />} />
+        <MiniStat label="Pending" hint="still to be delivered" value={v(s?.pending)} valueClass={(s?.pending ?? 0) > 0 ? 'text-amber-700' : undefined} icon={<Clock className="w-4 h-4" />} />
         <MiniStat label="Rejected" hint="we could not fill them" value={v(s?.rejected)} valueClass={(s?.rejected ?? 0) > 0 ? 'text-rose-700' : undefined} icon={<XCircle className="w-4 h-4" />} />
         <MiniStat label="Filled" hint="share of orders delivered" value={s ? `${rate}%` : '—'} valueClass={s ? rateColor : undefined} icon={<CheckCircle2 className="w-4 h-4" />} />
       </div>
