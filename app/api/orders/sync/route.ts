@@ -4,7 +4,7 @@ import dbConnect from '@/lib/dbConnect';
 import { Order } from '@/models/orderModel';
 import { Event } from '@/models/eventModel';
 import { Purchase } from '@/models/purchaseModel';
-import { SYNC_API_BASE, upsertApiOrders, tagsText } from '@/lib/orderSync';
+import { SYNC_API_BASE, upsertApiOrders, tagsText, apiDate } from '@/lib/orderSync';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -84,7 +84,7 @@ async function findEventUrl(o: Record<string, any>): Promise<{ eventId: any; url
 
     // Strategy 2: Exact event name + same day date (both must match)
     if (o.event_name && o.occurs_at) {
-      const eventDate = new Date(o.occurs_at);
+      const eventDate = apiDate(o.occurs_at);
       const dayStart = new Date(eventDate);
       dayStart.setHours(0, 0, 0, 0);
       const dayEnd = new Date(eventDate);
@@ -98,7 +98,7 @@ async function findEventUrl(o: Record<string, any>): Promise<{ eventId: any; url
 
     // Strategy 3: Venue + same day date (both must match)
     if (o.venue && o.occurs_at) {
-      const eventDate = new Date(o.occurs_at);
+      const eventDate = apiDate(o.occurs_at);
       const dayStart = new Date(eventDate);
       dayStart.setHours(0, 0, 0, 0);
       const dayEnd = new Date(eventDate);
@@ -251,7 +251,7 @@ export async function GET(request: NextRequest) {
                 city: o.city || '',
                 state: o.state || '',
                 country: o.country || '',
-                occurs_at: o.occurs_at ? new Date(o.occurs_at) : null,
+                occurs_at: o.occurs_at ? apiDate(o.occurs_at) : null,
                 section: o.section || '',
                 row: o.row || '',
                 // Only update seat data if API provides non-null values
@@ -263,20 +263,20 @@ export async function GET(request: NextRequest) {
                 marketplace: o.marketplace || '',
                 total: parseFloat(o.total) || 0,
                 unit_price: parseFloat(o.unit_price) || 0,
-                order_date: o.order_date ? new Date(o.order_date) : null,
+                order_date: o.order_date ? apiDate(o.order_date) : null,
                 transfer_count: o.transfer_count ?? 0,
                 pos_event_id: o.pos_event_id || '',
                 pos_inventory_id: o.pos_inventory_id || '',
                 custom_inventory_id: o.custom_inventory_id != null ? String(o.custom_inventory_id) : '',
                 markup_type: o.markup_type || '',
                 markup_amount: o.markup_amount != null ? Number(o.markup_amount) : null,
-                sync_updated_at: o.updated_at ? new Date(o.updated_at) : null,
+                sync_updated_at: o.updated_at ? apiDate(o.updated_at) : null,
                 pos_invoice_id: o.pos_invoice_id || '',
                 from_csv: o.from_csv ?? false,
                 last_seen_internal_notes: o.last_seen_internal_notes || '',
                 public_notes: o.public_notes || '',
                 reason: o.error_reason || o.reason || '',
-                in_hand_date: o.in_hand_date ? new Date(o.in_hand_date) : null,
+                in_hand_date: o.in_hand_date ? apiDate(o.in_hand_date) : null,
                 inventory_tags: tagsText(o.last_seen_inventory_tags ?? o.inventory_tags),
                 customer_name: o.customer_name || '',
                 customer_email: o.customer_email || '',

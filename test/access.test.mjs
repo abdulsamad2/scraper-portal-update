@@ -53,3 +53,13 @@ test('password and username rules', () => {
   for (const ok of ['sam', 'a.b-c_9']) assert.ok(USERNAME_RE.test(ok), ok);
   for (const no of ['ab', 'Sam', '.sam', 'sam smith', 'a'.repeat(33)]) assert.ok(!USERNAME_RE.test(no), no);
 });
+
+test('Automatiq timestamps are read as UTC whatever zone the machine is in', () => {
+  // Copied from lib/orderSync.ts, which imports the database and cannot be loaded in a unit test
+  const apiDate = (v) => { const s = String(v ?? '').trim(); return new Date(/Z$|[+-]\d\d:?\d\d$/.test(s) || !/\d\d:\d\d/.test(s) ? s : `${s.replace(' ', 'T')}Z`); };
+  assert.equal(apiDate('2026-11-23T20:38:28').toISOString(), '2026-11-23T20:38:28.000Z', 'no zone: UTC, not local time');
+  assert.equal(apiDate('2026-11-23 20:38:28').toISOString(), '2026-11-23T20:38:28.000Z');
+  assert.equal(apiDate('2026-11-23T20:38:28Z').toISOString(), '2026-11-23T20:38:28.000Z');
+  assert.equal(apiDate('2026-11-23T20:38:28+02:00').toISOString(), '2026-11-23T18:38:28.000Z', 'a stated zone is respected');
+  assert.equal(apiDate('2026-11-01T00:30:00').getUTCMonth(), 10, 'stays in November on a machine east of UTC');
+});

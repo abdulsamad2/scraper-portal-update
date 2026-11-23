@@ -17,6 +17,17 @@ import { Order } from '@/models/orderModel';
  */
 
 export const SYNC_API_BASE = 'https://app.sync.automatiq.com/sync/api';
+
+/**
+ * A timestamp as Automatiq sends it. Its times carry no zone ("2026-11-23T20:38:28") and are UTC.
+ * `new Date()` reads such a string in the machine's own zone, so a portal started on a laptop in
+ * another zone re-saved every order hours off, moving orders across day and month edges until the
+ * server's next sweep moved them back. Read as UTC, the stored copy matches Automatiq wherever it runs.
+ */
+export function apiDate(v: unknown): Date {
+  const s = String(v ?? '').trim();
+  return new Date(/Z$|[+-]\d\d:?\d\d$/.test(s) || !/\d\d:\d\d/.test(s) ? s : `${s.replace(' ', 'T')}Z`);
+}
 const CONFIRMED_STATUSES = new Set(['confirmed', 'confirmed_delay', 'delivery_problem']);
 const NEEDS_ACTION_STATUSES = new Set(['invoiced', 'pending', 'problem']);
 
@@ -51,7 +62,7 @@ export async function upsertApiOrders(apiOrders: any[]): Promise<{ incomingOrder
       city: o.city || '',
       state: o.state || '',
       country: o.country || '',
-      occurs_at: o.occurs_at ? new Date(o.occurs_at) : null,
+      occurs_at: o.occurs_at ? apiDate(o.occurs_at) : null,
       section: o.section || '',
       row: o.row || '',
       // Only update seat data if API provides non-null values;
@@ -64,20 +75,20 @@ export async function upsertApiOrders(apiOrders: any[]): Promise<{ incomingOrder
       marketplace: o.marketplace || '',
       total: parseFloat(o.total) || 0,
       unit_price: parseFloat(o.unit_price) || 0,
-      order_date: o.order_date ? new Date(o.order_date) : null,
+      order_date: o.order_date ? apiDate(o.order_date) : null,
       transfer_count: o.transfer_count ?? 0,
       pos_event_id: o.pos_event_id || '',
       pos_inventory_id: o.pos_inventory_id || '',
       custom_inventory_id: o.custom_inventory_id != null ? String(o.custom_inventory_id) : '',
       markup_type: o.markup_type || '',
       markup_amount: o.markup_amount != null ? Number(o.markup_amount) : null,
-      sync_updated_at: o.updated_at ? new Date(o.updated_at) : null,
+      sync_updated_at: o.updated_at ? apiDate(o.updated_at) : null,
       pos_invoice_id: o.pos_invoice_id || '',
       from_csv: o.from_csv ?? false,
       last_seen_internal_notes: o.last_seen_internal_notes || '',
       public_notes: o.public_notes || '',
       reason: o.error_reason || o.reason || '',
-      in_hand_date: o.in_hand_date ? new Date(o.in_hand_date) : null,
+      in_hand_date: o.in_hand_date ? apiDate(o.in_hand_date) : null,
       // Automatiq names it last_seen_inventory_tags, and sends it as text or as a list
       inventory_tags: tagsText(o.last_seen_inventory_tags ?? o.inventory_tags),
       customer_name: o.customer_name || '',
@@ -168,7 +179,7 @@ export async function sweepOrders(): Promise<SweepResult> {
     if (page === 1 && data.count) pages = Math.ceil(data.count / PAGE_SIZE);
     seen += batch.length;
 
-    const settled = batch.filter((o) => !o.order_date || new Date(o.order_date).getTime() < cutoff);
+    const settled = batch.filter((o) => !o.order_date || apiDate(o.order_date).getTime() < cutoff);
     if (settled.length > 0) {
       const r = await upsertApiOrders(settled);
       written += settled.length;
