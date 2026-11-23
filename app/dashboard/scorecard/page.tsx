@@ -10,7 +10,7 @@ import { marketListing } from '@/lib/listingStatus';
 import FilterMenu from './FilterMenu';
 import {
   scoreEvents, summarize, sortRows, byMarketplace, NEW_EVENT_DAYS, filterRows, inView, inAge, forMarket, byCategory, byQuantity, byTicketType, byLeadTime, compareMarkets, stockChange, EXCLUDE_DAYS, AGES, periodOf, monthKey, totalsIn, monthly, VIEWS, SORTS,
-  type ScoreRow, type ScoreSort, type ScoreView, type ScoreStatus,
+  type ScoreRow, type ScoreSort, type ScoreView, type ScoreStatus, easternMidnight,
 } from '@/lib/scorecard';
 
 /**
@@ -1017,7 +1017,7 @@ function MonthChart({ months, picked, href, now }: {
   const pace = (m: (typeof months)[number]) => {
     if (!m.current) return null;
     const [y, mo] = m.key.split('-').map(Number);
-    const start = Date.UTC(y, mo - 1, 1), end = Date.UTC(y, mo, 1);
+    const start = easternMidnight(y, mo - 1), end = easternMidnight(y, mo);
     const done = (now - start) / (end - start);
     return done > 0.05 ? Math.round((m.orders - m.failed) / done) : null;
   };

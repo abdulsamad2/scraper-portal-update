@@ -9,7 +9,7 @@ import { SYNC_API_BASE, tagsText } from '@/lib/orderSync';
 import { loadStockChange } from '@/lib/inventorySnapshot';
 import type { ListingStatus } from '@/lib/listingStatus';
 import { loadListingStatus } from '@/lib/listingStatusData';
-import { ticketTypeOf, GO_MARKET, type ScoreEvent, type ScoreOrder, type StockPoint } from '@/lib/scorecard';
+import { ticketTypeOf, GO_MARKET, type ScoreEvent, type ScoreOrder, type StockPoint, eastern, easternMidnight } from '@/lib/scorecard';
 
 /**
  * What the scorecard is computed from: the active events, how many listings
@@ -62,15 +62,16 @@ export async function loadScorecardData(): Promise<ScorecardData> {
   };
 }
 
-/** Every order placed since the 1st of last month (UTC), straight from SeatScouts. */
+/** Every order placed since the 1st of last month (US Eastern), straight from Automatiq. */
 async function liveOrders() {
   const hit = cache.__scorecardLive;
   if (hit && Date.now() - hit.at < LIVE_MS) return hit;
   const apiToken = process.env.SYNC_API_TOKEN, companyId = process.env.SYNC_COMPANY_ID;
   if (!apiToken || !companyId) return null;
 
-  const d = new Date();
-  const from = Date.UTC(d.getUTCFullYear(), d.getUTCMonth() - 1, 1);
+  // The 1st of last month, midnight Eastern: the business's month
+  const e = eastern(Date.now());
+  const from = easternMidnight(e.y, e.m - 1);
   // A day early, then trimmed to the exact edge below
   const since = new Date(from - 86_400_000).toISOString().slice(0, 10);
   const LIMIT = 500; // the most SeatScouts returns per page, whatever is asked

@@ -4,7 +4,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { isFailed, scoreEvents, summarize, sortRows, filterRows, levelOf, byMarketplace, toCsv, saleSizes, periodOf, totalsIn, monthly, forMarket, byCategory, ticketTypeOf, byTicketType, byQuantity, compareMarkets, stockChange } from '../lib/scorecard.ts';
+import { isFailed, scoreEvents, summarize, sortRows, filterRows, levelOf, byMarketplace, toCsv, saleSizes, periodOf, totalsIn, monthly, forMarket, byCategory, ticketTypeOf, byTicketType, byQuantity, compareMarkets, stockChange, monthKey } from '../lib/scorecard.ts';
 
 const NOW = Date.parse('2026-11-18T12:00:00Z');
 const daysAgo = (n) => new Date(NOW - n * 86_400_000).toISOString();
@@ -123,8 +123,13 @@ test('periods: since listed, the last 3 or 6 calendar months, or one month', () 
   assert.equal(new Date(periodOf('6m', NOW).from).toISOString().slice(0, 10), '2026-06-01');
   const oct = periodOf('2026-10', NOW);
   assert.equal(oct.label, 'October 2026');
-  assert.equal(new Date(oct.from).toISOString(), '2026-10-01T00:00:00.000Z');
-  assert.equal(new Date(oct.to).toISOString(), '2026-11-01T00:00:00.000Z');
+  // Months turn over at midnight US Eastern: 04:00 UTC while daylight time runs, 05:00 after it ends
+  assert.equal(new Date(oct.from).toISOString(), '2026-10-01T04:00:00.000Z');
+  assert.equal(new Date(oct.to).toISOString(), '2026-11-01T04:00:00.000Z');
+  assert.equal(new Date(periodOf('2026-12', NOW).from).toISOString(), '2026-12-01T05:00:00.000Z');
+  // An order at 9pm Eastern on 31 October is 01:00 UTC on 1 November: it is an October order
+  assert.equal(monthKey(Date.parse('2026-11-01T01:00:00Z')), '2026-10');
+  assert.equal(monthKey(Date.parse('2026-11-01T04:00:00Z')), '2026-11');
 });
 
 test('in a period, only its sales count, but an event that sold before is not "never sold"', () => {

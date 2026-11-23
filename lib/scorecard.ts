@@ -295,19 +295,37 @@ export function sortRows(rows: ScoreRow[], sort: ScoreSort): ScoreRow[] {
 
 export interface Period { key: string; label: string; from: number; to: number }
 
-const monthStart = (y: number, m: number) => Date.UTC(y, m, 1);
+/**
+ * The business runs on US Eastern time (owner's rule, 2026-11-24): a day, a month and "this month" all turn over
+ * at midnight Eastern, as they do on Automatiq's own screens. Orders are stored as exact moments; only where a
+ * month begins and ends is decided here. Event times are different: they stay in the venue's own local time.
+ */
+export const BUSINESS_ZONE = 'America/New_York';
+const easternParts = new Intl.DateTimeFormat('en-US', { timeZone: BUSINESS_ZONE, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' });
+/** The Eastern calendar date and clock time of a moment (month is 0-based). */
+export function eastern(t: number): { y: number; m: number; d: number; h: number; mi: number; s: number } {
+  const p = Object.fromEntries(easternParts.formatToParts(new Date(t)).map((x) => [x.type, x.value]));
+  return { y: +p.year, m: +p.month - 1, d: +p.day, h: +p.hour, mi: +p.minute, s: +p.second };
+}
+/** The moment it is midnight Eastern on a calendar date: 05:00 UTC in winter, 04:00 in summer. Months may overflow. */
+export function easternMidnight(y: number, m: number, d = 1): number {
+  const guess = Date.UTC(y, m, d, 5);
+  const e = eastern(guess);
+  return guess - (Date.UTC(e.y, e.m, e.d, e.h, e.mi, e.s) - Date.UTC(y, m, d));
+}
+
+const monthStart = (y: number, m: number) => easternMidnight(y, m, 1);
 const monthName = (t: number, withYear = true) =>
-  new Intl.DateTimeFormat('en-US', { month: 'long', ...(withYear ? { year: 'numeric' } : {}), timeZone: 'UTC' }).format(new Date(t));
+  new Intl.DateTimeFormat('en-US', { month: 'long', ...(withYear ? { year: 'numeric' } : {}), timeZone: BUSINESS_ZONE }).format(new Date(t));
 
 /**
  * The window the scorecard counts sales in. "all" is every sale since an
  * event was listed; "30d" is the last 30 days to now; "3m" and "6m" are this calendar month and the ones before
- * it; "YYYY-MM" is one calendar month. Months run in UTC.
+ * it; "YYYY-MM" is one calendar month. Months run in US Eastern time.
  */
 export function periodOf(key: string | null | undefined, now: number = Date.now()): Period {
   if (!key) key = monthKey(now); // opens on this month; 'all' asks for since-listed
-  const d = new Date(now);
-  const y = d.getUTCFullYear(), m = d.getUTCMonth();
+  const { y, m } = eastern(now);
   if (key === '30d') return { key, label: 'Last 30 days', from: now - 30 * DAY, to: Infinity };
   const months = key === '3m' ? 3 : key === '6m' ? 6 : 0;
   if (months) {
@@ -322,8 +340,8 @@ export function periodOf(key: string | null | undefined, now: number = Date.now(
   return { key: 'all', label: 'Since each event was listed', ...ALL_TIME };
 }
 
-/** "2026-11" for the month a moment falls in, in UTC. */
-export const monthKey = (t: number) => new Date(t).toISOString().slice(0, 7);
+/** "2026-11" for the month a moment falls in, in US Eastern time. */
+export const monthKey = (t: number) => { const e = eastern(t); return `${e.y}-${String(e.m + 1).padStart(2, '0')}`; };
 
 export interface Totals { orders: number; failed: number; failRate: number; avgSale: number; seatsPerSale: number }
 
@@ -349,10 +367,10 @@ export function totalsIn(orders: ScoreOrder[], from: number, to: number): Totals
 
 /** The last `count` calendar months, newest first, each with its totals. */
 export function monthly(orders: ScoreOrder[], count: number, now: number = Date.now()) {
-  const d = new Date(now);
+  const e = eastern(now);
   return Array.from({ length: count }, (_, i) => {
-    const from = monthStart(d.getUTCFullYear(), d.getUTCMonth() - i);
-    const to = monthStart(d.getUTCFullYear(), d.getUTCMonth() - i + 1);
+    const from = monthStart(e.y, e.m - i);
+    const to = monthStart(e.y, e.m - i + 1);
     return { key: monthKey(from), label: monthName(from), current: i === 0, ...totalsIn(orders, from, to) };
   });
 }
