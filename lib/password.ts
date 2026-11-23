@@ -21,6 +21,7 @@ export async function hashPassword(password: string): Promise<string> {
 
 /** Constant-time check. A malformed stored value never matches. */
 export async function verifyPassword(password: string, stored: string | null | undefined): Promise<boolean> {
+  if (typeof password !== 'string') return false;
   const [alg, n, r, p, salt, hash] = (stored ?? '').split('$');
   if (alg !== 'scrypt' || !salt || !hash) return false;
   const want = Buffer.from(hash, 'base64');

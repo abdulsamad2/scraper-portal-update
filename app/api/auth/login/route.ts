@@ -1,12 +1,15 @@
 import { NextResponse } from 'next/server';
+import { randomBytes } from 'node:crypto';
 import dbConnect from '@/lib/dbConnect';
 import { User } from '@/models/userModel';
 import { validateCredentials } from '@/lib/authCredentials';
 import { hashPassword, verifyPassword } from '@/lib/password';
 import { findUser, record, withSession, MAX_FAILED, LOCK_MINUTES } from '@/lib/users';
 
-// A real hash of a random value nobody knows: checked when the username does not exist
-const DUMMY_HASH = 'scrypt$32768$8$1$c2FsdHNhbHRzYWx0c2FsdA==$' + Buffer.alloc(64, 7).toString('base64');
+// Checked when the username does not exist, so an unknown name costs the same time as a wrong password.
+// Made at first use from random bytes nobody keeps: there is no fixed value in the code to look like a secret.
+let dummyHash: Promise<string> | undefined;
+const getDummyHash = () => (dummyHash ??= hashPassword(randomBytes(24).toString('base64')));
 
 // Simple in-memory rate limiter for login attempts
 const loginAttempts = new Map<string, { count: number; resetAt: number }>();
@@ -75,7 +78,7 @@ export async function POST(request: Request) {
     }
 
     if (!user) {
-      await verifyPassword(password, DUMMY_HASH); // same work as a real check, so timing says nothing
+      await verifyPassword(password, await getDummyHash());
       return refuse('unknown username');
     }
     if (user.lockedUntil && new Date(user.lockedUntil).getTime() > Date.now()) return refuse('locked', 'locked');
