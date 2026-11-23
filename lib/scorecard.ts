@@ -45,6 +45,8 @@ export interface ScoreEvent {
 
 export interface ScoreOrder {
   pos_event_id?: string | null;
+  /** As Automatiq names it; the only name there is once a played event has been deleted from the portal. */
+  event_name?: string;
   status?: string;
   total?: number;
   section?: string;

@@ -689,6 +689,65 @@ async function Scorecard({ params }: { params: Params }) {
         </div>
 
         {/* Every event */}
+        {/* Sold in this period on events that are not active: played, stopped, or no longer in the portal */}
+        {(() => {
+          const kinds: Array<[string, typeof periodAll]> = [
+            ['Played', groups.played], ['Played, no longer in the portal', groups.elsewherePlayed],
+            ['Stopped, still ahead', groups.stoppedEarly], ['Upcoming, not in the portal', groups.elsewhereUpcoming],
+          ];
+          const byEvent = new Map<string, { name: string; kind: string; at: number | null; sales: number; failed: number; revenue: number; last: number }>();
+          for (const [kind, os] of kinds) for (const o of os) {
+            // Orders stored without an event id cannot be told apart, so each stands under its own name
+            const k = o.pos_event_id ? String(o.pos_event_id) : `name:${o.event_name ?? ''}`;
+            const e = byEvent.get(k) ?? byEvent.set(k, { name: o.event_name || '(no name on the order)', kind, at: o.occurs_at ? new Date(o.occurs_at).getTime() : null, sales: 0, failed: 0, revenue: 0, last: 0 }).get(k)!;
+            if (o.status === 'rejected') { e.failed++; continue; }
+            e.sales++; e.revenue += o.total ?? 0;
+            e.last = Math.max(e.last, o.order_date ? new Date(o.order_date).getTime() : 0);
+          }
+          const rows = [...byEvent.values()].sort((a, b) => b.revenue - a.revenue);
+          if (rows.length === 0) return null;
+          const SHOWN = 300;
+          return (
+            <section aria-label="Sold events that are not active" className="bg-white rounded-2xl ring-1 ring-slate-200 shadow-sm overflow-hidden">
+              <div className="px-4 sm:px-5 pt-4 pb-3">
+                <h2 className="text-sm font-semibold text-slate-900">Sold, but not active now</h2>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  {num(rows.length)} events with a sale in this period that are not being listed today: already played, stopped, or no longer in the portal.
+                  The table below this one scores only the events active now.{rows.length > SHOWN && ` Showing the ${SHOWN} with the most revenue.`}
+                </p>
+              </div>
+              <div className="overflow-auto max-h-[28rem]">
+                <table className="min-w-full text-sm">
+                  <thead className="sticky top-0 bg-slate-50">
+                    <tr className="text-left text-[11px] uppercase tracking-wide font-medium text-slate-500">
+                      <th scope="col" className="px-4 py-2">Event</th>
+                      <th scope="col" className="px-4 py-2">Status</th>
+                      <th scope="col" className="px-4 py-2 whitespace-nowrap">Event date</th>
+                      <th scope="col" className="px-4 py-2 text-right">Sales</th>
+                      <th scope="col" className="px-4 py-2 text-right">Rejected</th>
+                      <th scope="col" className="px-4 py-2 text-right">Revenue</th>
+                      <th scope="col" className="px-4 py-2 whitespace-nowrap">Last sale</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {rows.slice(0, SHOWN).map((r, i) => (
+                      <tr key={i} className="text-slate-700">
+                        <td className="px-4 py-2 max-w-[22rem] truncate" title={r.name}>{r.name}</td>
+                        <td className="px-4 py-2 whitespace-nowrap text-xs">{r.kind}</td>
+                        <td className="px-4 py-2 whitespace-nowrap tabular-nums">{r.at ? day(new Date(r.at).toISOString()) : '—'}</td>
+                        <td className="px-4 py-2 text-right tabular-nums">{num(r.sales)}</td>
+                        <td className={`px-4 py-2 text-right tabular-nums ${r.failed ? 'text-rose-700' : 'text-slate-400'}`}>{num(r.failed)}</td>
+                        <td className="px-4 py-2 text-right tabular-nums font-medium text-slate-900">{money(r.revenue)}</td>
+                        <td className="px-4 py-2 whitespace-nowrap tabular-nums">{r.last ? day(new Date(r.last).toISOString()) : '—'}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+          );
+        })()}
+
         <section aria-label="Every event" className="bg-white rounded-2xl ring-1 ring-slate-200 shadow-sm overflow-hidden">
           {/* Title, search, sort */}
           <div className="px-4 sm:px-5 pt-4 flex flex-wrap items-center gap-3">

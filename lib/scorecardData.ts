@@ -92,6 +92,7 @@ async function liveOrders() {
   // Same fields the stored copy keeps; no customer details
   const orders: ScoreOrder[] = raw.map((o) => ({
     pos_event_id: o.pos_event_id == null ? null : String(o.pos_event_id),
+    event_name: String(o.event_name ?? ''),
     status: String(o.status ?? ''),
     total: Number(o.total) || 0,
     section: String(o.section ?? ''),
@@ -121,7 +122,7 @@ async function loadBase(): Promise<Base> {
     ConsecutiveGroup.aggregate([{ $group: { _id: '$inventory.section', n: { $sum: 1 } } }]).allowDiskUse(true),
     // No customer fields: the scorecard never needs them.
     Order.find({}, {
-      _id: 0, pos_event_id: 1, status: 1, total: 1, section: 1, row: 1, quantity: 1, unit_price: 1,
+      _id: 0, pos_event_id: 1, event_name: 1, status: 1, total: 1, section: 1, row: 1, quantity: 1, unit_price: 1,
       marketplace: 1, order_date: 1, occurs_at: 1, inventory_tags: 1,
     }).lean(),
     Order.findOne({}, { updatedAt: 1, _id: 0 }).sort({ updatedAt: -1 }).lean(),
