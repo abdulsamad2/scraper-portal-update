@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import type { NextRequest } from 'next/server';
-import { verifySession } from '@/lib/auth';
+import { getSession } from '@/lib/auth';
+import { canAccess } from '@/lib/access';
 
 /**
  * Auth and security headers for every dashboard and API request.
@@ -46,34 +47,23 @@ function usesApiKeyAuth(pathname: string): boolean {
 
 export default async function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
+  const isApi = pathname.startsWith('/api/');
+  const guarded = (isApi && !pathname.startsWith('/api/auth/') && !usesApiKeyAuth(pathname)) || pathname.startsWith('/dashboard');
 
-  // Protect API routes (except auth endpoints and the API-key-guarded ones)
-  if (
-    pathname.startsWith('/api/') &&
-    !pathname.startsWith('/api/auth/') &&
-    !usesApiKeyAuth(pathname)
-  ) {
-    const isAuthenticated = await verifySession(request);
-    if (!isAuthenticated) {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  if (guarded) {
+    const session = await getSession(request);
+    if (!session) {
+      return isApi ? NextResponse.json({ error: 'Unauthorized' }, { status: 401 }) : NextResponse.redirect(new URL('/login', request.url));
     }
-  }
-
-  // Protect dashboard routes
-  if (pathname.startsWith('/dashboard')) {
-    const isAuthenticated = await verifySession(request);
-
-    if (!isAuthenticated) {
-      return NextResponse.redirect(new URL('/login', request.url));
+    // A user may open only the sections an admin gave them; a page's server actions post to that page, so they are covered too
+    if (!canAccess(session, pathname, request.method)) {
+      return isApi ? NextResponse.json({ error: 'You do not have access to this.' }, { status: 403 }) : NextResponse.redirect(new URL('/dashboard', request.url));
     }
   }
 
   // If authenticated user visits login page, redirect to dashboard
-  if (pathname === '/login') {
-    const isAuthenticated = await verifySession(request);
-    if (isAuthenticated) {
-      return NextResponse.redirect(new URL('/dashboard', request.url));
-    }
+  if (pathname === '/login' && (await getSession(request))) {
+    return NextResponse.redirect(new URL('/dashboard', request.url));
   }
 
   // Add security headers

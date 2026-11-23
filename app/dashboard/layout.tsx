@@ -2,6 +2,7 @@
 
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
+import { canAccess, type Role } from '@/lib/access';
 import { useState, useEffect } from 'react';
 import {
   LayoutDashboard,
@@ -55,7 +56,8 @@ const DashboardLayout = ({ children }: { children: React.ReactNode }) => {
   const [isSidebarOpen, setIsSidebarOpen] = useState(true);
   const [isCollapsed, setIsCollapsed] = useState(false);
   const [flags, setFlags] = useState<FeatureFlags>(DEFAULT_FLAGS);
-  const [isSuperAdmin, setIsSuperAdmin] = useState(false);
+  const [me, setMe] = useState<{ username: string; role: Role; access: string[] } | null>(null);
+  const isAdmin = me?.role === 'admin';
 
   // Auto-collapse on small desktop widths (< xl). User manual toggle persists in localStorage and wins.
   useEffect(() => {
@@ -96,12 +98,19 @@ const DashboardLayout = ({ children }: { children: React.ReactNode }) => {
       })
       .catch(() => {});
 
-    fetch('/api/auth/me')
-      .then(res => res.json())
-      .then(data => {
-        if (data.role === 'superadmin') setIsSuperAdmin(true);
+    // Who am I, as the database has me now. Each call also renews the session, so an open
+    // tab stays signed in; a 401 means access was removed or changed, and we go to the login page.
+    const whoAmI = () => fetch('/api/auth/me')
+      .then(res => {
+        if (res.status === 401) { router.push('/login'); return null; }
+        return res.ok ? res.json() : null;
       })
+      .then(data => { if (data?.role) setMe(data); })
       .catch(() => {});
+    whoAmI();
+    const renew = setInterval(whoAmI, 10 * 60_000);
+    return () => clearInterval(renew);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const handleLogout = async () => {
@@ -192,7 +201,7 @@ const DashboardLayout = ({ children }: { children: React.ReactNode }) => {
     },
   ];
 
-  const navItems = allNavItems.filter(item => !item.flagKey || flags[item.flagKey] === 'enabled');
+  const navItems = allNavItems.filter(item => (!item.flagKey || flags[item.flagKey] === 'enabled') && (!me || canAccess(me, item.path)));
 
   const comingSoonItems = flags.proxies === 'enabled' ? [] : [
     {
@@ -278,7 +287,7 @@ const DashboardLayout = ({ children }: { children: React.ReactNode }) => {
 
         {/* Footer */}
         <div className={`${isCollapsed ? 'lg:px-2' : 'px-3'} py-4 border-t border-slate-100 shrink-0`}>
-          {isSuperAdmin && (
+          {isAdmin && (
             <Link
               href="/dashboard/admin"
               title={isCollapsed ? 'Admin' : undefined}

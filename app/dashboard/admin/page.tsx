@@ -1,8 +1,10 @@
 'use client';
 
+import UsersPanel from './UsersPanel';
+
 import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
-import { Shield, Eye, EyeOff, Ban, Lock, Check, AlertTriangle } from 'lucide-react';
+import { Shield, Eye, EyeOff, Ban, Check, AlertTriangle } from 'lucide-react';
 
 type FlagState = 'enabled' | 'hidden' | 'disabled';
 
@@ -104,10 +106,7 @@ const STATE_CONFIG: Record<FlagState, { label: string; color: string; bg: string
 };
 
 export default function AdminPage() {
-  const [authenticated, setAuthenticated] = useState(false);
   const [roleChecked, setRoleChecked] = useState(false);
-  const [password, setPassword] = useState('');
-  const [authError, setAuthError] = useState('');
   const [flags, setFlags] = useState<FeatureFlags>(DEFAULT_FLAGS);
   const [savedFlags, setSavedFlags] = useState<FeatureFlags>(DEFAULT_FLAGS);
   const [loading, setLoading] = useState(true);
@@ -131,7 +130,7 @@ export default function AdminPage() {
         ]);
 
         // Auth check
-        if (authData.role !== 'superadmin') {
+        if (authData.role !== 'admin') {
           router.replace('/dashboard');
           return;
         }
@@ -154,16 +153,6 @@ export default function AdminPage() {
     }
     init();
   }, [router]);
-
-  const handleAuth = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (password.length >= 4) {
-      setAuthenticated(true);
-      setAuthError('');
-    } else {
-      setAuthError('Password too short');
-    }
-  };
 
   const handleSave = async () => {
     setSaving(true);
@@ -210,44 +199,6 @@ export default function AdminPage() {
     );
   }
 
-  if (!authenticated) {
-    return (
-      <div className="max-w-md mx-auto mt-20">
-        <div className="bg-white rounded-2xl shadow-lg border border-slate-200 p-8">
-          <div className="flex items-center gap-3 mb-6">
-            <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-red-500 to-rose-600 flex items-center justify-center shadow-md">
-              <Shield className="w-5 h-5 text-white" />
-            </div>
-            <div>
-              <h1 className="text-lg font-bold text-slate-800">Super Admin</h1>
-              <p className="text-xs text-slate-500">Enter admin password to continue</p>
-            </div>
-          </div>
-          <form onSubmit={handleAuth}>
-            <div className="relative">
-              <Lock className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
-              <input
-                type="password"
-                value={password}
-                onChange={(e) => { setPassword(e.target.value); setAuthError(''); }}
-                placeholder="Admin password"
-                className="w-full pl-10 pr-4 py-3 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-red-500 focus:border-transparent"
-                autoFocus
-              />
-            </div>
-            {authError && <p className="text-xs text-red-500 mt-2">{authError}</p>}
-            <button
-              type="submit"
-              className="w-full mt-4 py-3 bg-gradient-to-r from-red-600 to-rose-600 text-white font-medium rounded-xl hover:from-red-700 hover:to-rose-700 transition-all shadow-md"
-            >
-              Unlock
-            </button>
-          </form>
-        </div>
-      </div>
-    );
-  }
-
   if (loading) {
     return (
       <div className="flex items-center justify-center h-64">
@@ -258,6 +209,7 @@ export default function AdminPage() {
 
   return (
     <div className="max-w-4xl mx-auto space-y-6">
+      <UsersPanel />
       {/* Header */}
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-3">
@@ -265,7 +217,7 @@ export default function AdminPage() {
             <Shield className="w-5 h-5 text-white" />
           </div>
           <div>
-            <h1 className="text-2xl font-bold text-slate-800">Super Admin</h1>
+            <h1 className="text-2xl font-bold text-slate-800">Feature switches</h1>
             <p className="text-sm text-slate-500">
               <span className="text-green-600">{enabledCount} on</span>
               {hiddenCount > 0 && <span className="text-amber-600"> · {hiddenCount} hidden</span>}

@@ -1,9 +1,11 @@
-import { NextResponse } from 'next/server';
-import { getExpiredCookieConfig } from '@/lib/auth';
+import { NextRequest, NextResponse } from 'next/server';
+import { getExpiredCookieConfig, getSession } from '@/lib/auth';
+import { record } from '@/lib/users';
 
-export async function POST() {
+export async function POST(request: NextRequest) {
+  const session = await getSession(request);
+  if (session) await record(request, { username: session.username, type: 'logout', ok: true });
   const response = NextResponse.json({ success: true });
-  const cookieConfig = getExpiredCookieConfig();
-  response.cookies.set(cookieConfig);
+  response.cookies.set(getExpiredCookieConfig());
   return response;
 }

@@ -16,9 +16,9 @@ export async function GET() {
 
 export async function PUT(req: NextRequest) {
   try {
-    // Only superadmin can modify feature flags
+    // Only an admin can modify feature flags
     const role = await getSessionRole(req);
-    if (role !== 'superadmin') {
+    if (role !== 'admin') {
       return NextResponse.json({ success: false, message: 'Unauthorized' }, { status: 403 });
     }
 

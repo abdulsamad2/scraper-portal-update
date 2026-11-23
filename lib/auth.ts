@@ -1,5 +1,6 @@
 import { SignJWT, jwtVerify, type JWTPayload } from 'jose';
 import { NextRequest, NextResponse } from 'next/server';
+import { cleanAccess, type Role, type Session } from './access';
 
 /**
  * This module is imported by middleware.ts, which runs on the Edge runtime, so
@@ -25,28 +26,32 @@ function getSecret(): Uint8Array {
 }
 
 /**
- * Create a signed JWT token with role embedded.
+ * Sessions are short and renewed from the database: /api/auth/me re-reads the
+ * user and issues a new cookie, and the dashboard calls it every few minutes.
+ * So a disabled user, or one whose access changed, is out at the next page load
+ * and at the latest when this cookie runs out.
  */
-export async function createSessionToken(username: string, role: 'superadmin' | 'admin' = 'admin'): Promise<string> {
-  const token = await new SignJWT({ username, role } as JWTPayload)
+export const SESSION_MINUTES = 60;
+
+/** A signed token carrying who the user is, what they may open, and their session version. */
+export async function createSessionToken(session: Session & { sv: number }): Promise<string> {
+  return new SignJWT({ username: session.username, role: session.role, access: session.access, sv: session.sv } as JWTPayload)
     .setProtectedHeader({ alg: 'HS256' })
     .setIssuedAt()
-    .setExpirationTime('24h')
+    .setExpirationTime(`${SESSION_MINUTES}m`)
     .sign(getSecret());
-
-  return token;
 }
 
-/**
- * Extract role from a NextRequest's session cookie.
- * Returns 'superadmin', 'admin', or null if not authenticated.
- */
-export async function getSessionRole(request: NextRequest): Promise<'superadmin' | 'admin' | null> {
+/** The session in the request's cookie, or null. Tokens from before user accounts (no version) are refused. */
+export async function getSession(request: NextRequest): Promise<(Session & { sv: number }) | null> {
   const token = request.cookies.get(COOKIE_NAME)?.value;
-  if (!token) return null;
-  const payload = await verifySessionToken(token);
-  if (!payload) return null;
-  return (payload.role as string) === 'superadmin' ? 'superadmin' : 'admin';
+  const p = token ? await verifySessionToken(token) : null;
+  if (!p || typeof p.username !== 'string' || typeof p.sv !== 'number') return null;
+  return { username: p.username, role: p.role === 'admin' ? 'admin' : 'user', access: cleanAccess(p.access), sv: p.sv };
+}
+
+export async function getSessionRole(request: NextRequest): Promise<Role | null> {
+  return (await getSession(request))?.role ?? null;
 }
 
 /**
@@ -60,17 +65,6 @@ export async function verifySessionToken(token: string): Promise<JWTPayload | nu
   } catch {
     return null;
   }
-}
-
-/**
- * Verify the session from a NextRequest (for use in middleware).
- * Reads the session cookie and verifies the JWT.
- */
-export async function verifySession(request: NextRequest): Promise<boolean> {
-  const token = request.cookies.get(COOKIE_NAME)?.value;
-  if (!token) return false;
-  const payload = await verifySessionToken(token);
-  return payload !== null;
 }
 
 /**
@@ -104,7 +98,7 @@ export function getSessionCookieConfig(token: string) {
     secure: sessionCookieIsSecure(),
     sameSite: 'lax' as const,
     path: '/',
-    maxAge: 60 * 60 * 24, // 24 hours
+    maxAge: SESSION_MINUTES * 60,
   };
 }
 
