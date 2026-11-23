@@ -289,7 +289,7 @@ async function Scorecard({ params }: { params: Params }) {
             ...(listed9.length ? [{ ok: notLive.length === 0, text: notLive.length
               ? <><b>Not fully on sale everywhere</b>: {notLive.map((m) => `${nice(m.key)} ${Math.round(m.liveShare)}%`).join(', ')} of listings live. A listing that is not live there cannot sell there.</>
               : <><b>Listings are live on every marketplace</b> (90% or more on each).</> }] : []),
-            ...(elsewhere > 0 ? [{ ok: true, text: <>{num(elsewhere)} of these orders were on events that have since been played or stopped; they are listed under &ldquo;Sold, but not active now&rdquo;.</> }] : []),
+            ...(elsewhere > 0 ? [{ ok: true, text: <>{num(elsewhere)} of these orders were on events that have since been played or stopped; they are counted here and listed under &ldquo;Every event that sold in this period&rdquo;.</> }] : []),
           ];
           return (
             <section aria-label="Summary" className="bg-white rounded-2xl ring-1 ring-slate-200 shadow-sm p-4 sm:p-5">
@@ -727,9 +727,10 @@ async function Scorecard({ params }: { params: Params }) {
         </div>
 
         {/* Every event */}
-        {/* Sold in this period on events that are not active: played, stopped, or no longer in the portal */}
+        {/* Every event with an order in this period, whatever became of it: the true picture of the period */}
         {(() => {
           const kinds: Array<[string, typeof periodAll]> = [
+            ['Active now', periodAll.filter((o) => listedAll.has(String(o.pos_event_id ?? '')))],
             ['Played', groups.played], ['Played, no longer in the portal', groups.elsewherePlayed],
             ['Stopped, still ahead', groups.stoppedEarly], ['Upcoming, not in the portal', groups.elsewhereUpcoming],
           ];
@@ -745,14 +746,27 @@ async function Scorecard({ params }: { params: Params }) {
           const rows = [...byEvent.values()].sort((a, b) => b.revenue - a.revenue);
           if (rows.length === 0) return null;
           const SHOWN = 300;
+          const sum = { sales: 0, failed: 0, revenue: 0 };
+          const perKind = new Map<string, { events: number; sales: number; revenue: number }>();
+          for (const r of rows) {
+            sum.sales += r.sales; sum.failed += r.failed; sum.revenue += r.revenue;
+            const k = perKind.get(r.kind) ?? perKind.set(r.kind, { events: 0, sales: 0, revenue: 0 }).get(r.kind)!;
+            k.events++; k.sales += r.sales; k.revenue += r.revenue;
+          }
           return (
-            <section aria-label="Sold events that are not active" className="bg-white rounded-2xl ring-1 ring-slate-200 shadow-sm overflow-hidden">
+            <section aria-label="Every event that sold" className="bg-white rounded-2xl ring-1 ring-slate-200 shadow-sm overflow-hidden">
               <div className="px-4 sm:px-5 pt-4 pb-3">
-                <h2 className="text-sm font-semibold text-slate-900">Sold, but not active now</h2>
+                <h2 className="text-sm font-semibold text-slate-900">Every event that sold in this period, active or already played</h2>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  {num(rows.length)} events with a sale in this period that are not being listed today: already played, stopped, or no longer in the portal.
-                  The table below this one scores only the events active now.{rows.length > SHOWN && ` Showing the ${SHOWN} with the most revenue.`}
+                  The true count for {period.label}: <b className="text-slate-700">{num(sum.sales)} orders sold</b> worth <b className="text-slate-700">{money(sum.revenue)}</b> on {num(rows.length)} events
+                  {sum.failed > 0 && <>, plus {num(sum.failed)} rejected</>}. An event stays here after it has been played or stopped, so the month does not shrink.
+                  {rows.length > SHOWN && ` Showing the ${SHOWN} with the most revenue.`}
                 </p>
+                <ul className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-600">
+                  {[...perKind].map(([kind, k]) => (
+                    <li key={kind}><b className="text-slate-800">{kind}</b>: {num(k.events)} events · {num(k.sales)} orders · {money(k.revenue)}</li>
+                  ))}
+                </ul>
               </div>
               <div className="overflow-auto max-h-[28rem]">
                 <table className="min-w-full text-sm">
