@@ -178,7 +178,7 @@ async function Scorecard({ params }: { params: Params }) {
   const split = [
     { key: 'active', label: 'Active now', n: periodAll.filter((o) => listedAll.has(String(o.pos_event_id ?? ''))).length, cls: 'bg-indigo-500', note: `${evs(periodAll.filter((o) => listedAll.has(String(o.pos_event_id ?? ''))))} · scored below` },
     // Played events are stopped and then auto-deleted, so most of these are no longer in the portal
-    { key: 'over', label: 'Event date passed', n: over.length, cls: 'bg-slate-400', note: `${evs(over)} already played` },
+    { key: 'over', label: 'Event date passed', n: over.length, cls: 'bg-slate-400', note: `${evs(over)} that have already taken place` },
     { key: 'stopped', label: 'Stopped, event still ahead', n: groups.stoppedEarly.length, cls: 'bg-amber-400', note: evs(groups.stoppedEarly) },
     { key: 'elsewhere', label: 'Upcoming, not in the portal', n: groups.elsewhereUpcoming.length, cls: 'bg-slate-200', note: evs(groups.elsewhereUpcoming) },
   ];
@@ -698,10 +698,11 @@ async function Scorecard({ params }: { params: Params }) {
         {(() => {
           const kinds: Array<[string, typeof periodAll]> = [
             ['Active now', periodAll.filter((o) => listedAll.has(String(o.pos_event_id ?? '')))],
-            ['Played', groups.played], ['Played, no longer in the portal', groups.elsewherePlayed],
-            ['Stopped, still ahead', groups.stoppedEarly], ['Upcoming, not in the portal', groups.elsewhereUpcoming],
+            // Three plain states. Whether a played event's record is still in the portal makes no difference to the reader.
+            ['Event is over', groups.played], ['Event is over', groups.elsewherePlayed],
+            ['Stopped, event still to come', groups.stoppedEarly], ['Stopped, event still to come', groups.elsewhereUpcoming],
           ];
-          const byEvent = new Map<string, { name: string; kind: string; at: number | null; sales: number; failed: number; revenue: number; last: number }>();
+          const byEvent = new Map<string, { name: string; venue: string; kind: string; at: number | null; sales: number; failed: number; revenue: number; last: number }>();
           // A few orders arrive without an event id. They belong to the event with the same name on the same day,
           // not to a second row of their own; only when no such event exists do they stand under their name.
           const nameKey = (o: (typeof periodAll)[number]) => `${(o.event_name ?? '').trim().toLowerCase()}|${o.occurs_at ? new Date(o.occurs_at).toISOString().slice(0, 10) : ''}`;
@@ -712,7 +713,7 @@ async function Scorecard({ params }: { params: Params }) {
             const k = o.pos_event_id ? String(o.pos_event_id) : idByName.get(nameKey(o)) ?? `name:${nameKey(o)}`;
             // One row per event: an order joining an event already listed keeps that event's status
             if (!seenKind.has(k)) seenKind.set(k, kind);
-            const e = byEvent.get(k) ?? byEvent.set(k, { name: o.event_name || '(no name on the order)', kind: seenKind.get(k) ?? kind, at: o.occurs_at ? new Date(o.occurs_at).getTime() : null, sales: 0, failed: 0, revenue: 0, last: 0 }).get(k)!;
+            const e = byEvent.get(k) ?? byEvent.set(k, { name: o.event_name || '(no name on the order)', venue: o.venue ?? '', kind: seenKind.get(k) ?? kind, at: o.occurs_at ? new Date(o.occurs_at).getTime() : null, sales: 0, failed: 0, revenue: 0, last: 0 }).get(k)!;
             if (o.status === 'rejected') { e.failed++; continue; }
             e.sales++; e.revenue += o.total ?? 0;
             e.last = Math.max(e.last, o.order_date ? new Date(o.order_date).getTime() : 0);
@@ -730,10 +731,10 @@ async function Scorecard({ params }: { params: Params }) {
           return (
             <section aria-label="Every event that sold" className="bg-white rounded-2xl ring-1 ring-slate-200 shadow-sm overflow-hidden">
               <div className="px-4 sm:px-5 pt-4 pb-3">
-                <h2 className="text-sm font-semibold text-slate-900">Every event that sold in this period, active or already played</h2>
+                <h2 className="text-sm font-semibold text-slate-900">Every event that sold in this period, including events that are over</h2>
                 <p className="text-xs text-slate-500 mt-0.5">
                   The true count for {period.label}: <b className="text-slate-700">{num(sum.sales)} orders sold</b> worth <b className="text-slate-700">{money(sum.revenue)}</b> on {num(rows.length)} events
-                  {sum.failed > 0 && <>, plus {num(sum.failed)} rejected</>}. An event stays here after it has been played or stopped, so the month does not shrink.
+                  {sum.failed > 0 && <>, plus {num(sum.failed)} rejected</>}. An event stays in this list after its date has passed or we stopped listing it, so the month does not shrink.
                   {rows.length > SHOWN && ` Showing the ${SHOWN} with the most revenue.`}
                 </p>
                 <ul className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-600">
@@ -746,20 +747,25 @@ async function Scorecard({ params }: { params: Params }) {
                 <table className="min-w-full text-sm">
                   <thead className="sticky top-0 bg-slate-50">
                     <tr className="text-left text-[11px] uppercase tracking-wide font-medium text-slate-500">
-                      <th scope="col" className="px-4 py-2">Event</th>
-                      <th scope="col" className="px-4 py-2">Status</th>
-                      <th scope="col" className="px-4 py-2 whitespace-nowrap">Event date</th>
-                      <th scope="col" className="px-4 py-2 text-right">Sales</th>
-                      <th scope="col" className="px-4 py-2 text-right">Rejected</th>
-                      <th scope="col" className="px-4 py-2 text-right">Revenue</th>
-                      <th scope="col" className="px-4 py-2 whitespace-nowrap">Last sale</th>
+                      <th scope="col" title="The event and where it is held" className="px-4 py-2">Event</th>
+                      <th scope="col" title="Active now: we are listing it today. Event is over: its date has passed. Stopped: we stopped listing it before its date." className="px-4 py-2">Where it stands</th>
+                      <th scope="col" title="When the event takes place, in the venue's local time" className="px-4 py-2 whitespace-nowrap">Event date</th>
+                      <th scope="col" title="Orders in this period that went through" className="px-4 py-2 text-right whitespace-nowrap">Orders sold</th>
+                      <th scope="col" title="Orders in this period we had to refuse. Not counted in orders sold or in revenue." className="px-4 py-2 text-right">Rejected</th>
+                      <th scope="col" title="Money from the orders sold" className="px-4 py-2 text-right">Revenue</th>
+                      <th scope="col" title="Date of the most recent order sold (US Eastern)" className="px-4 py-2 whitespace-nowrap">Last order</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
                     {rows.slice(0, SHOWN).map((r, i) => (
                       <tr key={i} className="text-slate-700">
-                        <td className="px-4 py-2 max-w-[22rem] truncate" title={r.name}>{r.name}</td>
-                        <td className="px-4 py-2 whitespace-nowrap text-xs">{r.kind}</td>
+                        <td className="px-4 py-2 max-w-[22rem]" title={r.name}>
+                          <span className="block truncate text-slate-900">{r.name}</span>
+                          {r.venue && <span className="block truncate text-xs text-slate-500">{r.venue}</span>}
+                        </td>
+                        <td className="px-4 py-2 whitespace-nowrap">
+                          <span className={`inline-block rounded-full px-2 py-0.5 text-xs font-medium ${r.kind === 'Active now' ? 'bg-emerald-50 text-emerald-700' : r.kind === 'Event is over' ? 'bg-slate-100 text-slate-600' : 'bg-amber-50 text-amber-800'}`}>{r.kind}</span>
+                        </td>
                         <td className="px-4 py-2 whitespace-nowrap tabular-nums">{r.at ? day(new Date(r.at).toISOString()) : '—'}</td>
                         <td className="px-4 py-2 text-right tabular-nums">{num(r.sales)}</td>
                         <td className={`px-4 py-2 text-right tabular-nums ${r.failed ? 'text-rose-700' : 'text-slate-400'}`}>{num(r.failed)}</td>

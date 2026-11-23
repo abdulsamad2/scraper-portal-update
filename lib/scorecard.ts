@@ -47,6 +47,8 @@ export interface ScoreOrder {
   pos_event_id?: string | null;
   /** As Automatiq names it; the only name there is once a played event has been deleted from the portal. */
   event_name?: string;
+  /** Where it is held: tells apart tour dates and repeat fixtures that share a name. */
+  venue?: string;
   status?: string;
   total?: number;
   section?: string;
