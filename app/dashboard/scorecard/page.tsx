@@ -274,39 +274,6 @@ async function Scorecard({ params }: { params: Params }) {
         </div>
 
         {/* KPIs */}
-        {/* The page in five sentences, for someone who will not read the tables */}
-        {(() => {
-          const nice = (k: string) => ({ viagogo: 'viagogo', seatgeek: 'SeatGeek', gametime: 'Gametime', vividseats: 'Vivid Seats', go_tickets: 'GoTickets', tickpick: 'TickPick', automatiq_b2b: 'Automatiq B2B', ticket_network_spec: 'TicketNetwork', ticket_evo: 'Ticket Evolution' } as Record<string, string>)[k] ?? k;
-          const revenue = markets.reduce((a, m) => a + (m.revenue ?? 0), 0);
-          const top = [...markets].sort((a, b) => (b.orders - b.failed) - (a.orders - a.failed))[0];
-          const notLive = listed9.filter((m) => m.total > 0 && m.liveShare < 90);
-          const elsewhere = periodAll.length - periodAll.filter((o) => listedAll.has(String(o.pos_event_id ?? ''))).length;
-          const lines: Array<{ ok: boolean; text: React.ReactNode }> = [
-            { ok: true, text: <><b>{num(good)} orders sold</b> worth <b>{money(revenue)}</b> in this period, about {money(total.avgSale)} each.</> },
-            { ok: total.failRate < 2, text: <><b>{num(total.failed)} orders ({total.failRate.toFixed(1)}%) could not be filled</b> and were rejected.{troubled > 0 && <> Another {num(troubled)} had a delivery problem but went through.</>}</> },
-            ...(top && good > 0 ? [{ ok: true, text: <><b>{nice(top.key)} sells the most</b>: {pct(((top.orders - top.failed) / good) * 100)} of orders.</> }] : []),
-            { ok: deadShare < 25 && s.dead < s.events * 0.3, text: <><b>{num(s.dead)} of {num(s.events)} active events are not selling</b>: listed {EXCLUDE_DAYS} days or more without one order. They take up {pct(deadShare)} of our listings.</> },
-            ...(listed9.length ? [{ ok: notLive.length === 0, text: notLive.length
-              ? <><b>Not fully on sale everywhere</b>: {notLive.map((m) => `${nice(m.key)} ${Math.round(m.liveShare)}%`).join(', ')} of listings live. A listing that is not live there cannot sell there.</>
-              : <><b>Listings are live on every marketplace</b> (90% or more on each).</> }] : []),
-            ...(elsewhere > 0 ? [{ ok: true, text: <>{num(elsewhere)} of these orders were on events that have since been played or stopped; they are counted here and listed under &ldquo;Every event that sold in this period&rdquo;.</> }] : []),
-          ];
-          return (
-            <section aria-label="Summary" className="bg-white rounded-2xl ring-1 ring-slate-200 shadow-sm p-4 sm:p-5">
-              <h2 className="text-sm font-semibold text-slate-900">In short</h2>
-              <ul className="mt-2 space-y-1.5">
-                {lines.map((l, i) => (
-                  <li key={i} className="flex items-start gap-2.5 text-sm text-slate-700">
-                    <span className={`mt-1.5 w-2 h-2 rounded-full shrink-0 ${l.ok ? 'bg-emerald-500' : 'bg-amber-500'}`} aria-hidden />
-                    <span>{l.text}<span className="sr-only">{l.ok ? '' : ' (needs attention)'}</span></span>
-                  </li>
-                ))}
-              </ul>
-              <p className="mt-3 text-xs text-slate-500">Green: fine. Amber: worth a look. The sections below show the detail behind each line.</p>
-            </section>
-          );
-        })()}
-
         <section aria-label="Key numbers" className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
           <Kpi icon={<TrendingUp className="w-4 h-4" />} tone="text-emerald-600 bg-emerald-50" label="Orders sold" value={num(good)}
             delta={prev ? change(good, prevGood) : null} compare={compareLabel}
