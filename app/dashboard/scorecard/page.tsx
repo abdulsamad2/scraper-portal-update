@@ -102,7 +102,10 @@ async function Scorecard({ params }: { params: Params }) {
   // Only events being scraped now; stopped events are not compared
   const listedAll = new Set(data.events.map((e) => String(e.mapping_id)));
   const listed = new Set(data.events.filter((e) => !category || (e.eventType || 'Untyped') === category).map((e) => String(e.mapping_id)));
-  const everyMarket = data.orders.filter((o) => listed.has(String(o.pos_event_id ?? '')));
+  // Every order, whatever became of its event. Counting only events still active made each month shrink as its
+  // events were played and removed, and showed a rejection rate for a fraction of the orders. A picked category
+  // can only cover active events: a removed event's category is no longer known.
+  const everyMarket = category ? data.orders.filter((o) => listed.has(String(o.pos_event_id ?? ''))) : data.orders;
   const activeOrders = forMarket(everyMarket, market);
   const inPeriod = (o: { order_date?: string | Date | null }) => {
     const at = o.order_date ? new Date(o.order_date).getTime() : NaN;
@@ -161,6 +164,8 @@ async function Scorecard({ params }: { params: Params }) {
     const at = data.stopped.has(k) ? data.stopped.get(k) : o.occurs_at ? new Date(o.occurs_at).getTime() : null;
     return at != null && at < now;
   };
+  // Sold, but something went wrong getting the tickets to the buyer. Not a failed sale (only a rejection is), so shown beside it.
+  const troubled = periodAll.filter((o) => ['delivery_problem', 'retransfer_required', 'problem'].includes(o.status ?? '')).length;
   const groups = { played: [] as typeof periodAll, stoppedEarly: [] as typeof periodAll, elsewherePlayed: [] as typeof periodAll, elsewhereUpcoming: [] as typeof periodAll };
   for (const o of periodAll) {
     const k = String(o.pos_event_id ?? '');
@@ -270,17 +275,17 @@ async function Scorecard({ params }: { params: Params }) {
 
         {/* KPIs */}
         <section aria-label="Key numbers" className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-          <Kpi icon={<TrendingUp className="w-4 h-4" />} tone="text-emerald-600 bg-emerald-50" label="Sales" value={num(good)}
+          <Kpi icon={<TrendingUp className="w-4 h-4" />} tone="text-emerald-600 bg-emerald-50" label="Orders sold" value={num(good)}
             delta={prev ? change(good, prevGood) : null} compare={compareLabel}
-            note={`${num(s.sold)} of ${num(s.events)} events sold`} />
-          <Kpi icon={<Tag className="w-4 h-4" />} tone="text-sky-600 bg-sky-50" label="Average sale" value={good ? money(total.avgSale) : '—'}
+            note={`${num(s.sold)} of ${num(s.events)} active events sold at least once`} />
+          <Kpi icon={<Tag className="w-4 h-4" />} tone="text-sky-600 bg-sky-50" label="Average order value" value={good ? money(total.avgSale) : '—'}
             delta={prev ? change(total.avgSale, prev.avgSale) : null} compare={compareLabel}
-            note={`${total.seatsPerSale.toFixed(1)} seats per sale`} />
-          <Kpi icon={<XCircle className="w-4 h-4" />} tone="text-rose-600 bg-rose-50" label="Fail rate" value={`${total.failRate.toFixed(1)}%`}
+            note={`${total.seatsPerSale.toFixed(1)} tickets per order`} />
+          <Kpi icon={<XCircle className="w-4 h-4" />} tone="text-rose-600 bg-rose-50" label="Orders we could not fill" value={`${total.failRate.toFixed(1)}%`}
             delta={prev && prev.orders ? total.failRate - prev.failRate : null} points lowerIsBetter compare={compareLabel}
-            note={`${num(total.failed)} rejected of ${num(total.orders)}`} />
-          <Kpi icon={<CircleSlash className="w-4 h-4" />} tone="text-rose-600 bg-rose-50" label={`No orders · ${EXCLUDE_DAYS}+ days`} value={num(s.dead)}
-            note={`events to exclude · ${pct(deadShare)} of our listings`} href={href({ view: 'exclude', sort: 'listedLongest', page: undefined })} />
+            note={`${num(total.failed)} rejected of ${num(total.orders)} orders${troubled ? ` · ${num(troubled)} more (${pct((troubled / (total.orders || 1)) * 100)}) had a delivery problem but still count as sold` : ''}`} />
+          <Kpi icon={<CircleSlash className="w-4 h-4" />} tone="text-rose-600 bg-rose-50" label="Events not selling" value={num(s.dead)}
+            note={`listed ${EXCLUDE_DAYS}+ days with no order · ${pct(deadShare)} of our listings`} href={href({ view: 'exclude', sort: 'listedLongest', page: undefined })} />
         </section>
 
         <div className="grid xl:grid-cols-2 gap-4 items-stretch">

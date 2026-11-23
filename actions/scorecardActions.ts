@@ -17,8 +17,8 @@ export async function getScorecardGlimpse() {
   const rows = scoreEvents(data.events, data.listingsByMappingId, data.orders, now, period);
   const s = summarize(rows);
 
-  const listed = new Set(data.events.map((e) => String(e.mapping_id)));
-  const active = data.orders.filter((o) => listed.has(String(o.pos_event_id ?? '')));
+  // Every order, as on the scorecard: counting only events still active drops each event's sales once it has played
+  const active = data.orders;
   const total = totalsIn(active, period.from, period.to);
   // Same days of last month, so the comparison is fair mid-month
   const span = now - period.from;
