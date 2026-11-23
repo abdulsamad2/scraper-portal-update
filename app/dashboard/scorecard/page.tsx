@@ -735,10 +735,17 @@ async function Scorecard({ params }: { params: Params }) {
             ['Stopped, still ahead', groups.stoppedEarly], ['Upcoming, not in the portal', groups.elsewhereUpcoming],
           ];
           const byEvent = new Map<string, { name: string; kind: string; at: number | null; sales: number; failed: number; revenue: number; last: number }>();
+          // A few orders arrive without an event id. They belong to the event with the same name on the same day,
+          // not to a second row of their own; only when no such event exists do they stand under their name.
+          const nameKey = (o: (typeof periodAll)[number]) => `${(o.event_name ?? '').trim().toLowerCase()}|${o.occurs_at ? new Date(o.occurs_at).toISOString().slice(0, 10) : ''}`;
+          const idByName = new Map<string, string>();
+          for (const o of periodAll) if (o.pos_event_id && !idByName.has(nameKey(o))) idByName.set(nameKey(o), String(o.pos_event_id));
+          const seenKind = new Map<string, string>();
           for (const [kind, os] of kinds) for (const o of os) {
-            // Orders stored without an event id cannot be told apart, so each stands under its own name
-            const k = o.pos_event_id ? String(o.pos_event_id) : `name:${o.event_name ?? ''}`;
-            const e = byEvent.get(k) ?? byEvent.set(k, { name: o.event_name || '(no name on the order)', kind, at: o.occurs_at ? new Date(o.occurs_at).getTime() : null, sales: 0, failed: 0, revenue: 0, last: 0 }).get(k)!;
+            const k = o.pos_event_id ? String(o.pos_event_id) : idByName.get(nameKey(o)) ?? `name:${nameKey(o)}`;
+            // One row per event: an order joining an event already listed keeps that event's status
+            if (!seenKind.has(k)) seenKind.set(k, kind);
+            const e = byEvent.get(k) ?? byEvent.set(k, { name: o.event_name || '(no name on the order)', kind: seenKind.get(k) ?? kind, at: o.occurs_at ? new Date(o.occurs_at).getTime() : null, sales: 0, failed: 0, revenue: 0, last: 0 }).get(k)!;
             if (o.status === 'rejected') { e.failed++; continue; }
             e.sales++; e.revenue += o.total ?? 0;
             e.last = Math.max(e.last, o.order_date ? new Date(o.order_date).getTime() : 0);
