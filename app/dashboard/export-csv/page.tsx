@@ -905,12 +905,12 @@ const ExportCsvPage: React.FC = () => {
                 <div className="rounded-xl ring-1 ring-slate-200 p-3.5">
                   <div className="flex items-start justify-between gap-3">
                     <div>
-                      <p className="text-sm font-medium text-slate-800 flex items-center gap-1.5"><Layers className="w-3.5 h-3.5 text-slate-400" aria-hidden />Skip rows nobody would pick</p>
+                      <p className="text-sm font-medium text-slate-800 flex items-center gap-1.5"><Layers className="w-3.5 h-3.5 text-slate-400" aria-hidden />Dominated listings</p>
                       <p className="text-xs text-slate-500 mt-0.5">
-                        If a better row (closer to the field) costs the same or less, the worse row is left out. Also called dominated listings. An event&rsquo;s own exclusion rules can override this.
+                        Skips a listing when a better row (closer to the field) costs the same or less: nobody would pick it. An event&rsquo;s own exclusion rules can override this.
                       </p>
                     </div>
-                    <Switch on={settings.dominatedListingsEnabled} label="Skip rows nobody would pick" tone="indigo"
+                    <Switch on={settings.dominatedListingsEnabled} label="Dominated listings" tone="indigo"
                       onChange={() => setSettings(prev => ({ ...prev, dominatedListingsEnabled: !prev.dominatedListingsEnabled }))} />
                   </div>
                 </div>
@@ -918,12 +918,12 @@ const ExportCsvPage: React.FC = () => {
             </Section>
 
             {/* Internal notes */}
-            <Section title="Marketplace codes" hint="Short codes written on each listing (the internal notes column) that tell Automatiq where it should not be listed." icon={<StickyNote className="w-3.5 h-3.5" />}
+            <Section title="Internal notes" hint="Short codes written in each listing&rsquo;s internal notes column that tell Automatiq where it should not be listed." icon={<StickyNote className="w-3.5 h-3.5" />}
               aside={notesUnsaved ? <span className="text-xs font-medium text-amber-600">Unsaved</span> : <span className="text-xs text-slate-400">Saved</span>}>
               <div className="space-y-4">
                 <div>
-                  <p className="text-sm font-medium text-slate-900">Codes added automatically</p>
-                  <p className="text-xs text-slate-600 mb-2">Switch one off to stop writing it on listings.</p>
+                  <p className="text-sm font-medium text-slate-900">Default notes</p>
+                  <p className="text-xs text-slate-600 mb-2">Added automatically. Switch one off to stop writing it on listings.</p>
                   <ul className="space-y-2">
                     {[...DEFAULT_INTERNAL_NOTES, ...TEAM_INTERNAL_NOTES].map(n => {
                       const removed = noteRuleOf(settings, n) === 'remove';
@@ -982,11 +982,11 @@ const ExportCsvPage: React.FC = () => {
                 <div className="grid lg:grid-cols-2 gap-3">
                   {(['add', 'remove'] as const).map(rule => (
                     <NoteListEditor key={rule} rule={rule}
-                      label={{ add: 'Add a code to every listing', remove: 'Never write these codes' }[rule]}
+                      label={{ add: 'Add notes', remove: 'Remove notes' }[rule]}
                       color={({ add: 'emerald', remove: 'slate' } as const)[rule]}
                       hint={{
                         add: 'Written on every listing. Separate several with spaces.',
-                        remove: 'Removed from every listing, including the automatic ones above.',
+                        remove: 'Removed from every listing, default notes included.',
                       }[rule]}
                       notes={settings[NOTE_LIST_KEY[rule]]}
                       ruleOf={(n) => noteRuleOf(settings, n)}
@@ -999,7 +999,7 @@ const ExportCsvPage: React.FC = () => {
                   const show = (v: string) => v || <span className="text-amber-600">(blank)</span>;
                   return (
                     <div className="rounded-xl bg-slate-900 text-slate-100 px-3.5 py-2.5 text-xs font-mono space-y-1">
-                      <p className="font-sans text-xs text-slate-300">Result: what gets written on each listing</p>
+                      <p className="font-sans text-xs text-slate-300">Result: what the internal notes column will contain</p>
                       <p><span className="font-sans text-slate-300 inline-block w-32">Other events</span>{show(applyCsvNoteRules(defaultInternalNotes(false), rules))}</p>
                       <p><span className="font-sans text-slate-300 inline-block w-32">MLB/NFL events</span>{show(applyCsvNoteRules(defaultInternalNotes(true), rules))}</p>
                       {settings.goQuietNote && <p><span className="font-sans text-slate-300 inline-block w-32">{GO_NOTE} events</span>{show(applyCsvNoteRules(defaultInternalNotes(false, true), rules))}</p>}
@@ -1044,7 +1044,7 @@ const ExportCsvPage: React.FC = () => {
           {/* Save bar */}
           <div className="sticky bottom-0 px-6 py-3.5 border-t border-slate-200 bg-white/95 backdrop-blur flex items-center justify-between gap-3">
             <p role="status" className={`text-xs ${notesUnsaved ? 'text-amber-600 font-medium' : 'text-slate-400'}`}>
-              {notesUnsaved ? 'You have unsaved changes to the marketplace codes.' : 'Changes apply from the next run.'}
+              {notesUnsaved ? 'You have unsaved changes to the internal notes.' : 'Changes apply from the next run.'}
             </p>
             <button type="submit" className="inline-flex items-center gap-2 h-10 px-4 text-sm font-semibold rounded-lg transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-indigo-500 disabled:opacity-50 disabled:cursor-not-allowed px-6 bg-indigo-600 text-white hover:bg-indigo-700">
               <CheckCircle2 className="w-4 h-4" aria-hidden /> Save settings

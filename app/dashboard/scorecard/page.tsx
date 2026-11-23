@@ -509,21 +509,34 @@ async function Scorecard({ params }: { params: Params }) {
             <h2 className="text-sm font-semibold text-slate-900">Where it is listed</h2>
             <p className="text-xs text-slate-500">
               {data.listingStatus
-                ? <>Of the {num(data.listingStatus.listings)} listings Automatiq holds, how many are live on each market · read {day(new Date(data.listingStatus.at).toISOString())}{category && ` · ${category}`}</>
+                ? (() => {
+                    // The rows count listings on events still active today; say that number, not the snapshot's whole total
+                    const counted = Math.max(0, ...listed9.map((m) => m.total));
+                    const left = data.listingStatus.listings - counted;
+                    const ageH = (Date.now() - new Date(data.listingStatus.at).getTime()) / 3_600_000;
+                    return (
+                      <>
+                        Of {num(counted)} listings on {category ? `${category} events` : 'events active today'}, how many are live on each market
+                        {!category && left > 0 && <> ({num(left)} more were on events since stopped)</>}
+                        {' · '}read {day(new Date(data.listingStatus.at).toISOString())}
+                        {ageH > 36 && <span className="ml-1.5 font-medium text-amber-700">· {Math.floor(ageH / 24)} days old: the daily read has not succeeded since</span>}
+                      </>
+                    );
+                  })()
                 : 'Automatiq is read once a day; the first reading appears within a day of deploying.'}
             </p>
           </div>
           {listed9.length > 0 && (
             <div className="overflow-x-auto">
               <table className="min-w-full text-sm">
-                <caption className="sr-only">Per marketplace: listings live, excluded, not synced and failing</caption>
+                <caption className="sr-only">Per marketplace: listings live, excluded and not synced, and how many of the not synced carry an error</caption>
                 <thead>
                   <tr className="text-left text-[11px] uppercase tracking-wide font-medium text-slate-500 bg-slate-50/70">
                     <th scope="col" className="px-4 py-2">Market</th>
                     <th scope="col" className="px-4 py-2 w-1/3">Live</th>
                     <th scope="col" className="px-4 py-2 text-right">Excluded</th>
                     <th scope="col" className="px-4 py-2 text-right whitespace-nowrap">Not synced</th>
-                    <th scope="col" className="px-4 py-2 text-right">Errors</th>
+                    <th scope="col" className="px-4 py-2 text-right whitespace-nowrap" title="Part of Not synced, not in addition to it">of which failing</th>
                     <th scope="col" className="hidden md:table-cell px-4 py-2">Commonest error</th>
                   </tr>
                 </thead>

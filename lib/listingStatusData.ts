@@ -14,6 +14,39 @@ const LEASE_ID = 'listing-status';
 const PAGE = 5000;
 const day = (t = Date.now()) => new Date(t).toISOString().slice(0, 10);
 
+const sleep = (ms: number) => new Promise((ok) => setTimeout(ok, ms));
+
+/**
+ * One page of Automatiq's inventory list. A read is about 100 pages over 15 minutes,
+ * so one timeout or rate-limit answer must not throw the other 99 away: each page
+ * gets four tries, waiting as long as Automatiq asks on a 429.
+ */
+async function fetchPage(page: number, companyId: string, token: string): Promise<ApiListing[]> {
+  let last: unknown;
+  for (let attempt = 0; attempt < 4; attempt++) {
+    if (attempt) await sleep(attempt * 15_000);
+    try {
+      const res = await fetch(`${SYNC_API_BASE}/inventories?limit=${PAGE}&page=${page}`, {
+        headers: { 'X-Company-Id': companyId, 'X-Api-Token': token, Accept: 'application/json' },
+        signal: AbortSignal.timeout(120_000), cache: 'no-store',
+      });
+      if (res.status === 429) {
+        last = new Error(`Automatiq inventories page ${page}: rate limited`);
+        await sleep(Math.min(Number(res.headers.get('retry-after')) || 30, 120) * 1000);
+        continue;
+      }
+      // 4xx other than 429 will not get better by asking again
+      if (res.status >= 400 && res.status < 500) throw Object.assign(new Error(`Automatiq inventories page ${page}: HTTP ${res.status}`), { final: true });
+      if (!res.ok) { last = new Error(`Automatiq inventories page ${page}: HTTP ${res.status}`); continue; }
+      return ((await res.json()) as { data?: ApiListing[] }).data ?? [];
+    } catch (e) {
+      if ((e as { final?: boolean })?.final) throw e;
+      last = e;
+    }
+  }
+  throw last;
+}
+
 /** Take today's snapshot unless one exists. Safe to call from every server process. */
 export async function takeListingStatus(): Promise<{ skipped?: string; listings: number; ms: number }> {
   const t0 = Date.now();
@@ -39,18 +72,19 @@ export async function takeListingStatus(): Promise<{ skipped?: string; listings:
   }
 
   const rows: ApiListing[] = [];
-  for (let page = 1; page <= 400; page++) {
-    const res = await fetch(`${SYNC_API_BASE}/inventories?limit=${PAGE}&page=${page}`, {
-      headers: { 'X-Company-Id': companyId, 'X-Api-Token': token, Accept: 'application/json' },
-      signal: AbortSignal.timeout(120_000), cache: 'no-store',
-    });
-    if (!res.ok) throw new Error(`Automatiq inventories page ${page}: HTTP ${res.status}`);
-    const data = ((await res.json()) as { data?: ApiListing[] }).data ?? [];
-    // Keep only what the tally reads: a page of full listings is several MB
-    for (const r of data) rows.push({ inventory_id: r.inventory_id, event_id: r.event_id, exchanges: (r.exchanges ?? []).map((x) => ({ exchange: x.exchange, synced: x.synced, excluded: x.excluded, error: x.error })) });
-    if (data.length < PAGE) break;
-    // The limit is 100 requests a minute for the whole company; the order sync shares it
-    await new Promise((ok) => setTimeout(ok, 2000));
+  try {
+    for (let page = 1; page <= 400; page++) {
+      const data = await fetchPage(page, companyId, token);
+      // Keep only what the tally reads: a page of full listings is several MB
+      for (const r of data) rows.push({ inventory_id: r.inventory_id, event_id: r.event_id, exchanges: (r.exchanges ?? []).map((x) => ({ exchange: x.exchange, synced: x.synced, excluded: x.excluded, error: x.error })) });
+      if (data.length < PAGE) break;
+      // The limit is 100 requests a minute for the whole company; the order sync shares it
+      await sleep(2000);
+    }
+  } catch (e) {
+    // Give the lease back, or the next hourly check finds it still held and a whole day can pass with no snapshot
+    await db.collection<{ _id: string; until: Date }>('job_leases').updateOne({ _id: LEASE_ID }, { $set: { until: new Date(0) } }).catch(() => {});
+    throw e;
   }
 
   const t = tallyListings(rows);

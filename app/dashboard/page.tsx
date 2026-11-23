@@ -82,14 +82,24 @@ const loadAutoStop = cache(async () => {
   };
 });
 
-/** Seats on sale across both scrapers' inventory: the same sum the inventory page shows, without loading any rows. */
+/**
+ * Seats on sale across both scrapers' inventory: the same sum the inventory page shows, without loading any rows.
+ * It reads every listing (over 700,000), about half a second each time, so the answer is kept for a minute:
+ * the number moves slowly and the dashboard is opened often.
+ */
+const seatCache = globalThis as unknown as { __seatTotal?: { at: number; seats: number } };
 async function loadSeatTotal(): Promise<number> {
+  const hit = seatCache.__seatTotal;
+  if (hit && Date.now() - hit.at < 60_000) return hit.seats;
   await dbConnect();
   const r = await ConsecutiveGroup.aggregate([
     { $unionWith: { coll: EVENUE_GROUPS_COLLECTION } },
     { $group: { _id: null, seats: { $sum: '$inventory.quantity' } } },
-  ]).catch(() => []);
-  return r[0]?.seats || 0;
+  ]).catch(() => null);
+  // A failed read shows 0 once and is not remembered
+  if (!r) return 0;
+  seatCache.__seatTotal = { at: Date.now(), seats: r[0]?.seats || 0 };
+  return seatCache.__seatTotal.seats;
 }
 
 function timeUntilStop(eventDateTime: string, stopBeforeMinutes: number) {
