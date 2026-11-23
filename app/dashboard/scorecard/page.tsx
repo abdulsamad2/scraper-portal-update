@@ -518,12 +518,12 @@ async function Scorecard({ params }: { params: Params }) {
                       <>
                         Of {num(counted)} listings on {category ? `${category} events` : 'events active today'}, how many are live on each market
                         {!category && left > 0 && <> ({num(left)} more were on events since stopped)</>}
-                        {' · '}read {day(new Date(data.listingStatus.at).toISOString())}
-                        {ageH > 36 && <span className="ml-1.5 font-medium text-amber-700">· {Math.floor(ageH / 24)} days old: the daily read has not succeeded since</span>}
+                        {' · '}read {ageH < 1 ? 'under an hour ago' : ageH < 36 ? `${Math.round(ageH)} hour${Math.round(ageH) === 1 ? '' : 's'} ago` : day(new Date(data.listingStatus.at).toISOString())}
+                        {ageH > 36 && <span className="ml-1.5 font-medium text-amber-700">· {Math.floor(ageH / 24)} days old: the read has not succeeded since</span>}
                       </>
                     );
                   })()
-                : 'Automatiq is read once a day; the first reading appears within a day of deploying.'}
+                : 'Automatiq is read every few hours; the first reading appears about 20 minutes after deploying.'}
             </p>
           </div>
           {listed9.length > 0 && (

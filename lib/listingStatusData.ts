@@ -4,7 +4,7 @@ import { SYNC_API_BASE } from '@/lib/orderSync';
 import { tallyListings, type ApiListing, type ListingStatus, type StatusCounts } from '@/lib/listingStatus';
 
 /**
- * The daily read behind lib/listingStatus.ts. Read-only against Automatiq
+ * The read behind lib/listingStatus.ts, every few hours. Read-only against Automatiq
  * (GET /inventories). One document per UTC day in listing_status, so a second
  * run the same day overwrites.
  */
@@ -12,6 +12,12 @@ import { tallyListings, type ApiListing, type ListingStatus, type StatusCounts }
 const COLLECTION = 'listing_status';
 const LEASE_ID = 'listing-status';
 const PAGE = 5000;
+/**
+ * How often Automatiq is re-read. A read is about 100 requests over 15 minutes against a
+ * limit of 100 a minute shared with the order sync, so every 3 hours is light; once a day
+ * was too stale to act on (a marketplace can fall a day behind before the table shows it).
+ */
+const REFRESH_HOURS = Math.max(1, Number(process.env.LISTING_STATUS_EVERY_HOURS ?? 3));
 const day = (t = Date.now()) => new Date(t).toISOString().slice(0, 10);
 
 const sleep = (ms: number) => new Promise((ok) => setTimeout(ok, ms));
@@ -55,7 +61,9 @@ export async function takeListingStatus(): Promise<{ skipped?: string; listings:
   await dbConnect();
   const db = mongoose.connection.db!;
   const today = day();
-  if (await db.collection(COLLECTION).findOne({ _id: today as unknown as never }, { projection: { _id: 1 } })) return { skipped: 'already taken today', listings: 0, ms: 0 };
+  // Fresh enough? One document per UTC day is kept, and a later read the same day replaces it.
+  const latest = await db.collection(COLLECTION).find({}, { projection: { at: 1 } }).sort({ date: -1 }).limit(1).next() as { at?: Date } | null;
+  if (latest?.at && Date.now() - new Date(latest.at).getTime() < REFRESH_HOURS * 3_600_000) return { skipped: 'read recently', listings: 0, ms: 0 };
 
   // One process at a time; the lease lapses on its own if the holder dies mid-run
   const now = new Date();
@@ -108,7 +116,7 @@ export async function loadListingStatus(): Promise<ListingStatus | null> {
 
 const TIMER_KEY = '__listingStatusTimer__';
 
-/** Check every hour and take the day's snapshot once; the first check runs a few minutes after boot. */
+/** Check every hour and re-read when the last reading is older than REFRESH_HOURS; the first check runs a few minutes after boot. */
 export function startListingStatus() {
   const g = globalThis as Record<string, unknown>;
   if (g[TIMER_KEY]) return;
