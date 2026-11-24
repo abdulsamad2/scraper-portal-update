@@ -4,6 +4,7 @@ import dbConnect from '@/lib/dbConnect';
 import { SeatDrop } from '@/models/seatDropModel';
 import { Event } from '@/models/eventModel';
 import { DropSettings } from '@/models/dropSettingsModel';
+import { dropSearchClauses } from '@/lib/dropHold';
 
 /**
  * Seat-drop queries. Plain server-side functions, not server actions — the
@@ -145,10 +146,6 @@ export interface DropRecord {
   seen?: boolean;
 }
 
-function escapeRegex(str: string): string {
-  return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}
-
 /** Today as YYYY-MM-DD in the server's own timezone. */
 export function serverToday(): string {
   const d = new Date();
@@ -234,18 +231,8 @@ export async function fetchDrops(filters: DropFilters = {}) {
   const postJoin: Record<string, unknown>[] = [];
   const dateWindow = windowFor(dateRange, date);
   if (dateWindow) postJoin.push({ joinedDate: dateWindow });
-  if (search) {
-    const rx = { $regex: escapeRegex(search), $options: 'i' };
-    postJoin.push({
-      $or: [
-        { joinedName: rx },
-        { joinedVenue: rx },
-        { eventId: rx },
-        { section: rx },
-        { row: rx },
-      ],
-    });
-  }
+  // Every word must match: "raiders 527 17" is the Raiders event, section 527, row 17
+  postJoin.push(...dropSearchClauses(search));
 
   const freshCutoff = new Date(Date.now() - FRESH_WINDOW_MS);
   const fifteenMinAgo = new Date(Date.now() - 15 * 60_000);

@@ -347,7 +347,9 @@ export default async function DropsView({
           <input
             name="q"
             defaultValue={search}
-            placeholder="Filter by event, venue, section…"
+            placeholder="Search event, venue, section, row: e.g. raiders 527 17"
+            aria-label="Search drops by event, venue, section and row"
+            title="Each word narrows the list. A number matches a section or row exactly."
             className="w-full pl-9 pr-3 py-2 text-sm rounded-lg border border-slate-200 focus:outline-none focus:ring-2 focus:ring-purple-200"
           />
         </form>

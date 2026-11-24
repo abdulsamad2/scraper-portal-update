@@ -34,3 +34,15 @@ test('only listings that share a seat with a held block are taken off Sync', asy
   assert.match(src, /if \(!settings\?\.uploadToSync \|\| !settings\?\.isScheduled\) return/, 'does nothing while automatic uploads are off');
   assert.match(src, /process\.env\.DROP_PURGE === '0'/, 'can be switched off');
 });
+
+test('drops search: every word narrows; a number is a section or row, exactly', async () => {
+  const { dropSearchClauses } = await import('../lib/dropHold.ts');
+  assert.deepEqual(dropSearchClauses('  '), []);
+  const c = dropSearchClauses('raiders 527 17');
+  assert.equal(c.length, 3, 'three words, three conditions that must all hold');
+  assert.deepEqual(c[0].$or.map((x) => Object.keys(x)[0]), ['joinedName', 'joinedVenue', 'section', 'row', 'eventId']);
+  assert.deepEqual(c[1].$or, [{ section: { $regex: '^527$', $options: 'i' } }, { row: { $regex: '^527$', $options: 'i' } }]);
+  assert.ok(new RegExp(c[2].$or[1].row.$regex, 'i').test('17') && !new RegExp(c[2].$or[0].section.$regex, 'i').test('117'), '17 is row 17, not section 117');
+  assert.deepEqual(dropSearchClauses('GA')[0].$or.map((x) => Object.keys(x)[0]), ['section', 'row'], 'a short code is a section or row');
+  assert.equal(dropSearchClauses('a.b(c')[0].$or[0].joinedName.$regex, 'a\\.b\\(c', 'typed punctuation is not a pattern');
+});

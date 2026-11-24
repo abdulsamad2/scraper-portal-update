@@ -31,3 +31,23 @@ export function isUndercut(price: number | null | undefined, settledMin: number 
   if (!pct || !(Number(price) > 0) || !(Number(settledMin) > 0)) return false;
   return Number(price) < Number(settledMin) * (1 - pct / 100);
 }
+
+const escapeRx = (v: string) => v.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/**
+ * The drops search, as MongoDB conditions that must all hold. Each word narrows the list, so
+ * "raiders 527 17" finds the Raiders event, section 527, row 17. A number, or a short code such
+ * as "A" or "GA", matches a section or row exactly ("17" must not find section 117, or an event
+ * id that happens to contain 17); a longer word is looked for inside the event name and venue,
+ * and also matches a section or row of exactly that name.
+ */
+export function dropSearchClauses(search: string | null | undefined): Array<{ $or: Array<Record<string, unknown>> }> {
+  return String(search ?? '').trim().split(/\s+/).filter(Boolean).slice(0, 8).map((word) => {
+    const exact = { $regex: `^${escapeRx(word)}$`, $options: 'i' };
+    const inside = { $regex: escapeRx(word), $options: 'i' };
+    const code = /^\d+$/.test(word) || word.length <= 2;
+    return { $or: code
+      ? [{ section: exact }, { row: exact }]
+      : [{ joinedName: inside }, { joinedVenue: inside }, { section: exact }, { row: exact }, { eventId: exact }] };
+  });
+}
