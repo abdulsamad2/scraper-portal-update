@@ -233,12 +233,13 @@ export async function loadExportCounts(): Promise<ExportCounts> {
 
 /**
  * Scorecard facts per active event for the -gotick rule (lib/goRule.ts), and the
- * last export's counts. Kept 10 minutes, so each CSV run costs nothing.
+ * last export's counts. Kept 10 minutes for the pages that preview the rule; a CSV run always reads them fresh.
  * Orders are the stored copy the order sync keeps current; activation as on the scorecard.
  */
-export async function loadGoFacts(): Promise<GoFactsData> {
+export async function loadGoFacts(opts: { fresh?: boolean } = {}): Promise<GoFactsData> {
   const hit = goCache.__goFacts;
-  if (hit && Date.now() - hit.at < GO_CACHE_MS) return hit;
+  // The export passes fresh: it decides what goes on sale, so it never works from remembered facts
+  if (!opts.fresh && hit && Date.now() - hit.at < GO_CACHE_MS) return hit;
   await dbConnect();
   const events = await Event.find({ Skip_Scraping: false, mapping_id: { $exists: true, $ne: null } },
     { mapping_id: 1, Event_Name: 1, eventType: 1, Event_DateTime: 1, createdAt: 1, scrapingStartedAt: 1, _id: 0 }).lean() as unknown as

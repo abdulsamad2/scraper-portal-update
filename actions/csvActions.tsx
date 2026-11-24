@@ -1130,7 +1130,8 @@ async function withEventNotes(rules: CsvNoteRules, settings: { goQuietNote?: boo
   if (settings?.goQuietNote) {
     try {
       const rule = normalizeGoRule(settings.goRule);
-      const { facts } = await loadGoFacts();
+      // Read now, not remembered: which events are held is decided on this run's orders and dates
+      const { facts } = await loadGoFacts({ fresh: true });
       out.goQuiet = new Set(facts.filter(f => goHolds(rule, f)).map(f => f.id));
       console.log(`[CSV] -gotick rule matches ${out.goQuiet.size} events`);
     } catch (e) {
