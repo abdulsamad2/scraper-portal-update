@@ -16,7 +16,7 @@ import { Order } from '@/models/orderModel';
  * writes them with the same rules the Orders page uses.
  */
 
-export const SYNC_API_BASE = 'https://app.sync.automatiq.com/sync/api';
+export const SYNC_API_BASE = process.env.SYNC_API_BASE_URL || 'https://app.sync.automatiq.com/sync/api';
 
 /**
  * A timestamp as Automatiq sends it. Its times carry no zone ("2026-11-23T20:38:28") and are UTC.
