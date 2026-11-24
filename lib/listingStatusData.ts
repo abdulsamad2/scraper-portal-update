@@ -14,10 +14,11 @@ const LEASE_ID = 'listing-status';
 const PAGE = 5000;
 /**
  * How often Automatiq is re-read. A read is about 100 requests over 15 minutes against a
- * limit of 100 a minute shared with the order sync, so every 3 hours is light; once a day
+ * limit of 100 a minute shared with the order sync. The check runs hourly and re-reads once the last
+ * reading is over 2 hours old, so in practice a fresh reading lands every 2 to 3 hours; once a day
  * was too stale to act on (a marketplace can fall a day behind before the table shows it).
  */
-const REFRESH_HOURS = Math.max(1, Number(process.env.LISTING_STATUS_EVERY_HOURS ?? 3));
+const REFRESH_HOURS = Math.max(1, Number(process.env.LISTING_STATUS_EVERY_HOURS ?? 2));
 const day = (t = Date.now()) => new Date(t).toISOString().slice(0, 10);
 
 const sleep = (ms: number) => new Promise((ok) => setTimeout(ok, ms));
