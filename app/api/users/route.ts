@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import dbConnect from '@/lib/dbConnect';
 import { User, LoginEvent } from '@/models/userModel';
 import { requireAdmin, record, type UserDoc } from '@/lib/users';
-import { hashPassword, passwordProblem, USERNAME_RE } from '@/lib/password';
+import { hashPassword, newPasswordProblem, USERNAME_RE } from '@/lib/password';
 import { cleanAccess, SECTIONS } from '@/lib/access';
 
 export const dynamic = 'force-dynamic';
@@ -30,7 +30,7 @@ export async function POST(request: NextRequest) {
   const body = await request.json().catch(() => ({}));
   const username = typeof body.username === 'string' ? body.username.toLowerCase().trim() : '';
   if (!USERNAME_RE.test(username)) return bad('Username: 3 to 32 characters, letters, numbers, dot, dash or underscore.');
-  const problem = passwordProblem(body.password, username);
+  const problem = await newPasswordProblem(body.password, username);
   if (problem) return bad(problem);
   try {
     await User.create({ username, passwordHash: await hashPassword(body.password), role: roleOf(body.role), access: cleanAccess(body.access), require2fa: body.require2fa === true, createdBy: admin.username });
@@ -65,7 +65,7 @@ export async function PATCH(request: NextRequest) {
     notes.push('two-step sign-in reset');
   }
   if (body.password !== undefined) {
-    const problem = passwordProblem(body.password, target.username);
+    const problem = await newPasswordProblem(body.password, target.username);
     if (problem) return bad(problem);
     set.passwordHash = await hashPassword(body.password);
     set.failedLogins = 0; set.lockedUntil = null;

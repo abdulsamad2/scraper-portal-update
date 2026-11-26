@@ -31,3 +31,16 @@ test('a flood of password checks is turned away instead of running the server ou
   // and once the flood is over, checks work again
   assert.equal(await verifyPassword('river-stone-password', stored), true);
 });
+
+test('a leaked password is found by the first 5 hash characters only; an unreachable service lets it through', async () => {
+  const { timesLeaked, newPasswordProblem } = await import('../lib/password.ts');
+  // sha1('password') = 5BAA61E4C9B93F3F0682250B6CF8331B7EE68FD8
+  let asked = '';
+  const fake = async (url) => { asked = url; return new Response('0018A45C4D1DEF81644B54AB7F969B88D65:1\r\n1E4C9B93F3F0682250B6CF8331B7EE68FD8:9659365\r\n'); };
+  assert.equal(await timesLeaked('password', fake), 9659365);
+  assert.equal(asked, 'https://api.pwnedpasswords.com/range/5BAA6');
+  assert.equal(await timesLeaked('not-in-the-list', fake), 0);
+  assert.equal(await timesLeaked('password', async () => { throw new Error('offline'); }), null);
+  assert.equal(await timesLeaked('password', async () => new Response('', { status: 503 })), null);
+  assert.match((await newPasswordProblem('short')) ?? '', /at least/);
+});

@@ -1,4 +1,4 @@
-import { randomBytes, scrypt, timingSafeEqual } from 'node:crypto';
+import { createHash, randomBytes, scrypt, timingSafeEqual } from 'node:crypto';
 
 /**
  * Password hashing with scrypt from Node itself: memory-hard, salted per
@@ -55,3 +55,30 @@ export function passwordProblem(password: unknown, username = ''): string | null
 }
 
 export const USERNAME_RE = /^[a-z0-9][a-z0-9._-]{2,31}$/;
+
+/**
+ * How many times this password appears in known data breaches, from Have I Been Pwned's
+ * Pwned Passwords list. Only the first 5 characters of its SHA-1 hash leave the server
+ * (k-anonymity), and padding hides which reply was useful. null when the service could not
+ * be reached: the caller lets the password through rather than blocking an admin.
+ */
+export async function timesLeaked(password: string, fetcher: typeof fetch = fetch): Promise<number | null> {
+  const hash = createHash('sha1').update(password).digest('hex').toUpperCase();
+  try {
+    const r = await fetcher(`https://api.pwnedpasswords.com/range/${hash.slice(0, 5)}`, { headers: { 'Add-Padding': 'true' }, signal: AbortSignal.timeout(3000) });
+    if (!r.ok) return null;
+    for (const line of (await r.text()).split('\n')) {
+      const [suffix, count] = line.trim().split(':');
+      if (suffix === hash.slice(5)) return Number(count) || 0;
+    }
+    return 0;
+  } catch { return null; }
+}
+
+/** passwordProblem, plus refusing passwords already in breach lists: those are the first ones attackers try. */
+export async function newPasswordProblem(password: unknown, username = ''): Promise<string | null> {
+  const problem = passwordProblem(password, username);
+  if (problem) return problem;
+  const leaked = await timesLeaked(password as string);
+  return leaked ? `This password has appeared in data breaches ${leaked.toLocaleString('en-US')} times, so attackers try it first. Choose another.` : null;
+}
