@@ -59,6 +59,8 @@ function pageList(page: number, pages: number): Array<number | '…'> {
 const DAY = 86_400_000;
 
 const money = (n: number) => `$${Math.round(n).toLocaleString('en-US')}`;
+/** Headline money, read at a glance: $1.96M, $169K. The exact figure is shown on hover. */
+const moneyShort = (n: number) => (Math.abs(n) >= 1e6 ? `$${(n / 1e6).toFixed(2)}M` : Math.abs(n) >= 1e4 ? `$${Math.round(n / 1e3)}K` : money(n));
 /** Marketplaces as people write them, not as Automatiq keys them ("go_tickets"). An unknown key is tidied, not hidden. */
 const MARKET_NAMES: Record<string, string> = {
   viagogo: 'viagogo', seatgeek: 'SeatGeek', gametime: 'Gametime', vividseats: 'Vivid Seats', go_tickets: 'GoTickets', tickpick: 'TickPick',
@@ -126,6 +128,22 @@ async function Scorecard({ params }: { params: Params }) {
   const span = Math.min(period.to, now) - period.from;
   const prev = Number.isFinite(span) && span > 0 ? totalsIn(activeOrders, period.from - span, period.from) : null;
   const months = monthly(activeOrders, 6);
+  // Six months, oldest first, for the trend line in each headline card. The month in progress is
+  // scaled to where it is heading at today's pace, as the monthly chart does, so it does not read as a fall.
+  const pace = (m: (typeof months)[number]) => {
+    if (!m.current) return 1;
+    const [y, mo] = m.key.split('-').map(Number);
+    const start = easternMidnight(y, mo - 1), end = easternMidnight(y, mo);
+    const done = (now - start) / (end - start);
+    return done > 0.05 ? 1 / done : 1;
+  };
+  const trend = [...months].reverse();
+  const sparks = {
+    revenue: trend.map((m) => m.avgSale * (m.orders - m.failed) * pace(m)),
+    orders: trend.map((m) => (m.orders - m.failed) * pace(m)),
+    average: trend.map((m) => m.avgSale),
+    rejected: trend.map((m) => (m.orders ? (m.failed / m.orders) * 100 : 0)),
+  };
   const qty = byQuantity(activeOrders.filter(inPeriod), data.listingsByQty);
   const types = byTicketType(activeOrders.filter(inPeriod), data.listingsByType);
   const markets = byMarketplace(everyMarket.filter(inPeriod));
@@ -186,6 +204,11 @@ async function Scorecard({ params }: { params: Params }) {
   const evs = (os: typeof periodAll) => `${num(new Set(os.map((o) => o.pos_event_id)).size)} events`;
 
 
+  // One sentence per group, saying what the group shows this period
+  const topMarket = [...marketsCompared].sort((a, b) => b.sales - a.sales)[0];
+  const redMarkets = marketsCompared.filter((m) => m.sales + m.failed > 0 && tooManyRejected(m.failRate)).length;
+  const thisMonthPace = Math.round(sparks.orders[sparks.orders.length - 1] ?? 0);
+  const lastMonthDone = (months[1]?.orders ?? 0) - (months[1]?.failed ?? 0);
   const compareLabel = period.key === 'all' ? null : period.key === thisMonth ? 'vs same days last month' : 'vs previous period';
 
   // Money first: what the period brought in, and what the rejected orders were worth
@@ -299,16 +322,16 @@ async function Scorecard({ params }: { params: Params }) {
         <GroupTitle id="results" title="Results" hint="What the period brought in" />
         {/* What the period brought in */}
         <section aria-label="Results" className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-          <Kpi icon={<DollarSign className="w-4 h-4" />} tone="text-emerald-600 bg-emerald-50" label="Revenue" value={money(revenue)}
+          <Kpi icon={<DollarSign className="w-4 h-4" />} tone="text-emerald-600 bg-emerald-50" label="Revenue" value={moneyShort(revenue)} exact={money(revenue)} spark={sparks.revenue}
             delta={prev ? change(revenue, prev.avgSale * prevGood) : null} compare={compareLabel}
             note="from the orders sold" />
-          <Kpi icon={<TrendingUp className="w-4 h-4" />} tone="text-emerald-600 bg-emerald-50" label="Orders sold" value={num(good)}
+          <Kpi icon={<TrendingUp className="w-4 h-4" />} tone="text-emerald-600 bg-emerald-50" label="Orders sold" value={num(good)} spark={sparks.orders}
             delta={prev ? change(good, prevGood) : null} compare={compareLabel}
             note={`${total.seatsPerSale.toFixed(1)} tickets per order`} />
-          <Kpi icon={<Tag className="w-4 h-4" />} tone="text-sky-600 bg-sky-50" label="Average order" value={good ? money(total.avgSale) : '—'}
+          <Kpi icon={<Tag className="w-4 h-4" />} tone="text-sky-600 bg-sky-50" label="Average order" value={good ? money(total.avgSale) : '—'} spark={sparks.average}
             delta={prev ? change(total.avgSale, prev.avgSale) : null} compare={compareLabel}
             note="revenue ÷ orders sold" />
-          <Kpi icon={<XCircle className="w-4 h-4" />} tone="text-rose-600 bg-rose-50" label="Orders we could not fill" value={`${total.failRate.toFixed(1)}%`}
+          <Kpi icon={<XCircle className="w-4 h-4" />} tone="text-rose-600 bg-rose-50" label="Orders we could not fill" value={`${total.failRate.toFixed(1)}%`} spark={sparks.rejected} lowerIsBetterSpark
             delta={prev && prev.orders ? total.failRate - prev.failRate : null} points lowerIsBetter compare={compareLabel}
             note={`${num(total.failed)} rejected of ${num(total.orders)}, worth ${money(rejectedValue)}${troubled ? ` · ${num(troubled)} delivery problems` : ''}`} red={tooManyRejected(total.failRate)} href="#marketplaces" />
         </section>
@@ -318,7 +341,7 @@ async function Scorecard({ params }: { params: Params }) {
         <section aria-label="Where there is more to earn">
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
             {!category && (
-              <Kpi icon={<CalendarClock className="w-4 h-4" />} tone="text-amber-700 bg-amber-50" label="Selling events we stopped" value={money(stoppedRevenue)}
+              <Kpi icon={<CalendarClock className="w-4 h-4" />} tone="text-amber-700 bg-amber-50" label="Selling events we stopped" value={moneyShort(stoppedRevenue)} exact={money(stoppedRevenue)}
                 note={stoppedSelling.length
                   ? `sold this period by ${evs(stoppedSelling)} that have not taken place yet and are not listed now`
                   : 'every event that sold and has not taken place yet is listed'}
@@ -342,7 +365,7 @@ async function Scorecard({ params }: { params: Params }) {
           </div>
         </section>
 
-        <GroupTitle id="marketplaces" title="Marketplaces" hint="Orders and rejections on each one, and whether our listings are up there" />
+        <GroupTitle id="marketplaces" title="Marketplaces" hint={topMarket ? `${marketName(topMarket.key)} brings ${pct(topMarket.share)} of orders · ${redMarkets ? `${redMarkets} with rejections above 1%` : 'none with rejections above 1%'}` : 'Orders and rejections on each one'} />
         {/* Markets side by side: what each one buys */}
         <section aria-label="Markets compared" className="bg-white rounded-2xl ring-1 ring-slate-200 shadow-sm overflow-hidden">
           <div className="px-4 sm:px-5 pt-4 pb-3 flex flex-wrap items-baseline justify-between gap-2">
@@ -475,7 +498,7 @@ async function Scorecard({ params }: { params: Params }) {
           <p className="px-4 sm:px-5 py-3 text-xs text-slate-500 border-t border-slate-100">A listing that is not live on a market cannot sell there. Excluded: kept off on purpose (a note such as -gotick, or a market setting). Not synced: Automatiq has not put it up.</p>
         </section>
 
-        <GroupTitle id="trend" title="Trend" hint="Month by month, and how the events we list today are doing" />
+        <GroupTitle id="trend" title="Trend" hint={lastMonthDone ? `On pace for ${num(thisMonthPace)} orders this month, against ${num(lastMonthDone)} last month · ${num(s.sellingNow)} of ${num(s.events)} active events selling now` : 'Month by month, and how the events we list today are doing'} />
         <div className="grid lg:grid-cols-5 2xl:grid-cols-3 gap-4">
           <Card className="lg:col-span-3 2xl:col-span-2" title="Orders by month" icon={<TrendingUp className="w-4 h-4" />} subtitle="Every order placed in each month. Click a month to see only that month.">
             <MonthChart months={[...months].reverse()} picked={period.key} now={now} href={(k) => href({ period: k === thisMonth ? undefined : k, page: undefined })} />
@@ -521,7 +544,7 @@ async function Scorecard({ params }: { params: Params }) {
         </Card>
         </div>
 
-        <GroupTitle id="sells" title="What sells" hint="By kind of event, by how close to the event, and by size of order" />
+        <Fold id="sells" title="What sells" hint="By kind of event, by how close to the event, by order size and by ticket type">
         {/* By category */}
         <section id="kinds" aria-label="By category" className="bg-white rounded-2xl ring-1 ring-slate-200 shadow-sm overflow-hidden">
           <div className="px-4 sm:px-5 pt-4 pb-3 flex flex-wrap items-baseline justify-between gap-2">
@@ -688,8 +711,9 @@ async function Scorecard({ params }: { params: Params }) {
             )}
           </Card>
         </div>
+        </Fold>
 
-        <GroupTitle id="events" title="Events" hint="The best and worst, every event that sold, and every event we list today" />
+        <GroupTitle id="events" title="Events" hint={`${num(s.sellingNow)} selling now · ${num(s.dead)} not selling for ${EXCLUDE_DAYS}+ days · the full lists below`} />
         {/* Leaderboards */}
         <div className="grid lg:grid-cols-3 gap-4">
           <Board title="Best-selling events" subtitle={market ? `Each event's share of orders on ${marketName(market)}` : 'Each event\'s share of all our orders'} more={href({ view: 'sold', sort: undefined, page: undefined })}
@@ -715,6 +739,7 @@ async function Scorecard({ params }: { params: Params }) {
         </div>
 
         {/* Every event */}
+        <Fold id="every-event-fold" title="Every event that sold this period" hint="Including events that are over or stopped: the full record behind the totals">
         {/* Every event with an order in this period, whatever became of it: the true picture of the period */}
         {(() => {
           const kinds: Array<[string, typeof periodAll]> = [
@@ -800,6 +825,7 @@ async function Scorecard({ params }: { params: Params }) {
             </section>
           );
         })()}
+        </Fold>
         <section aria-label="Every event" className="bg-white rounded-2xl ring-1 ring-slate-200 shadow-sm overflow-hidden">
           {/* Title, search, sort */}
           <div className="px-4 sm:px-5 pt-4 flex flex-wrap items-center gap-3">
@@ -982,6 +1008,23 @@ async function Scorecard({ params }: { params: Params }) {
   );
 }
 
+/** A group of sections that starts folded: detail a reader opens when they want it, one level below the page. */
+function Fold({ id, title, hint, children }: { id: string; title: string; hint: string; children: React.ReactNode }) {
+  return (
+    <details id={id} className="group/fold scroll-mt-32 border-t border-slate-200 pt-4">
+      <summary className="cursor-pointer select-none list-none [&::-webkit-details-marker]:hidden flex flex-wrap items-baseline gap-x-3 gap-y-0.5 rounded-lg focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500">
+        <h2 className="text-base font-semibold text-slate-900 flex items-center gap-1.5">
+          <ChevronDown className="w-4 h-4 text-slate-400 -rotate-90 transition-transform group-open/fold:rotate-0" aria-hidden />{title}
+        </h2>
+        <p className="text-sm text-slate-500">{hint}</p>
+        <span className="ml-auto text-xs font-medium text-indigo-700 group-open/fold:hidden">Show</span>
+        <span className="ml-auto text-xs font-medium text-slate-500 hidden group-open/fold:inline">Hide</span>
+      </summary>
+      <div className="mt-4 space-y-4">{children}</div>
+    </details>
+  );
+}
+
 /** A group of sections: its name and what it answers, so the page reads top to bottom without a guide. */
 function GroupTitle({ id, title, hint }: { id: string; title: string; hint: string }) {
   return (
@@ -1008,12 +1051,19 @@ function Card({ title, subtitle, icon, className = '', children }: { title: stri
 
 const Empty = ({ children }: { children: React.ReactNode }) => <p className="py-6 text-sm text-slate-500 text-center">{children}</p>;
 
-function Kpi({ icon, tone, label, value, note, action, red, delta = null, compare, points, lowerIsBetter, href }: {
-  icon: React.ReactNode; tone: string; label: string; value: string; note: string;
+function Kpi({ icon, label, value, exact, note, action, red, spark, delta = null, compare, points, lowerIsBetter, href }: {
+  icon: React.ReactNode; label: string; value: string; note: string;
+  /** Kept for call sites; colour is reserved for numbers past what is acceptable. */
+  tone?: string;
+  /** The unrounded figure, shown on hover. */
+  exact?: string;
   /** What to do about this number, when it calls for something. */
   action?: string;
   /** Print the number in red: it is past what is acceptable. */
   red?: boolean;
+  /** Six months, oldest first, drawn as a small trend line. */
+  spark?: number[];
+  lowerIsBetterSpark?: boolean;
   delta?: number | null; compare?: string | null; points?: boolean; lowerIsBetter?: boolean; href?: string;
 }) {
   const better = delta == null ? null : lowerIsBetter ? delta < 0 : delta > 0;
@@ -1021,9 +1071,9 @@ function Kpi({ icon, tone, label, value, note, action, red, delta = null, compar
     <>
       <div className="flex items-center justify-between gap-2">
         <p className="text-sm text-slate-500">{label}</p>
-        <span className={`w-8 h-8 rounded-lg flex items-center justify-center ${tone}`} aria-hidden>{icon}</span>
+        <span className={`w-8 h-8 rounded-lg flex items-center justify-center ${red ? 'text-rose-600 bg-rose-50' : 'text-slate-500 bg-slate-100'}`} aria-hidden>{icon}</span>
       </div>
-      <p className={`text-2xl sm:text-3xl font-semibold mt-2 tabular-nums tracking-tight ${red ? 'text-rose-700' : 'text-slate-900'}`}>{value}</p>
+      <p title={exact} className={`text-2xl sm:text-3xl font-semibold mt-2 tabular-nums tracking-tight ${red ? 'text-rose-700' : 'text-slate-900'}`}>{value}</p>
       <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
         {delta != null && Math.abs(delta) >= 0.05 && (
           <span className={`inline-flex items-center gap-0.5 font-medium px-1.5 py-0.5 rounded-md ${better ? 'bg-emerald-50 text-emerald-700' : 'bg-rose-50 text-rose-700'}`}
@@ -1036,11 +1086,28 @@ function Kpi({ icon, tone, label, value, note, action, red, delta = null, compar
         <span className="text-slate-500">{note}</span>
       </div>
       {delta != null && compare && <p className="text-[11px] text-slate-400 mt-1">{compare}</p>}
+      {spark && spark.length > 1 && <Spark values={spark} />}
       {action && <p className="mt-2 text-xs font-medium text-indigo-700 flex items-center gap-1"><ArrowRight className="w-3 h-3 shrink-0" aria-hidden />{action}</p>}
     </>
   );
   const cls = 'bg-white rounded-2xl ring-1 ring-slate-200 shadow-sm p-4 block';
   return href ? <Link href={href} className={`${cls} hover:ring-indigo-300 transition`}>{body}</Link> : <div className={cls}>{body}</div>;
+}
+
+/** A six-month trend line, in grey: the change chip beside the number already says better or worse. */
+function Spark({ values }: { values: number[] }) {
+  const w = 120, h = 28, max = Math.max(...values), min = Math.min(...values), span = max - min || 1;
+  const pts = values.map((v, i) => [(i / (values.length - 1)) * w, h - 3 - ((v - min) / span) * (h - 6)] as const);
+  const [lx, ly] = pts[pts.length - 1];
+  return (
+    <div className="mt-3 flex items-center gap-2" title="Last 6 months; this month at today's pace">
+      <svg width={w} height={h} viewBox={`0 0 ${w} ${h}`} aria-hidden className="overflow-visible">
+        <polyline points={pts.map(([x, y]) => `${x},${y}`).join(' ')} fill="none" stroke="#94a3b8" strokeWidth={1.75} strokeLinejoin="round" strokeLinecap="round" />
+        <circle cx={lx} cy={ly} r={2.5} fill="#475569" />
+      </svg>
+      <span className="text-[11px] text-slate-400">6 months</span>
+    </div>
+  );
 }
 
 /** A round axis top just above the tallest bar: 3,456 → 3,500. */
