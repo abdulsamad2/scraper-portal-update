@@ -1,4 +1,5 @@
 'use server';
+import { guardAction } from '@/lib/actionGuard';
 import dbConnect from '../lib/dbConnect';
 import { Proxy } from '../models/proxyModel';
 import { revalidatePath } from 'next/cache';
@@ -20,6 +21,7 @@ export interface ProxyRecord {
 }
 
 export async function listProxies(clientId?: string): Promise<ProxyRecord[]> {
+  await guardAction(['proxies']);
   await dbConnect();
   const filter = clientId ? { clientId } : {};
   const rows = await Proxy.find(filter).sort({ clientId: 1, createdAt: -1 }).lean();
@@ -45,6 +47,7 @@ export type ProxyListResult = {
 };
 
 export async function listProxiesPaged(q: ProxyListQuery = {}): Promise<ProxyListResult> {
+  await guardAction(['proxies']);
   await dbConnect();
   const page = Math.max(1, q.page ?? 1);
   const limit = Math.min(500, Math.max(5, q.limit ?? 50));
@@ -100,12 +103,14 @@ export async function listProxiesPaged(q: ProxyListQuery = {}): Promise<ProxyLis
 }
 
 export async function listClientIds(): Promise<string[]> {
+  await guardAction(['proxies']);
   await dbConnect();
   const ids = await Proxy.distinct('clientId');
   return (ids as string[]).filter(Boolean).sort();
 }
 
 export async function bulkAddProxies(rawText: string, clientId = 'default') {
+  await guardAction(['proxies']);
   await dbConnect();
   const lines = rawText.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
 
@@ -165,6 +170,7 @@ export async function bulkAddProxies(rawText: string, clientId = 'default') {
 }
 
 export async function toggleProxy(id: string, enabled: boolean) {
+  await guardAction(['proxies']);
   await dbConnect();
   await Proxy.updateOne({ _id: id }, { $set: { enabled } });
   revalidatePath('/dashboard/proxies');
@@ -172,6 +178,7 @@ export async function toggleProxy(id: string, enabled: boolean) {
 }
 
 export async function updateProxyClient(id: string, clientId: string) {
+  await guardAction(['proxies']);
   await dbConnect();
   await Proxy.updateOne({ _id: id }, { $set: { clientId: clientId || 'default' } });
   revalidatePath('/dashboard/proxies');
@@ -179,6 +186,7 @@ export async function updateProxyClient(id: string, clientId: string) {
 }
 
 export async function deleteProxy(id: string) {
+  await guardAction(['proxies']);
   await dbConnect();
   await Proxy.deleteOne({ _id: id });
   revalidatePath('/dashboard/proxies');
@@ -186,6 +194,7 @@ export async function deleteProxy(id: string) {
 }
 
 export async function deleteProxiesBulk(ids: string[]) {
+  await guardAction(['proxies']);
   if (!ids?.length) return { success: true, deleted: 0 };
   await dbConnect();
   const res = await Proxy.deleteMany({ _id: { $in: ids } });
@@ -194,6 +203,7 @@ export async function deleteProxiesBulk(ids: string[]) {
 }
 
 export async function setProxiesEnabledBulk(ids: string[], enabled: boolean) {
+  await guardAction(['proxies']);
   if (!ids?.length) return { success: true, updated: 0 };
   await dbConnect();
   const res = await Proxy.updateMany({ _id: { $in: ids } }, { $set: { enabled } });

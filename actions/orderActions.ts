@@ -1,4 +1,5 @@
 'use server';
+import { guardAction } from '@/lib/actionGuard';
 
 import { unstable_noStore as noStore } from 'next/cache';
 import dbConnect from '@/lib/dbConnect';
@@ -28,6 +29,7 @@ export async function getPaginatedOrders(
   sortBy = 'order_date',
   sortOrder: 'asc' | 'desc' = 'desc'
 ) {
+  await guardAction(['orders']);
   noStore();
   await dbConnect();
 
@@ -108,6 +110,7 @@ export async function getPaginatedOrders(
 }
 
 export async function getOrderCounts() {
+  await guardAction(['orders']);
   await dbConnect();
 
   const [total, unacknowledged, byStatus] = await Promise.all([
@@ -127,6 +130,7 @@ export async function getOrderCounts() {
 }
 
 export async function acknowledgeOrder(orderId: string) {
+  await guardAction(['orders']);
   await dbConnect();
   await Order.updateOne(
     { _id: orderId },
@@ -136,6 +140,7 @@ export async function acknowledgeOrder(orderId: string) {
 }
 
 export async function unacknowledgeOrder(orderId: string) {
+  await guardAction(['orders']);
   await dbConnect();
   await Order.updateOne(
     { _id: orderId },
@@ -145,6 +150,7 @@ export async function unacknowledgeOrder(orderId: string) {
 }
 
 export async function acknowledgeAllPending() {
+  await guardAction(['orders']);
   await dbConnect();
   const result = await Order.updateMany(
     { acknowledged: false },
@@ -154,6 +160,7 @@ export async function acknowledgeAllPending() {
 }
 
 export async function getOrderTabCounts() {
+  await guardAction(['orders']);
   noStore();
   await dbConnect();
   const pipeline = await Order.aggregate([
@@ -184,6 +191,7 @@ export async function getOrderTabCounts() {
 }
 
 export async function getMonthlyStats() {
+  await guardAction(['orders']);
   const apiToken = process.env.SYNC_API_TOKEN;
   const companyId = process.env.SYNC_COMPANY_ID;
   if (!apiToken || !companyId) {
@@ -247,12 +255,14 @@ export async function getMonthlyStats() {
 }
 
 export async function getUnacknowledgedCount() {
+  await guardAction(['orders']);
   await dbConnect();
   const count = await Order.countDocuments({ acknowledged: false });
   return count;
 }
 
 export async function flagOrderIssue(orderId: string, note: string) {
+  await guardAction(['orders']);
   await dbConnect();
   const result = await Order.updateOne(
     { _id: orderId },
@@ -263,6 +273,7 @@ export async function flagOrderIssue(orderId: string, note: string) {
 }
 
 export async function unflagOrderIssue(orderId: string) {
+  await guardAction(['orders']);
   await dbConnect();
   const result = await Order.updateOne(
     { _id: orderId },

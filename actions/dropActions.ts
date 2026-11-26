@@ -1,4 +1,5 @@
 'use server';
+import { guardAction } from '@/lib/actionGuard';
 
 import { revalidatePath } from 'next/cache';
 import dbConnect from '@/lib/dbConnect';
@@ -18,6 +19,7 @@ const PAGE = '/dashboard/drops';
 
 /** Acknowledge one drop — clears the alarm only, never deletes history. */
 export async function acknowledgeDrop(formData: FormData) {
+  await guardAction(['drops']);
   const id = String(formData.get('id') ?? '');
   if (!id) return;
   await dbConnect();
@@ -34,6 +36,7 @@ export async function acknowledgeDrop(formData: FormData) {
  * by the scraper, which does the detecting and the announcing.
  */
 export async function setPriceDropSettings(formData: FormData) {
+  await guardAction(['drops']);
   const pct = Number(formData.get('priceDropPct'));
   const alertPct = Number(formData.get('priceDropAlertPct'));
   const valid = (n: number) => Number.isFinite(n) && n >= 0 && n <= 95;
@@ -57,6 +60,7 @@ export async function setPriceDropSettings(formData: FormData) {
 
 /** Acknowledge every outstanding drop. */
 export async function acknowledgeAllDrops() {
+  await guardAction(['drops']);
   await dbConnect();
   try {
     await SeatDrop.updateMany({ seen: false }, { $set: { seen: true } });
@@ -74,6 +78,7 @@ export async function acknowledgeAllDrops() {
  * drop, and when this portal stops withholding its listing.
  */
 export async function setDropHoldMinutes(formData: FormData) {
+  await guardAction(['drops']);
   await dbConnect();
   const raw = Number(formData.get('holdMinutes'));
   if (!Number.isFinite(raw) || raw < 1 || raw > 1440) return;

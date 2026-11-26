@@ -1,4 +1,5 @@
 'use server';
+import { guardAction } from '@/lib/actionGuard';
 
 import dbConnect from '@/lib/dbConnect';
 import { ErrorLog } from '@/models/errorModel'; // Assuming models are aliased to @/models
@@ -9,6 +10,7 @@ import { ErrorLog } from '@/models/errorModel'; // Assuming models are aliased t
  * @returns {Promise<object>} The created log object or an error object.
  */
 export async function createErrorLog(logData: Record<string, unknown>) {
+  await guardAction([]);
   await dbConnect();
   try {
     const newLog = new ErrorLog(logData);
@@ -27,6 +29,7 @@ export async function createErrorLog(logData: Record<string, unknown>) {
  * @returns {Promise<object|null>} The log object or null if not found, or an error object.
  */
 export async function getErrorLogById(logId: string) {
+  await guardAction([]);
   await dbConnect();
   try {
     const log = await ErrorLog.findById(logId);
@@ -49,6 +52,7 @@ export async function getErrorLogById(logId: string) {
  * @returns {Promise<Array<object>>} An array of log objects or an error object.
  */
 export async function getAllErrorLogs(query = {}, sort = { createdAt: -1 }, limit = 50, skip = 0) {
+  await guardAction([]);
   await dbConnect();
   try {
     const logs = await ErrorLog.find(query).sort(sort as { [key: string]: 1 | -1 }).skip(skip).limit(limit);
@@ -72,6 +76,7 @@ export async function getAllErrorLogs(query = {}, sort = { createdAt: -1 }, limi
  * @returns {Promise<object|null>} The updated log object or null if not found, or an error object.
  */
 export async function updateErrorLog(logId: string, updateData: object) {
+  await guardAction([]);
   await dbConnect();
   try {
     const updatedLog = await ErrorLog.findByIdAndUpdate(logId, updateData, {
@@ -94,6 +99,7 @@ export async function updateErrorLog(logId: string, updateData: object) {
  * @returns {Promise<object>} A success message or an error object.
  */
 export async function deleteErrorLog(logId: string) {
+  await guardAction([]);
   await dbConnect();
   try {
     const deletedLog = await ErrorLog.findByIdAndDelete(logId);
@@ -113,6 +119,7 @@ export async function deleteErrorLog(logId: string) {
  * @returns {Promise<Array<object>>} An array of log objects or an error object.
  */
 export async function getErrorLogsByEventUrl(eventUrl: string, sort = { createdAt: -1 }, limit = 50, skip = 0) {
+  await guardAction([]);
   await dbConnect();
   try {
     const query = { eventUrl };

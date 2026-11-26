@@ -12,6 +12,7 @@ import {
   Calendar, Package, Activity, ArrowUpRight, TrendingUp, Clock, AlertTriangle, MapPin, Shield, CheckCircle2, Timer, ShoppingCart, XCircle,
 } from 'lucide-react';
 import ScorecardGlimpse from './ScorecardGlimpse';
+import { userFromCookies } from '@/lib/users';
 import { LocalTime, ExpandableList, SchedulerPing } from './DashboardBits';
 
 /**
@@ -104,26 +105,34 @@ function timeUntilStop(eventDateTime: string, stopBeforeMinutes: number) {
 
 const card = 'bg-white rounded-xl ring-1 ring-slate-200';
 
-export default function DashboardPage() {
+export default async function DashboardPage() {
+  // Each block shows only to people with access to its area: a user limited to Events sees no revenue or orders
+  const user = await userFromCookies();
+  const admin = user?.role === 'admin';
+  const may = (k: string) => admin || !!user?.access.includes(k);
+  const anything = may('export') || may('events') || may('orders') || may('scorecard');
   return (
     <div className="space-y-6">
-      <SchedulerPing />
+      {may('export') && <SchedulerPing />}
 
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <h1 className="text-2xl font-semibold text-slate-900">Dashboard</h1>
-          <p className="text-sm text-slate-600 mt-1">Is everything running, what needs you, and how sales are going.</p>
+          <p className="text-sm text-slate-600 mt-1">{admin ? 'Is everything running, what needs you, and how sales are going.' : `Welcome, ${user?.username}.`}</p>
         </div>
         <p className="text-xs text-slate-500">Loaded at <LocalTime iso={new Date().toISOString()} format="time" /></p>
       </div>
 
-      <Suspense fallback={<SkeletonPanel lines={1} />}><SystemStatus /></Suspense>
-      <Suspense fallback={<SkeletonCards n={4} />}><StatCards /></Suspense>
-      <Suspense fallback={<SkeletonCards n={5} title />}><MonthlyOrders /></Suspense>
-      <Suspense fallback={<SkeletonPanel lines={3} />}><ScorecardGlimpse /></Suspense>
-      <Suspense fallback={<SkeletonPanel lines={3} />}><AutoStop /></Suspense>
-      <Suspense fallback={null}><RecentlyStopped /></Suspense>
-      <Suspense fallback={<SkeletonPanel lines={3} />}><RecentEvents /></Suspense>
+      {may('export') && <Suspense fallback={<SkeletonPanel lines={1} />}><SystemStatus /></Suspense>}
+      {may('events') && <Suspense fallback={<SkeletonCards n={4} />}><StatCards /></Suspense>}
+      {may('orders') && <Suspense fallback={<SkeletonCards n={5} title />}><MonthlyOrders /></Suspense>}
+      {may('scorecard') && <Suspense fallback={<SkeletonPanel lines={3} />}><ScorecardGlimpse /></Suspense>}
+      {may('export') && <Suspense fallback={<SkeletonPanel lines={3} />}><AutoStop /></Suspense>}
+      {may('export') && <Suspense fallback={null}><RecentlyStopped /></Suspense>}
+      {may('events') && <Suspense fallback={<SkeletonPanel lines={3} />}><RecentEvents /></Suspense>}
+      {!anything && (
+        <p className={`${card} p-6 text-sm text-slate-600`}>Use the menu on the left to open the pages you have access to. Ask an admin if you need more.</p>
+      )}
     </div>
   );
 }

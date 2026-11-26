@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import dbConnect from '@/lib/dbConnect';
 import { FeatureFlags } from '../../../models/featureFlagModel.js';
-import { getSessionRole } from '@/lib/auth';
+import { requireAdmin } from '@/lib/users';
 
 export async function GET() {
   try {
@@ -16,11 +16,9 @@ export async function GET() {
 
 export async function PUT(req: NextRequest) {
   try {
-    // Only an admin can modify feature flags
-    const role = await getSessionRole(req);
-    if (role !== 'admin') {
-      return NextResponse.json({ success: false, message: 'Unauthorized' }, { status: 403 });
-    }
+    // Only an admin can modify feature flags, checked against the database, not just the cookie
+    const admin = await requireAdmin(req);
+    if (admin instanceof NextResponse) return admin;
 
     await dbConnect();
 

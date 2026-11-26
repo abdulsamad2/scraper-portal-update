@@ -1,4 +1,5 @@
 'use server';
+import { guardAction } from '@/lib/actionGuard';
 
 import { loadScorecardData } from '@/lib/scorecardData';
 import {
@@ -11,6 +12,7 @@ import {
  * this month so far, active events only, orders live from Automatiq.
  */
 export async function getScorecardGlimpse() {
+  await guardAction(['scorecard']);
   const data = await loadScorecardData();
   const now = Date.now();
   const period = periodOf(undefined, now); // this month

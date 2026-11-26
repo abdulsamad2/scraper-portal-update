@@ -41,6 +41,15 @@ export async function requireFeatureFlag(
   }
 }
 
+/** Every flag's state, for drawing the sidebar on the server. Unreadable: all enabled. */
+export async function readFlagStates(): Promise<Record<string, FlagState>> {
+  try {
+    await dbConnect();
+    const flags = (await FeatureFlags.findOne({}).lean()) as Record<string, unknown> | null;
+    return Object.fromEntries(Object.entries(flags ?? {}).filter(([k]) => !k.startsWith('_')).map(([k, v]) => [k, normalize(v)]));
+  } catch { return {}; }
+}
+
 /**
  * Check if a feature is visible in UI (not hidden or disabled).
  * Returns true only for "enabled" state.

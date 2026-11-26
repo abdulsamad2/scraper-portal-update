@@ -5,6 +5,7 @@ import {
   UserPlus, Search, X, ShieldCheck, ShieldAlert, ShieldOff, Lock, Loader2, KeyRound, Trash2, Unlock, RefreshCw,
   Eye, EyeOff, Copy, Check, ChevronRight, CheckCircle2, AlertTriangle,
 } from 'lucide-react';
+import { mustUseTwoStep, twoStepDueAt } from '@/lib/access';
 
 /** The team: who can sign in, what each may open, and how they sign in. Admins only (the API refuses anyone else). */
 
@@ -74,8 +75,9 @@ function Avatar({ name, admin }: { name: string; admin?: boolean }) {
 
 function TwoStep({ u }: { u: U }) {
   if (u.totpEnabled) return <span className="inline-flex items-center gap-1 text-xs font-medium text-emerald-700"><ShieldCheck className="w-3.5 h-3.5" aria-hidden />On</span>;
-  if (u.require2fa) return <span className="inline-flex items-center gap-1 text-xs font-medium text-amber-700" title="Required: they set it up at their next sign-in"><ShieldAlert className="w-3.5 h-3.5" aria-hidden />Set up at next sign-in</span>;
-  return <span className="inline-flex items-center gap-1 text-xs text-slate-500"><ShieldOff className="w-3.5 h-3.5" aria-hidden />Off</span>;
+  if (mustUseTwoStep(u)) return <span className="inline-flex items-center gap-1 text-xs font-medium text-amber-700" title="Required: they set it up at their next sign-in"><ShieldAlert className="w-3.5 h-3.5" aria-hidden />Set up at next sign-in</span>;
+  const due = new Date(twoStepDueAt(u.createdAt)).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+  return <span className="inline-flex items-center gap-1 text-xs text-slate-500" title={`Optional until ${due}, then required for everyone`}><ShieldOff className="w-3.5 h-3.5" aria-hidden />Off · required from {due}</span>;
 }
 
 function Status({ u }: { u: U }) {
@@ -231,8 +233,8 @@ function AddUser({ sections, onClose, onDone }: { sections: Section[]; onClose: 
       </div>
       <div className="space-y-1.5"><p className="text-sm font-medium text-slate-900">Role</p><RoleSwitch value={f.role} onChange={(role) => setF({ ...f, role })} /></div>
       {f.role === 'user' && <AccessPicker sections={sections} value={f.access} onChange={(access) => setF({ ...f, access })} />}
-      <Toggle on={f.require2fa} onChange={(require2fa) => setF({ ...f, require2fa })} label="Require two-step sign-in (recommended)"
-        hint="At their first sign-in they set up an authenticator app, and need a code from it every time after." />
+      <Toggle on={f.require2fa} onChange={(require2fa) => setF({ ...f, require2fa })} label="Require two-step sign-in from the first sign-in (recommended)"
+        hint="Off: they have a week to set it up themselves, then it is required anyway. On: they set up an authenticator app at their first sign-in." />
     </Drawer>
   );
 }
@@ -264,8 +266,8 @@ function EditUser({ u, me, sections, onClose, onDone }: { u: U; me: string; sect
       </div>
       {draft.role === 'user' ? <AccessPicker sections={sections} value={draft.access} onChange={(access) => setDraft({ ...draft, access })} />
         : <p className="rounded-xl bg-slate-50 px-4 py-3 text-sm text-slate-600">Admins open every page.</p>}
-      <Toggle on={draft.require2fa} onChange={(require2fa) => setDraft({ ...draft, require2fa })} label="Require two-step sign-in"
-        hint={u.totpEnabled ? 'They have it on. Required means they cannot turn it off.' : 'They set up an authenticator app at their next sign-in.'} />
+      <Toggle on={draft.require2fa} onChange={(require2fa) => setDraft({ ...draft, require2fa })} label="Require two-step sign-in now"
+        hint={`Every account must use it once it is a week old (${new Date(twoStepDueAt(u.createdAt)).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })} for ${u.username}). Switch on to require it before then.`} />
 
       <div className="space-y-3 border-t border-slate-100 pt-5">
         <p className="text-sm font-semibold text-slate-900">Sign-in help</p>

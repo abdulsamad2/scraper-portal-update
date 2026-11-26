@@ -1,4 +1,5 @@
 'use server';
+import { guardAction } from '@/lib/actionGuard';
 
 /**
  * Auto-Stop Service for Upcoming Events (Timezone-Aware)
@@ -90,6 +91,7 @@ async function rememberStoppedEvents(stoppedRecords: StoppedRecord[]) {
 
 /** Low-seat auto-stops (here and in the CSV run) show in the same dashboard list, with the seats left. */
 export async function rememberLowSeatStops(events: Array<{ Event_ID?: string; Event_Name?: string; Venue?: string; Event_DateTime?: Date; seatsLeft?: number }>) {
+  await guardAction(['export']);
   const now = getAccurateNow();
   await rememberStoppedEvents(events.map((e) => {
     const timezone = detectTimezoneFromVenue(e.Venue || '') || FALLBACK_TIMEZONE;
@@ -122,6 +124,7 @@ export interface AutoDeleteStats {
  * @returns Promise<AutoDeleteStats>
  */
 export async function deleteExpiredEvents(stopBeforeMinutes: number = 120, lowSeatThreshold: number = 20): Promise<AutoDeleteStats> {
+  await guardAction(['export']);
   await dbConnect();
   
   // Sync clock with external time API before checking events
@@ -415,6 +418,7 @@ export async function deleteExpiredEvents(stopBeforeMinutes: number = 120, lowSe
  * @returns Preview data with timezone info per event
  */
 export async function getExpiredEventsStats(stopBeforeMinutes: number = 120) {
+  await guardAction(['export']);
   await dbConnect();
   
   // Sync clock for accurate preview
@@ -487,6 +491,7 @@ export async function getExpiredEventsStats(stopBeforeMinutes: number = 120) {
  * Each record includes both PKT and event-local timezone info.
  */
 export async function getLastDeletedEvents() {
+  await guardAction(['export']);
   await dbConnect();
   try {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -530,6 +535,7 @@ export interface PostEventDeleteStats {
  * started" is measured against the same clock the rest of the app uses.
  */
 export async function deleteDropsForPassedEvents(): Promise<{ deleted: number; events: number }> {
+  await guardAction(['export']);
   await dbConnect();
   try {
     // Event_DateTime holds the venue's LOCAL wall-clock encoded as UTC, while
@@ -554,6 +560,7 @@ export async function deleteDropsForPassedEvents(): Promise<{ deleted: number; e
 }
 
 export async function deletePassedEvents(hoursAfter: number = 12): Promise<PostEventDeleteStats> {
+  await guardAction(['export']);
   await dbConnect();
 
   const stats: PostEventDeleteStats = { checked: 0, deleted: 0, eventIds: [], errors: [] };

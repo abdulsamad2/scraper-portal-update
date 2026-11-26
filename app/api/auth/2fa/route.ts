@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import dbConnect from '@/lib/dbConnect';
 import { User } from '@/models/userModel';
 import { newRecoveryCodes } from '@/lib/totp';
+import { mustUseTwoStep, twoStepDueAt } from '@/lib/access';
 import { currentUser, findUser, record, withSession, startTotpSetup, spendTotp, enableTotp } from '@/lib/users';
 
 export const dynamic = 'force-dynamic';
@@ -13,7 +14,10 @@ export const dynamic = 'force-dynamic';
 export async function GET(request: NextRequest) {
   const user = await currentUser(request);
   if (!user) return NextResponse.json({ error: 'Not signed in' }, { status: 401 });
-  return NextResponse.json({ enabled: !!user.totpEnabled, required: !!user.require2fa, recoveryLeft: user.recoveryCodes?.length ?? 0 });
+  return NextResponse.json({
+    enabled: !!user.totpEnabled, required: mustUseTwoStep(user), requiredByAdmin: !!user.require2fa,
+    dueAt: twoStepDueAt(user.createdAt), recoveryLeft: user.recoveryCodes?.length ?? 0,
+  });
 }
 
 export async function POST(request: NextRequest) {
@@ -39,7 +43,7 @@ export async function POST(request: NextRequest) {
     }
     case 'disable': {
       if (!user.totpEnabled) return NextResponse.json({ success: true });
-      if (user.require2fa) return NextResponse.json({ error: 'An admin requires two-step sign-in for your account, so it cannot be turned off here.' }, { status: 403 });
+      if (mustUseTwoStep(user)) return NextResponse.json({ error: user.require2fa ? 'An admin requires two-step sign-in for your account, so it cannot be turned off.' : 'Two-step sign-in is required for every account after its first week, so it cannot be turned off.' }, { status: 403 });
       if (!(await spendTotp(user, user.totpSecret, code))) return wrong();
       await User.updateOne({ _id: user._id }, {
         $set: { totpEnabled: false, totpSecret: null, totpPending: null, totpLastStep: null, recoveryCodes: [] },

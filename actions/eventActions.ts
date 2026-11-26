@@ -1,4 +1,5 @@
 'use server';
+import { guardAction } from '@/lib/actionGuard';
 
 /**
  * Event Actions with Automatic Seat Deletion
@@ -87,6 +88,7 @@ async function findEventAnywhere(eventId: string) {
  * @returns {Promise<object>} The created event object or an error object.
  */
 export async function createEvent(eventData: Partial<Event>) {
+  await guardAction(['events', 'exclusions']);
   const input = eventData as EvenueEventInput;
   const url = (input.URL || '').trim();
 
@@ -242,6 +244,7 @@ async function registerTicketsComEvent(input: EvenueEventInput) {
  * @returns {Promise<object|null>} The event object or null if not found, or an error object.
  */
 export async function getEventById(eventId: string): Promise<object | null> {
+  await guardAction(['events', 'exclusions']);
   await dbConnect();
   try {
     // Looks in both rosters — the dashboard lists Ticketmaster and eVenue
@@ -263,6 +266,7 @@ export async function getEventById(eventId: string): Promise<object | null> {
  * @returns {Promise<Array<object>>} An array of event objects or an error object.
  */
 export async function getAllEvents(): Promise<Array<object>> {
+  await guardAction(['events', 'exclusions']);
   await dbConnect();
   try {
     // All three rosters, same format.
@@ -286,6 +290,7 @@ export async function getAllEvents(): Promise<Array<object>> {
  * @returns {Promise<{events: Array<object>, total: number, page: number, totalPages: number}>} Paginated events data
  */
 export async function getPaginatedEventsAdvanced(page: number = 1, limit: number = 100, search: string = '', filters: any = {}) {
+  await guardAction(['events', 'exclusions']);
   await dbConnect();
   try {
     const skip = (page - 1) * limit;
@@ -443,6 +448,7 @@ export async function getPaginatedEventsAdvanced(page: number = 1, limit: number
  * Returns total event count and active (scraping on) event count.
  */
 export async function getEventCounts(): Promise<{ total: number; active: number }> {
+  await guardAction(['events', 'exclusions']);
   await dbConnect();
   try {
     const activeMatch = { $or: [{ Skip_Scraping: false }, { Skip_Scraping: { $exists: false } }] };
@@ -473,6 +479,7 @@ export type InventoryCounts = {
 export async function getInventoryCountsByType(
   mappingIds: string[]
 ): Promise<Record<string, InventoryCounts>> {
+  await guardAction(['events', 'exclusions']);
   if (!mappingIds.length) return {};
   await dbConnect();
   try {
@@ -545,6 +552,7 @@ export async function getInventoryCountsByType(
  * @returns {Promise<object|null>} The updated event object or null if not found, or an error object.
  */
 export async function updateEvent(eventId: string, updateData: Partial<Event> & { Skip_Scraping?: boolean; priceIncreasePercentage?: number }, deleteSeatGroups: boolean = false) {
+  await guardAction(['events', 'exclusions']);
   // Input validation
   if (!eventId || typeof eventId !== 'string') {
     return { error: 'Invalid event ID provided' };
@@ -790,6 +798,7 @@ async function updateTcEvent(
  * @returns {Promise<object|null>} The event object or null if not found, or an error object.
  */
 export async function getEventByEventIdString(eventSpecificId: string) {
+  await guardAction(['events', 'exclusions']);
   await dbConnect();
   try {
     const event = await Event.findOne({ Event_ID: eventSpecificId });
@@ -810,6 +819,7 @@ export async function getEventByEventIdString(eventSpecificId: string) {
  * @returns {Promise<object>} A success message or an error object.
  */
 export async function deleteEvent(eventId: string) {
+  await guardAction(['events', 'exclusions']);
   await dbConnect();
   try {
     // First, find the event to get its details before deletion
@@ -862,6 +872,7 @@ export async function toggleCsvExportSetting(
   field: 'includeStandardSeats' | 'includeResaleSeats',
   value: boolean
 ) {
+  await guardAction(['events', 'exclusions']);
   if (!eventId || typeof eventId !== 'string') {
     return { error: 'Invalid event ID provided' };
   }
@@ -895,6 +906,7 @@ export async function toggleCsvExportSetting(
 }
 
 export async function updateAllEvents(status: boolean){
+  await guardAction(['events', 'exclusions']);
   await dbConnect()
   try{
     // If we're stopping scraping (status = true), we need to delete all seat groups

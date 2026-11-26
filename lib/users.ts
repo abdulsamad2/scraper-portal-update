@@ -2,7 +2,8 @@ import type { NextRequest } from 'next/server';
 import { NextResponse } from 'next/server';
 import dbConnect from '@/lib/dbConnect';
 import { User, LoginEvent } from '@/models/userModel';
-import { getSession, createSessionToken, getSessionCookieConfig, getExpiredCookieConfig } from '@/lib/auth';
+import { cookies } from 'next/headers';
+import { getSession, createSessionToken, getSessionCookieConfig, getExpiredCookieConfig, verifySessionToken, COOKIE_NAME } from '@/lib/auth';
 import { cleanAccess, type Role, type Session } from '@/lib/access';
 import { toDataURL } from 'qrcode';
 import { newSecret, sealSecret, openSecret, matchCode, otpauthUri, newRecoveryCodes, hashRecovery } from '@/lib/totp';
@@ -13,7 +14,7 @@ export interface UserDoc {
   _id: unknown; username: string; passwordHash: string; role: Role; access: string[]; active: boolean; sessionVersion: number;
   failedLogins: number; lockedUntil: Date | null; lastLoginAt: Date | null; createdBy: string | null; createdAt: Date;
   totpEnabled?: boolean; totpSecret?: string | null; totpPending?: string | null; totpLastStep?: number | null;
-  recoveryCodes?: string[]; require2fa?: boolean;
+  recoveryCodes?: string[]; require2fa?: boolean; updatedAt?: Date;
 }
 
 /** What an authenticator app shows as the account's issuer. */
@@ -106,6 +107,18 @@ export async function currentUser(request: NextRequest): Promise<UserDoc | null>
   if (!s) return null;
   const u = await findUser(s.username);
   return u && u.active && u.sessionVersion === s.sv ? u : null;
+}
+
+/**
+ * The signed-in user for a server component or server action, read from the cookie and checked
+ * against the database (disabled, deleted or changed since the cookie was issued: null).
+ */
+export async function userFromCookies(): Promise<UserDoc | null> {
+  const token = (await cookies()).get(COOKIE_NAME)?.value;
+  const p = token ? await verifySessionToken(token) : null;
+  if (!p || p.pending || typeof p.username !== 'string' || typeof p.sv !== 'number') return null;
+  const u = await findUser(p.username);
+  return u && u.active && u.sessionVersion === p.sv ? u : null;
 }
 
 /** For admin routes: checked against the database, not just the cookie. Returns the admin or a response to send. */

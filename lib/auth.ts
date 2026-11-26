@@ -31,7 +31,7 @@ function getSecret(): Uint8Array {
  * So a disabled user, or one whose access changed, is out at the next page load
  * and at the latest when this cookie runs out.
  */
-export const SESSION_MINUTES = 60;
+export const SESSION_MINUTES = 30;
 
 /** A signed token carrying who the user is, what they may open, and their session version. */
 export async function createSessionToken(session: Session & { sv: number }): Promise<string> {

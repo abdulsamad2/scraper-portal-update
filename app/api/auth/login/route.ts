@@ -6,6 +6,7 @@ import { validateCredentials } from '@/lib/authCredentials';
 import { hashPassword, verifyPassword } from '@/lib/password';
 import { findUser, record, withSession, startTotpSetup, MAX_FAILED, LOCK_MINUTES } from '@/lib/users';
 import { createPendingToken, pendingCookieConfig } from '@/lib/auth';
+import { mustUseTwoStep } from '@/lib/access';
 
 // Checked when the username does not exist, so an unknown name costs the same time as a wrong password.
 // Made at first use from random bytes nobody keeps: there is no fixed value in the code to look like a secret.
@@ -94,8 +95,8 @@ export async function POST(request: Request) {
     if (!user.active) return refuse('account disabled');
 
     loginAttempts.delete(ip);
-    // Password right. With two-step sign-in on, or required by an admin, a code comes next.
-    if (user.totpEnabled || user.require2fa) {
+    // Password right. With two-step sign-in on, required by an admin, or the account a week old, a code comes next.
+    if (user.totpEnabled || mustUseTwoStep(user)) {
       await User.updateOne({ _id: user._id }, { $set: { failedLogins: 0, lockedUntil: null } });
       const step = user.totpEnabled ? 'verify' : 'setup';
       const res = NextResponse.json(step === 'verify' ? { twoFactor: 'verify' } : { twoFactor: 'setup', ...(await startTotpSetup(user)) });

@@ -1,4 +1,5 @@
 'use server';
+import { guardAction } from '@/lib/actionGuard';
 
 import dbConnect from '@/lib/dbConnect';
 import { CookieRefresh } from '@/models/cookieRefreshModel'; // Assuming models are aliased to @/models
@@ -9,6 +10,7 @@ import { CookieRefresh } from '@/models/cookieRefreshModel'; // Assuming models 
  * @returns {Promise<object>} The created record object or an error object.
  */
 export async function createCookieRefresh(refreshData: Record<string, string | number | boolean | Date>) {
+  await guardAction([]);
   await dbConnect();
   try {
     const newRefresh = new CookieRefresh(refreshData);
@@ -26,6 +28,7 @@ export async function createCookieRefresh(refreshData: Record<string, string | n
  * @returns {Promise<object|null>} The record object or null if not found, or an error object.
  */
 export async function getCookieRefreshById(id: string) {
+  await guardAction([]);
   await dbConnect();
   try {
     const refreshRecord = await CookieRefresh.findById(id);
@@ -45,6 +48,7 @@ export async function getCookieRefreshById(id: string) {
  * @returns {Promise<object|null>} The record object or null if not found, or an error object.
  */
 export async function getCookieRefreshByRefreshId(refreshId: string) {
+  await guardAction([]);
   await dbConnect();
   try {
     const refreshRecord = await CookieRefresh.findOne({ refreshId });
@@ -67,6 +71,7 @@ export async function getCookieRefreshByRefreshId(refreshId: string) {
  * @returns {Promise<object>} An object containing records, total count, and pagination info, or an error object.
  */
 export async function getAllCookieRefreshes(query = {}, sort = { createdAt: -1 }, limit = 50, skip = 0) {
+  await guardAction([]);
   await dbConnect();
   try {
     const records = await CookieRefresh.find(query).sort(sort as { [key: string]: import('mongoose').SortOrder }).skip(skip).limit(limit);
@@ -90,6 +95,7 @@ export async function getAllCookieRefreshes(query = {}, sort = { createdAt: -1 }
  * @returns {Promise<object|null>} The updated record object or null if not found, or an error object.
  */
 export async function updateCookieRefresh(id: string, updateData: Record<string, string | number | boolean | Date>) {
+  await guardAction([]);
   await dbConnect();
   try {
     const updatedRecord = await CookieRefresh.findByIdAndUpdate(id, updateData, {
@@ -112,6 +118,7 @@ export async function updateCookieRefresh(id: string, updateData: Record<string,
  * @returns {Promise<object>} A success message or an error object.
  */
 export async function deleteCookieRefresh(id: string) {
+  await guardAction([]);
   await dbConnect();
   try {
     const deletedRecord = await CookieRefresh.findByIdAndDelete(id);
@@ -131,6 +138,7 @@ export async function deleteCookieRefresh(id: string) {
  * @returns {Promise<Array<object>>} An array of record objects or an error object.
  */
 export async function getCookieRefreshesByStatus(status: string, sort = { createdAt: -1 }, limit = 50, skip = 0) {
+  await guardAction([]);
   await dbConnect();
   try {
     const query = { status };
@@ -154,6 +162,7 @@ export async function getCookieRefreshesByStatus(status: string, sort = { create
  * @returns {Promise<Array<object>>} An array of record objects or an error object.
  */
 export async function getCookieRefreshesByEventId(eventId: string, sort = { createdAt: -1 }, limit = 50, skip = 0) {
+  await guardAction([]);
   await dbConnect();
   try {
     const query = { eventId };

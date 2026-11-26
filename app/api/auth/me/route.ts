@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getExpiredCookieConfig } from '@/lib/auth';
 import { currentUser, sessionOf, withSession } from '@/lib/users';
+import { mustUseTwoStep, twoStepDueAt } from '@/lib/access';
 
 export const dynamic = 'force-dynamic';
 
@@ -17,5 +18,6 @@ export async function GET(request: NextRequest) {
     return res;
   }
   const { username, role, access } = sessionOf(user);
-  return withSession(NextResponse.json({ username, role, access }), user);
+  const twoStep = { enabled: !!user.totpEnabled, dueAt: mustUseTwoStep(user) ? Date.now() : twoStepDueAt(user.createdAt) };
+  return withSession(NextResponse.json({ username, role, access, twoStep }), user);
 }

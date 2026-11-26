@@ -18,12 +18,14 @@ export const SECTIONS: Array<{ key: string; label: string; description: string; 
   { key: 'export', label: 'Export and auto-stop', description: 'What is sent to Automatiq and when; can change what is on sale', pages: ['/dashboard/export-csv'], apis: ['/api/export-csv', '/api/generate-csv', '/api/download-csv', '/api/csv-status', '/api/csv-scheduler', '/api/auto-delete', '/api/danger-upload-csv'] },
   { key: 'scorecard', label: 'Scorecard', description: 'Sales, revenue and marketplace results', pages: ['/dashboard/scorecard'], apis: [] },
   { key: 'drops', label: 'Drops', description: 'New seats and price cuts as they appear', pages: ['/dashboard/drops'], apis: [] },
-  { key: 'coverage', label: 'Coverage', description: 'How well events are being scraped', pages: ['/dashboard/coverage'], apis: [] },
+  { key: 'coverage', label: 'Coverage', description: 'How well events are being scraped', pages: ['/dashboard/coverage'], apis: ['/api/coverage'] },
   { key: 'proxies', label: 'Proxies', description: 'Scraper network settings', pages: ['/dashboard/proxies'], apis: [] },
 ];
 export const SECTION_KEYS = SECTIONS.map((s) => s.key);
 
 const ADMIN_ONLY = ['/dashboard/admin', '/api/users'];
+/** The only pages outside a section that every signed-in user may open. */
+const OPEN_TO_ALL = ['/dashboard', '/dashboard/account'];
 const under = (pathname: string, prefix: string) => pathname === prefix || pathname.startsWith(prefix + '/');
 
 /** The section a page or API path belongs to, 'admin' for admin-only paths, or null when any signed-in user may use it. */
@@ -38,10 +40,25 @@ export function canAccess(session: Pick<Session, 'role' | 'access'>, pathname: s
   if (under(pathname, '/api/feature-flags')) return method === 'GET';
   // The dashboard home reads this, and the read is what wakes the auto-stop job after a restart
   if (method === 'GET' && pathname === '/api/auto-delete') return true;
+  // Coverage can be seen; starting, stopping and cleaning up the scraper machines is for admins
+  if (under(pathname, '/api/coverage') && method !== 'GET') return false;
   const section = sectionOf(pathname);
-  return section === null || (section !== 'admin' && session.access.includes(section));
+  // Deny by default: a page or API not listed in a section is admin-only, so one added later and forgotten here is not open to everyone
+  if (section === null) return OPEN_TO_ALL.includes(pathname.replace(/\/$/, ''));
+  return section !== 'admin' && session.access.includes(section);
 }
 
 /** Only known section keys, once each. */
 export const cleanAccess = (v: unknown): string[] =>
   Array.isArray(v) ? SECTION_KEYS.filter((k) => v.includes(k)) : [];
+
+/**
+ * Two-step sign-in is mandatory for every account once it is a week old (owner's rule, 2026-11-27).
+ * Until then it is optional, unless an admin requires it now. An account with no creation date
+ * is treated as past its week.
+ */
+export const TWO_STEP_GRACE_DAYS = 7;
+export const twoStepDueAt = (createdAt: string | Date | null | undefined): number =>
+  createdAt ? new Date(createdAt).getTime() + TWO_STEP_GRACE_DAYS * 86_400_000 : 0;
+export const mustUseTwoStep = (u: { require2fa?: boolean; createdAt?: string | Date | null }, now = Date.now()): boolean =>
+  !!u.require2fa || now >= twoStepDueAt(u.createdAt);

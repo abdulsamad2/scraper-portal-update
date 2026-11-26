@@ -1,4 +1,5 @@
 'use server';
+import { guardAction } from '@/lib/actionGuard';
 import dbConnect from '../lib/dbConnect';
 import { ExclusionRules } from '../models/exclusionRulesModel';
 import { ConsecutiveGroup } from '../models/seatModel';
@@ -55,6 +56,7 @@ export interface OutlierAnalysis {
 
 // Get exclusion rules for an event
 export async function getExclusionRules(eventId: string) {
+  await guardAction(['exclusions', 'events']);
   try {
     await dbConnect();
     const rules = await ExclusionRules.findOne({ eventId, isActive: true }).lean();
@@ -77,6 +79,7 @@ export async function getExclusionRules(eventId: string) {
 
 // Save or update exclusion rules for an event
 export async function saveExclusionRules(rulesData: ExclusionRulesData) {
+  await guardAction(['exclusions', 'events']);
   try {
     await dbConnect();
     
@@ -109,6 +112,7 @@ export async function saveExclusionRules(rulesData: ExclusionRulesData) {
 
 // Delete exclusion rules for an event
 export async function deleteExclusionRules(eventId: string) {
+  await guardAction(['exclusions', 'events']);
   try {
     await dbConnect();
     await ExclusionRules.findOneAndUpdate(
@@ -131,6 +135,7 @@ export async function deleteExclusionRules(eventId: string) {
 
 // Get available sections and rows for an event
 export async function getEventSectionsAndRows(eventId: string) {
+  await guardAction(['exclusions', 'events']);
   try {
     await dbConnect();
     
@@ -182,6 +187,7 @@ export async function getEventSectionsAndRows(eventId: string) {
 
 // Get outlier listings (prices below average) for an event, split by standard vs resale
 export async function getOutlierAnalysis(eventId: string): Promise<{ success: boolean; data?: OutlierAnalysis; error?: string }> {
+  await guardAction(['exclusions', 'events']);
   try {
     await dbConnect();
     const { Event } = await import('../models/eventModel');
@@ -319,6 +325,7 @@ interface PreviewListing {
 export async function getDominatedListingsPreview(
   eventId: string
 ): Promise<{ success: boolean; data?: DominatedPreview; error?: string }> {
+  await guardAction(['exclusions', 'events']);
   try {
     await dbConnect();
     const { Event } = await import('../models/eventModel');

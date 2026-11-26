@@ -1,5 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 'use server';
+import { guardAction } from '@/lib/actionGuard';
 
 const MLB_TEAMS = [
   "Yankees", "Red Sox", "Blue Jays", "Orioles", "Rays",
@@ -481,6 +482,7 @@ async function buildExclusionFilter(mappingIds: string[]): Promise<ExclusionFilt
 
 /** The global switch, defaulting to off when no settings doc has been saved. */
 export async function getDominatedListingsGlobalEnabled(): Promise<boolean> {
+  await guardAction(['export', 'events']);
   const settings = await SchedulerSettings.findOne(
     {},
     { dominatedListingsEnabled: 1 }
@@ -705,6 +707,7 @@ const CSV_PROJECTION = {
  * eVenue scraper's sweep, where both halves happen together.
  */
 export async function stopLowSeatEvents(): Promise<{ stopped: number; eventIds: string[] }> {
+  await guardAction(['export', 'events']);
   await dbConnect();
   try {
     // Read settings from DB
@@ -789,6 +792,7 @@ export async function stopLowSeatEvents(): Promise<{ stopped: number; eventIds: 
 }
 
 export async function generateInventoryCsv(eventUpdateFilterMinutes: number = 0) {
+  await guardAction(['export', 'events']);
   return withRetry(async () => {
     await dbConnect();
 
@@ -1394,6 +1398,7 @@ function recordsToCsvChunk(records: CsvRow[]): string {
 export async function* generateInventoryCsvStream(
   eventUpdateFilterMinutes: number = 0
 ): AsyncGenerator<{ type: 'header' | 'data' | 'done'; text?: string; recordCount?: number; excludedCount?: number; generationTime?: number; error?: string }> {
+  await guardAction(['export']);
   await dbConnect();
 
   const startTime = Date.now();
@@ -1640,6 +1645,7 @@ export async function* generateInventoryCsvStream(
 }
 
 export async function uploadCsvToSyncService(csvContent: string): Promise<{ success: boolean; message: string; uploadId?: string }> {
+  await guardAction(['export', 'events']);
   return withRetry(async () => {
     try {
       // Get sync service credentials from environment variables
@@ -1729,6 +1735,7 @@ export async function uploadCsvToSyncService(csvContent: string): Promise<{ succ
 }
 
 export async function deleteInventoryBatchFromSync(inventoryIds: string[]): Promise<{ success: boolean; message: string; successful: string[]; failed: string[] }> {
+  await guardAction(['export', 'events']);
   try {
     // Get sync service credentials from environment variables
     const companyId = process.env.SYNC_COMPANY_ID;
@@ -1806,6 +1813,7 @@ export async function deleteInventoryBatchFromSync(inventoryIds: string[]): Prom
  * the event name contains an MLB or NFL team name. For the Export CSV page.
  */
 export async function getTeamNoteMatches(): Promise<{ active: number; matched: number; byLeague: { MLB: number; NFL: number }; examples: Array<{ name: string; team: string; league: 'MLB' | 'NFL' }> }> {
+  await guardAction(['export', 'events']);
   await dbConnect();
   const events = await Event.find({ Skip_Scraping: false }, { Event_Name: 1, _id: 0 }).lean() as Array<{ Event_Name?: string }>;
   const teams = [...MLB_TEAMS.map((t) => [t, 'MLB'] as const), ...NFL_TEAMS.map((t) => [t, 'NFL'] as const)];
@@ -1830,6 +1838,7 @@ export async function getTeamNoteMatches(): Promise<{ active: number; matched: n
  * would still go to GoTickets versus carry -gotick. Event pages' Always / Never count too.
  */
 export async function previewGoRule(rawRule: unknown) {
+  await guardAction(['export', 'events']);
   const rule: GoGroup = normalizeGoRule(rawRule);
   // Facts are cached; the last export's counts are one small document, read fresh
   const [{ facts, history }, lastExport, settings, overrides] = await Promise.all([
@@ -1881,6 +1890,7 @@ export async function previewGoRule(rawRule: unknown) {
 
 /** An event's notes for its event page: its own lists, why each automatic note applies, and the result. */
 export async function getEventCsvNotes(eventId: string) {
+  await guardAction(['export', 'events']);
   await dbConnect();
   const ev = await Event.findById(eventId, { mapping_id: 1, Event_Name: 1, csvNotesAdd: 1, csvNotesRemove: 1 }).lean() as unknown as
     { mapping_id?: string; Event_Name?: string; csvNotesAdd?: string[]; csvNotesRemove?: string[] } | null;
@@ -1909,6 +1919,7 @@ export async function getEventCsvNotes(eventId: string) {
 
 /** Saves an event's own add/remove notes lists (a note in both stays in add). */
 export async function setEventCsvNotes(eventId: string, csvNotesAdd: string[], csvNotesRemove: string[]) {
+  await guardAction(['export', 'events']);
   if (!eventId || !Array.isArray(csvNotesAdd) || !Array.isArray(csvNotesRemove)) return { error: 'Invalid input' };
   await dbConnect();
   const lists = normalizeNoteLists({ csvNotesAdd, csvNotesRemove });
@@ -1917,6 +1928,7 @@ export async function setEventCsvNotes(eventId: string, csvNotesAdd: string[], c
 }
 
 export async function getSchedulerSettings() {
+  await guardAction(['export', 'events']);
   await dbConnect();
   try {
     return await SchedulerSettings.findOne({}) || await SchedulerSettings.create({});
@@ -1948,6 +1960,7 @@ export async function updateSchedulerSettings(updates: {
   csvNotesAdd?: string[];
   csvNotesRemove?: string[];
 }) {
+  await guardAction(['export', 'events']);
   await dbConnect();
   try {
     return await SchedulerSettings.findOneAndUpdate({}, updates, { new: true, upsert: true });
@@ -1959,6 +1972,7 @@ export async function updateSchedulerSettings(updates: {
 
 // Auto-Delete Settings functions
 export async function getAutoDeleteSettings() {
+  await guardAction(['export', 'events']);
   await dbConnect();
   try {
     const settings = await AutoDeleteSettings.findOne().lean();
@@ -1995,6 +2009,7 @@ export async function updateAutoDeleteSettings(updates: {
     errors: string[];
   };
 }) {
+  await guardAction(['export', 'events']);
   await dbConnect();
   try {
     const result = await AutoDeleteSettings.findOneAndUpdate(
@@ -2011,6 +2026,7 @@ export async function updateAutoDeleteSettings(updates: {
 
 // Auto-Delete Functions
 export async function runAutoDelete() {
+  await guardAction(['export', 'events']);
   try {
     const settings = await getAutoDeleteSettings();
     if (!settings.isEnabled) {
@@ -2074,6 +2090,7 @@ export async function runAutoDelete() {
 }
 
 export async function getAutoDeletePreview(stopBeforeMinutes?: number) {
+  await guardAction(['export', 'events']);
   try {
     const settings = await getAutoDeleteSettings();
     const minutes = stopBeforeMinutes ?? settings.stopBeforeMinutes ?? 120;

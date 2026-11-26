@@ -16,7 +16,14 @@ test('an admin opens everything; a user only the dashboard home and what was tic
   assert.equal(canAccess(u, '/api/accounts/sync'), true);
   assert.equal(canAccess(u, '/dashboard/export-csv'), false);
   assert.equal(canAccess(u, '/api/danger-upload-csv', 'POST'), false, 'the upload route follows the export section');
-  assert.equal(canAccess(u, '/dashboard/ordersX'), true, 'a prefix match needs a path boundary: this is not the orders section');
+  assert.equal(sectionOf('/dashboard/ordersX'), null, 'a prefix match needs a path boundary: this is not the orders section');
+  assert.equal(canAccess(u, '/dashboard/ordersX'), false, 'and a page in no section is admin-only');
+  assert.equal(canAccess(u, '/api/something-new'), false, 'deny by default');
+  assert.equal(canAccess(admin, '/api/something-new'), true);
+  assert.equal(canAccess(u, '/dashboard/account'), true, 'everyone has their own account page');
+  assert.equal(canAccess(user(['coverage']), '/api/coverage', 'GET'), true, 'coverage can be seen');
+  assert.equal(canAccess(user(['coverage']), '/api/coverage', 'POST'), false, 'but not started, stopped or cleaned up');
+  assert.equal(canAccess(user(['events']), '/api/coverage', 'GET'), false);
   assert.equal(canAccess(user([]), '/dashboard/orders'), false);
   assert.equal(canAccess(user([]), '/api/auto-delete', 'GET'), true, 'the dashboard home wakes the auto-stop job');
   assert.equal(canAccess(user([]), '/api/auto-delete', 'POST'), false, 'but only the export section may change it');
@@ -62,4 +69,14 @@ test('Automatiq timestamps are read as UTC whatever zone the machine is in', () 
   assert.equal(apiDate('2026-11-23T20:38:28Z').toISOString(), '2026-11-23T20:38:28.000Z');
   assert.equal(apiDate('2026-11-23T20:38:28+02:00').toISOString(), '2026-11-23T18:38:28.000Z', 'a stated zone is respected');
   assert.equal(apiDate('2026-11-01T00:30:00').getUTCMonth(), 10, 'stays in November on a machine east of UTC');
+});
+
+test('two-step sign-in: optional for a week, then mandatory; an admin can require it sooner', async () => {
+  const { mustUseTwoStep, twoStepDueAt } = await import('../lib/access.ts');
+  const DAY = 86_400_000, now = Date.parse('2026-11-27T12:00:00Z');
+  assert.equal(mustUseTwoStep({ createdAt: new Date(now - 6 * DAY) }, now), false, 'six days old');
+  assert.equal(mustUseTwoStep({ createdAt: new Date(now - 7 * DAY) }, now), true, 'a week old');
+  assert.equal(mustUseTwoStep({ createdAt: new Date(now - DAY), require2fa: true }, now), true, 'required by an admin');
+  assert.equal(mustUseTwoStep({}, now), true, 'no creation date: past its week');
+  assert.equal(twoStepDueAt('2026-11-20T00:00:00Z'), Date.parse('2026-11-27T00:00:00Z'));
 });

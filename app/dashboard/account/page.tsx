@@ -6,7 +6,7 @@ import { SECTIONS } from '@/lib/access';
 import { CodeInput, SetupApp, RecoveryCodes } from '@/components/auth/TwoFactorBits';
 
 interface Me { username: string; role: 'admin' | 'user'; access: string[] }
-interface Status { enabled: boolean; required: boolean; recoveryLeft: number }
+interface Status { enabled: boolean; required: boolean; requiredByAdmin: boolean; dueAt: number; recoveryLeft: number }
 type Mode = 'idle' | 'setup' | 'codes' | 'disable' | 'newCodes';
 
 /** The signed-in person's own account: what they can open, and their two-step sign-in. */
@@ -79,7 +79,11 @@ export default function AccountPage() {
               {status.enabled
                 ? <>On. Signing in needs your password and a code from your authenticator app. {status.recoveryLeft} recovery codes left.</>
                 : 'Off. Turn it on so a stolen password alone cannot open your account.'}
-              {status.required && <span className="block mt-1 text-indigo-700 font-medium">Your admin requires it for your account.</span>}
+              {status.requiredByAdmin
+                ? <span className="block mt-1 text-indigo-700 font-medium">Your admin requires it for your account.</span>
+                : status.required
+                  ? <span className="block mt-1 text-indigo-700 font-medium">It is required for every account after its first week.</span>
+                  : !status.enabled && <span className="block mt-1 text-amber-700 font-medium">Required from {new Date(status.dueAt).toLocaleDateString('en-US', { month: 'long', day: 'numeric' })}: after that you will be asked to set it up when you sign in.</span>}
             </p>
           </div>
           {mode === 'idle' && (
