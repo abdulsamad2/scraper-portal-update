@@ -185,7 +185,7 @@ async function Scorecard({ params }: { params: Params }) {
     { key: 'active', label: 'Active now', n: periodAll.filter((o) => listedAll.has(String(o.pos_event_id ?? ''))).length, cls: 'bg-indigo-500', note: `${evs(periodAll.filter((o) => listedAll.has(String(o.pos_event_id ?? ''))))} · scored below` },
     // Played events are stopped and then auto-deleted, so most of these are no longer in the portal
     { key: 'over', label: 'Event date passed', n: over.length, cls: 'bg-slate-400', note: `${evs(over)} that have already taken place` },
-    { key: 'stopped', label: 'Stopped, event still ahead', n: groups.stoppedEarly.length, cls: 'bg-amber-400', note: evs(groups.stoppedEarly) },
+    { key: 'stopped', label: 'Stopped, event has not taken place yet', n: groups.stoppedEarly.length, cls: 'bg-amber-400', note: evs(groups.stoppedEarly) },
     { key: 'elsewhere', label: 'Upcoming, not in the portal', n: groups.elsewhereUpcoming.length, cls: 'bg-slate-200', note: evs(groups.elsewhereUpcoming) },
   ];
 
@@ -316,8 +316,8 @@ async function Scorecard({ params }: { params: Params }) {
             {!category && (
               <Kpi icon={<CalendarClock className="w-4 h-4" />} tone="text-amber-700 bg-amber-50" label="Selling events we stopped" value={money(stoppedRevenue)}
                 note={stoppedSelling.length
-                  ? `sold this period by ${evs(stoppedSelling)} that are still to come and not listed now`
-                  : 'every event that sold and is still to come is listed'}
+                  ? `sold this period by ${evs(stoppedSelling)} that have not taken place yet and are not listed now`
+                  : 'every event that sold and has not taken place yet is listed'}
                 action={stoppedSelling.length ? 'Review them and switch the good ones back on' : undefined}
                 href="#every-event" />
             )}
@@ -754,7 +754,7 @@ async function Scorecard({ params }: { params: Params }) {
             ['Active now', periodAll.filter((o) => listedAll.has(String(o.pos_event_id ?? '')))],
             // Three plain states. Whether a played event's record is still in the portal makes no difference to the reader.
             ['Event is over', groups.played], ['Event is over', groups.elsewherePlayed],
-            ['Stopped, event still to come', groups.stoppedEarly], ['Stopped, event still to come', groups.elsewhereUpcoming],
+            ['Stopped, has not taken place yet', groups.stoppedEarly], ['Stopped, has not taken place yet', groups.elsewhereUpcoming],
           ];
           const byEvent = new Map<string, { name: string; venue: string; kind: string; at: number | null; sales: number; failed: number; revenue: number; last: number }>();
           // A few orders arrive without an event id. They belong to the event with the same name on the same day,
