@@ -84,7 +84,7 @@ export default function LoginPage() {
   return (
     <div className="min-h-screen grid lg:grid-cols-2 bg-slate-50">
       <aside className="hidden lg:flex flex-col justify-between bg-gradient-to-br from-indigo-700 via-indigo-600 to-violet-600 p-12 text-white">
-        <div className="flex items-center gap-2.5 text-lg font-semibold"><LockKeyhole className="w-6 h-6" aria-hidden />Scraper Portal</div>
+        <div className="flex items-center gap-2.5 text-lg font-semibold"><LockKeyhole className="w-6 h-6" aria-hidden />TMC Portal</div>
         <div>
           <p className="text-3xl font-semibold leading-tight">Listings, orders and results in one place.</p>
           <p className="mt-3 text-indigo-100">Each person sees only the pages their admin gave them.</p>
@@ -94,7 +94,7 @@ export default function LoginPage() {
 
       <main className="flex items-center justify-center p-6">
         <div className={`w-full ${step === 'setup' || step === 'codes' ? 'max-w-lg' : 'max-w-sm'}`}>
-          <div className="lg:hidden flex items-center gap-2 mb-8 text-slate-900 font-semibold"><LockKeyhole className="w-5 h-5 text-indigo-600" aria-hidden />Scraper Portal</div>
+          <div className="lg:hidden flex items-center gap-2 mb-8 text-slate-900 font-semibold"><LockKeyhole className="w-5 h-5 text-indigo-600" aria-hidden />TMC Portal</div>
           {step !== 'password' && step !== 'codes' && (
             <button type="button" onClick={back} className="mb-4 inline-flex items-center gap-1 text-sm text-slate-500 hover:text-slate-900">
               <ArrowLeft className="w-4 h-4" aria-hidden />Back

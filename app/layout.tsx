@@ -16,7 +16,7 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "Scraper Portal",
+  title: "TMC Portal",
   description: "Event scraping and inventory management portal",
   icons: {
     icon: [
