@@ -35,13 +35,8 @@ const STATUS: Record<ScoreStatus, { label: string; badge: string; dot: string; b
   new: { label: 'New · too early to judge', badge: 'bg-sky-50 text-sky-700 ring-sky-600/20', dot: 'bg-sky-500', bar: 'bg-sky-400', link: { age: 'new', view: undefined } },
 };
 const SIZES_PER_PAGE = [25, 50, 100];
-/**
- * Rejected orders as a share of all orders: above this a marketplace is marked over the limit.
- * shortcut: one figure for every marketplace, upgrade to a per-marketplace table when their own thresholds are known.
- */
-const REJECT_LIMIT = 2;
-/** Judged on the figure as shown: a rate printed as 2.0% is not under 2%. */
-const overLimit = (rate: number) => Math.round(rate * 10) / 10 >= REJECT_LIMIT;
+/** A rejection rate above 1% is shown in red (owner's rule, 2026-11-27). Judged on the figure as printed. */
+const tooManyRejected = (rate: number) => Math.round(rate * 10) / 10 > 1;
 /** The page's groups, in order: the jump bar and the group titles share these ids. */
 const JUMPS = [['results', 'Results'], ['earn', 'More to earn'], ['marketplaces', 'Marketplaces'], ['trend', 'Trend'], ['sells', 'What sells'], ['events', 'Events']] as const;
 /** What each sort is for, shown in the sort menu. */
@@ -315,8 +310,7 @@ async function Scorecard({ params }: { params: Params }) {
             note="revenue ÷ orders sold" />
           <Kpi icon={<XCircle className="w-4 h-4" />} tone="text-rose-600 bg-rose-50" label="Orders we could not fill" value={`${total.failRate.toFixed(1)}%`}
             delta={prev && prev.orders ? total.failRate - prev.failRate : null} points lowerIsBetter compare={compareLabel}
-            note={`${num(total.failed)} rejected of ${num(total.orders)}, worth ${money(rejectedValue)}${troubled ? ` · ${num(troubled)} delivery problems` : ''}`}
-            action={overLimit(total.failRate) ? `Over the ${REJECT_LIMIT}% limit: see which marketplace` : `Within the ${REJECT_LIMIT}% limit`} href="#marketplaces" />
+            note={`${num(total.failed)} rejected of ${num(total.orders)}, worth ${money(rejectedValue)}${troubled ? ` · ${num(troubled)} delivery problems` : ''}`} red={tooManyRejected(total.failRate)} href="#marketplaces" />
         </section>
 
         {/* Where more could be earned: each card is one thing to act on, and opens its list */}
@@ -348,7 +342,7 @@ async function Scorecard({ params }: { params: Params }) {
           </div>
         </section>
 
-        <GroupTitle id="marketplaces" title="Marketplaces" hint={`Orders and rejections on each one, and whether our listings are up there. Rejections should stay under ${REJECT_LIMIT}%.`} />
+        <GroupTitle id="marketplaces" title="Marketplaces" hint="Orders and rejections on each one, and whether our listings are up there" />
         {/* Markets side by side: what each one buys */}
         <section aria-label="Markets compared" className="bg-white rounded-2xl ring-1 ring-slate-200 shadow-sm overflow-hidden">
           <div className="px-4 sm:px-5 pt-4 pb-3 flex flex-wrap items-baseline justify-between gap-2">
@@ -365,7 +359,7 @@ async function Scorecard({ params }: { params: Params }) {
                   <th scope="col" title="Revenue divided by the number of orders sold" className="px-4 py-2 text-right whitespace-nowrap">Average order</th>
                   <th scope="col" title="Revenue divided by the number of tickets sold" className="hidden md:table-cell px-4 py-2 text-right whitespace-nowrap">Per ticket</th>
                   <th scope="col" title="Tickets sold divided by the number of orders sold" className="hidden lg:table-cell px-4 py-2 text-right whitespace-nowrap">Tickets per order</th>
-                  <th scope="col" title={`Orders we had to reject: their share of that marketplace's orders, then how many. Marked over the limit at ${REJECT_LIMIT}% or more.`} className="px-4 py-2 text-right whitespace-nowrap">Rejected</th>
+                  <th scope="col" title="Orders we had to reject: their share of that marketplace's orders, then how many. Red when above 1%." className="px-4 py-2 text-right whitespace-nowrap">Rejected</th>
                   <th scope="col" title="How many days before the event its buyers usually order" className="hidden md:table-cell px-4 py-2 text-right whitespace-nowrap">Days ahead</th>
                   <th scope="col" className="px-4 py-2 whitespace-nowrap min-w-[11rem]" title="Where its sales sit among all sales of the same events: left = our cheapest seats, right = our dearest">Seats it takes</th>
                   <th scope="col" title="The kind of event it sells most" className="hidden xl:table-cell px-4 py-2 whitespace-nowrap">Top category</th>
@@ -390,11 +384,8 @@ async function Scorecard({ params }: { params: Params }) {
                       <td className="px-4 py-2.5 text-right tabular-nums whitespace-nowrap">
                         {m.sales + m.failed ? (
                           <>
-                            <span className={overLimit(m.failRate) ? 'text-rose-700 font-semibold' : 'text-slate-900'}>{m.failRate.toFixed(1)}%</span>
+                            <span className={tooManyRejected(m.failRate) ? 'text-rose-700 font-semibold' : 'text-slate-900'}>{m.failRate.toFixed(1)}%</span>
                             <span className="text-xs text-slate-400"> · {num(m.failed)}</span>
-                            <span className={`ml-2 inline-block rounded-full px-1.5 py-0.5 text-[11px] font-medium ${overLimit(m.failRate) ? 'bg-rose-50 text-rose-700' : 'bg-emerald-50 text-emerald-700'}`}>
-                              {overLimit(m.failRate) ? 'over limit' : 'within limit'}
-                            </span>
                           </>
                         ) : '—'}
                       </td>
@@ -578,7 +569,7 @@ async function Scorecard({ params }: { params: Params }) {
                       <td className={`px-4 py-2.5 text-right tabular-nums whitespace-nowrap ${bestKind?.key === c.key ? 'text-emerald-700 font-semibold' : 'text-slate-700'}`}>
                         {c.listings ? cents(c.perListing) : '—'}<span className="text-xs font-normal text-slate-400"> · {num(c.listings)} listings</span>
                       </td>
-                      <td className={`hidden md:table-cell px-4 py-2.5 text-right tabular-nums ${c.failRate >= 10 ? 'text-rose-600 font-medium' : 'text-slate-700'}`}>{c.orders + c.failed ? `${c.failRate.toFixed(1)}%` : '—'}</td>
+                      <td className={`hidden md:table-cell px-4 py-2.5 text-right tabular-nums ${tooManyRejected(c.failRate) ? 'text-rose-700 font-semibold' : 'text-slate-700'}`}>{c.orders + c.failed ? `${c.failRate.toFixed(1)}%` : '—'}</td>
                       <td className="px-4 py-2.5 text-right tabular-nums whitespace-nowrap">
                         {c.dead ? <Link href={href({ category: c.key, view: 'exclude', page: undefined })} className="text-rose-700 font-medium hover:underline">{num(c.dead)}</Link> : <span className="text-slate-300">0</span>}
                         {c.fresh > 0 && <span className="text-xs text-sky-700"> +{num(c.fresh)} new</span>}
@@ -1017,10 +1008,12 @@ function Card({ title, subtitle, icon, className = '', children }: { title: stri
 
 const Empty = ({ children }: { children: React.ReactNode }) => <p className="py-6 text-sm text-slate-500 text-center">{children}</p>;
 
-function Kpi({ icon, tone, label, value, note, action, delta = null, compare, points, lowerIsBetter, href }: {
+function Kpi({ icon, tone, label, value, note, action, red, delta = null, compare, points, lowerIsBetter, href }: {
   icon: React.ReactNode; tone: string; label: string; value: string; note: string;
   /** What to do about this number, when it calls for something. */
   action?: string;
+  /** Print the number in red: it is past what is acceptable. */
+  red?: boolean;
   delta?: number | null; compare?: string | null; points?: boolean; lowerIsBetter?: boolean; href?: string;
 }) {
   const better = delta == null ? null : lowerIsBetter ? delta < 0 : delta > 0;
@@ -1030,7 +1023,7 @@ function Kpi({ icon, tone, label, value, note, action, delta = null, compare, po
         <p className="text-sm text-slate-500">{label}</p>
         <span className={`w-8 h-8 rounded-lg flex items-center justify-center ${tone}`} aria-hidden>{icon}</span>
       </div>
-      <p className="text-2xl sm:text-3xl font-semibold text-slate-900 mt-2 tabular-nums tracking-tight">{value}</p>
+      <p className={`text-2xl sm:text-3xl font-semibold mt-2 tabular-nums tracking-tight ${red ? 'text-rose-700' : 'text-slate-900'}`}>{value}</p>
       <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
         {delta != null && Math.abs(delta) >= 0.05 && (
           <span className={`inline-flex items-center gap-0.5 font-medium px-1.5 py-0.5 rounded-md ${better ? 'bg-emerald-50 text-emerald-700' : 'bg-rose-50 text-rose-700'}`}

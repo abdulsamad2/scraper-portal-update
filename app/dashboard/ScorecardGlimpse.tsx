@@ -49,7 +49,7 @@ export default async function ScorecardGlimpse() {
           <dl className="grid grid-cols-2 lg:grid-cols-4 gap-3">
             <Stat label="Sales" value={num(d.sales)} change={d.salesChange} note="vs same days last month" />
             <Stat label="Average sale" value={d.sales ? money(d.avgSale) : '—'} note={`${d.seatsPerSale.toFixed(1)} seats per sale`} />
-            <Stat label="Fail rate" value={`${d.failRate.toFixed(1)}%`} note={`${num(d.failed)} rejected`} tone={d.failRate >= 5 ? 'text-rose-700' : undefined} />
+            <Stat label="Orders we could not fill" value={`${d.failRate.toFixed(1)}%`} note={`${num(d.failed)} rejected`} tone={Math.round(d.failRate * 10) / 10 > 1 ? 'text-rose-700' : undefined} />
             <Stat label={`No orders · ${d.excludeDays}+ days`} value={num(d.dead)} note={`to exclude · ${pct(d.deadListingsShare)} of listings`} tone="text-rose-700"
               href="/dashboard/scorecard?view=exclude&sort=listedLongest" />
           </dl>
