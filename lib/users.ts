@@ -3,6 +3,7 @@ import { NextResponse } from 'next/server';
 import dbConnect from '@/lib/dbConnect';
 import { User, LoginEvent } from '@/models/userModel';
 import { cookies } from 'next/headers';
+import { clientIp } from '@/lib/rateLimit';
 import { getSession, createSessionToken, getSessionCookieConfig, getExpiredCookieConfig, verifySessionToken, COOKIE_NAME } from '@/lib/auth';
 import { cleanAccess, type Role, type Session } from '@/lib/access';
 import { toDataURL } from 'qrcode';
@@ -85,7 +86,7 @@ export const sessionOf = (u: UserDoc): Session & { sv: number } =>
   ({ username: u.username, role: u.role === 'admin' ? 'admin' : 'user', access: u.role === 'admin' ? [] : cleanAccess(u.access), sv: u.sessionVersion });
 
 export const clientOf = (request: Request) => ({
-  ip: request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || 'unknown',
+  ip: clientIp(request),
   userAgent: (request.headers.get('user-agent') ?? '').slice(0, 300),
 });
 

@@ -45,7 +45,8 @@ export default function LoginPage() {
     e.preventDefault();
     setError(''); setLoading(true);
     try {
-      const { res, data } = await post('/api/auth/login', { username, password });
+      const website = new FormData(e.currentTarget as HTMLFormElement).get('website') ?? '';
+      const { res, data } = await post('/api/auth/login', { username, password, website });
       if (!res.ok) { setError(data.error || 'Invalid username or password'); return; }
       setPassword('');
       if (data.twoFactor === 'verify') { setStep('verify'); return; }
@@ -107,6 +108,8 @@ export default function LoginPage() {
 
           {step === 'password' && (
             <form onSubmit={submitPassword} className="mt-6 space-y-4">
+              {/* Bot trap: hidden from people and screen readers; a filled-in value means an automated sign-in */}
+              <input type="text" name="website" tabIndex={-1} autoComplete="off" aria-hidden className="absolute -left-[9999px] w-px h-px opacity-0" />
               <div>
                 <label htmlFor="username" className="block text-sm font-medium text-slate-700 mb-1.5">Username</label>
                 <input id="username" className={field} value={username} onChange={(e) => setUsername(e.target.value)} autoComplete="username" autoFocus required />

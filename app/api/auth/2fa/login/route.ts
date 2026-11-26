@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import dbConnect from '@/lib/dbConnect';
 import { User } from '@/models/userModel';
 import { readPending, pendingCookieConfig } from '@/lib/auth';
+import { overLimit, clientIp } from '@/lib/rateLimit';
 import { findUser, record, withSession, spendTotp, spendRecoveryCode, enableTotp, countFailure } from '@/lib/users';
 
 export const dynamic = 'force-dynamic';
@@ -19,6 +20,10 @@ export async function POST(request: NextRequest) {
     return res;
   };
   if (!pending) return expired();
+  // On top of the per-account lock: one address guessing codes for many half-signed-in accounts
+  if (overLimit(`code-ip:${clientIp(request)}`, 20, 15 * 60_000)) {
+    return NextResponse.json({ error: 'Too many attempts. Wait 15 minutes and try again.' }, { status: 429 });
+  }
   await dbConnect();
   const user = await findUser(pending.username);
   // Changed since the password was checked (disabled, reset, deleted): start over

@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import dbConnect from '@/lib/dbConnect';
 import { User } from '@/models/userModel';
 import { newRecoveryCodes } from '@/lib/totp';
+import { overLimit } from '@/lib/rateLimit';
 import { mustUseTwoStep, twoStepDueAt } from '@/lib/access';
 import { currentUser, findUser, record, withSession, startTotpSetup, spendTotp, enableTotp } from '@/lib/users';
 
@@ -27,6 +28,10 @@ export async function POST(request: NextRequest) {
   const body = await request.json().catch(() => ({}));
   const code = typeof body.code === 'string' ? body.code.trim() : '';
   const wrong = () => NextResponse.json({ error: 'That code is not right. Check the app and try the newest code.' }, { status: 400 });
+  // Codes typed here are not counted by the sign-in lock, so without this a stolen session could guess its way to turning two-step sign-in off
+  if (overLimit(`self-code:${user.username}`, 10, 15 * 60_000)) {
+    return NextResponse.json({ error: 'Too many attempts. Wait 15 minutes and try again.' }, { status: 429 });
+  }
 
   switch (body.action) {
     case 'start': {

@@ -13,9 +13,24 @@ const N = 2 ** 15, R = 8, P = 1, KEYLEN = 64;
 const derive = (password: string, salt: Buffer, n: number, r: number, p: number, len: number) =>
   new Promise<Buffer>((ok, fail) => scrypt(password.normalize('NFKC'), salt, len, { N: n, r, p, maxmem: 256 * n * r }, (e, key) => (e ? fail(e) : ok(key))));
 
+/**
+ * Each check holds about 32 MB, so a flood of sign-ins could run the server out of memory.
+ * At most 4 run at once and 32 wait; beyond that the caller gets PasswordBusy straight away.
+ */
+export class PasswordBusy extends Error { constructor() { super('Too many sign-ins at once'); } }
+const MAX_ACTIVE = 4, MAX_WAITING = 32;
+let active = 0;
+const waiting: (() => void)[] = [];
+async function inSlot<T>(fn: () => Promise<T>): Promise<T> {
+  if (active < MAX_ACTIVE) active++;
+  else if (waiting.length >= MAX_WAITING) throw new PasswordBusy();
+  else await new Promise<void>((go) => waiting.push(go)); // the finishing check hands its slot over
+  try { return await fn(); } finally { const next = waiting.shift(); if (next) next(); else active--; }
+}
+
 export async function hashPassword(password: string): Promise<string> {
   const salt = randomBytes(16);
-  const key = await derive(password, salt, N, R, P, KEYLEN);
+  const key = await inSlot(() => derive(password, salt, N, R, P, KEYLEN));
   return ['scrypt', N, R, P, salt.toString('base64'), key.toString('base64')].join('$');
 }
 
@@ -25,7 +40,7 @@ export async function verifyPassword(password: string, stored: string | null | u
   const [alg, n, r, p, salt, hash] = (stored ?? '').split('$');
   if (alg !== 'scrypt' || !salt || !hash) return false;
   const want = Buffer.from(hash, 'base64');
-  const got = await derive(password, Buffer.from(salt, 'base64'), Number(n), Number(r), Number(p), want.length).catch(() => null);
+  const got = await inSlot(() => derive(password, Buffer.from(salt, 'base64'), Number(n), Number(r), Number(p), want.length).catch(() => null));
   return !!got && got.length === want.length && timingSafeEqual(got, want);
 }
 

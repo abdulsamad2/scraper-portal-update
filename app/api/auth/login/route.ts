@@ -3,7 +3,8 @@ import { randomBytes } from 'node:crypto';
 import dbConnect from '@/lib/dbConnect';
 import { User } from '@/models/userModel';
 import { validateCredentials } from '@/lib/authCredentials';
-import { hashPassword, verifyPassword } from '@/lib/password';
+import { hashPassword, verifyPassword, PasswordBusy } from '@/lib/password';
+import { overLimit, clearLimit, clientIp } from '@/lib/rateLimit';
 import { findUser, record, withSession, startTotpSetup, MAX_FAILED, LOCK_MINUTES } from '@/lib/users';
 import { createPendingToken, pendingCookieConfig } from '@/lib/auth';
 import { mustUseTwoStep } from '@/lib/access';
@@ -13,60 +14,33 @@ import { mustUseTwoStep } from '@/lib/access';
 let dummyHash: Promise<string> | undefined;
 const getDummyHash = () => (dummyHash ??= hashPassword(randomBytes(24).toString('base64')));
 
-// Simple in-memory rate limiter for login attempts
-const loginAttempts = new Map<string, { count: number; resetAt: number }>();
-const MAX_ATTEMPTS = 5;
-const WINDOW_MS = 15 * 60 * 1000; // 15 minutes
-
-function isRateLimited(ip: string): boolean {
-  const now = Date.now();
-  const entry = loginAttempts.get(ip);
-
-  if (!entry || now > entry.resetAt) {
-    loginAttempts.set(ip, { count: 1, resetAt: now + WINDOW_MS });
-    return false;
-  }
-
-  entry.count++;
-  if (entry.count > MAX_ATTEMPTS) {
-    return true;
-  }
-  return false;
-}
-
-// Periodically clean up expired entries (every 10 minutes)
-setInterval(() => {
-  const now = Date.now();
-  for (const [ip, entry] of loginAttempts) {
-    if (now > entry.resetAt) loginAttempts.delete(ip);
-  }
-}, 10 * 60 * 1000);
+// Attempts per 15 minutes. Per address (an office shares one), and per username, which still holds
+// when an attacker rotates addresses, and covers usernames that do not exist.
+const WINDOW_MS = 15 * 60 * 1000;
+const PER_IP = 10, PER_NAME = 10;
 
 export async function POST(request: Request) {
   try {
-    // Rate limiting by IP
-    const forwarded = request.headers.get('x-forwarded-for');
-    const ip = forwarded?.split(',')[0]?.trim() || 'unknown';
-
-    if (isRateLimited(ip)) {
-      return NextResponse.json(
-        { error: 'Too many login attempts. Please try again later.' },
-        { status: 429 }
-      );
-    }
+    const ip = clientIp(request);
+    const busy = () => NextResponse.json({ error: 'Too many sign-in attempts. Wait 15 minutes and try again.' }, { status: 429 });
+    if (overLimit(`login-ip:${ip}`, PER_IP, WINDOW_MS)) return busy();
 
     const body = await request.json().catch(() => ({}));
-    const username = typeof body.username === 'string' ? body.username.toLowerCase().trim() : '';
+    const username = typeof body.username === 'string' ? body.username.toLowerCase().trim().slice(0, 100) : '';
     const password = typeof body.password === 'string' ? body.password : '';
     if (!username || !password) {
       return NextResponse.json({ error: 'Username and password are required' }, { status: 400 });
     }
+    if (overLimit(`login-name:${username}`, PER_NAME, WINDOW_MS)) return busy();
 
     // One answer for every failure, so the form never says which usernames exist
     const refuse = async (detail: string, type = 'failed') => {
       await record(request, { username, type, ok: false, detail });
       return NextResponse.json({ error: 'Invalid username or password' }, { status: 401 });
     };
+
+    // A field people never see: only a bot fills it. It gets the same answer as a wrong password.
+    if (typeof body.website === 'string' && body.website) return refuse('hidden field filled: automated sign-in', 'bot');
 
     await dbConnect();
     let user = await findUser(username);
@@ -94,7 +68,7 @@ export async function POST(request: Request) {
     }
     if (!user.active) return refuse('account disabled');
 
-    loginAttempts.delete(ip);
+    clearLimit(`login-name:${username}`);
     // Password right. With two-step sign-in on, required by an admin, or the account a week old, a code comes next.
     if (user.totpEnabled || mustUseTwoStep(user)) {
       await User.updateOne({ _id: user._id }, { $set: { failedLogins: 0, lockedUntil: null } });
@@ -107,6 +81,7 @@ export async function POST(request: Request) {
     await record(request, { username, type: 'login', ok: true });
     return withSession(NextResponse.json({ success: true }), user);
   } catch (error) {
+    if (error instanceof PasswordBusy) return NextResponse.json({ error: 'Signing in is busy right now. Try again in a minute.' }, { status: 503 });
     console.error('Login error:', error);
     return NextResponse.json(
       { error: 'Internal server error' },
