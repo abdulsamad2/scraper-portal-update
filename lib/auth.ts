@@ -136,7 +136,8 @@ export async function requireAuth(request: NextRequest): Promise<NextResponse | 
  * saying who got the password right and which step comes next. It opens nothing else.
  */
 const PENDING_COOKIE = 'pending_2fa';
-export type PendingStep = 'verify' | 'setup';
+/** verify/setup: the authenticator code comes next. password: the password was found in a breach and must be changed. */
+export type PendingStep = 'verify' | 'setup' | 'password';
 
 export async function createPendingToken(p: { username: string; sv: number; step: PendingStep }): Promise<string> {
   return new SignJWT({ ...p, pending: true } as JWTPayload)
@@ -150,7 +151,7 @@ export async function readPending(request: NextRequest): Promise<{ username: str
   const token = request.cookies.get(PENDING_COOKIE)?.value;
   const p = token ? await verifySessionToken(token) : null;
   if (!p || p.pending !== true || typeof p.username !== 'string' || typeof p.sv !== 'number') return null;
-  if (p.step !== 'verify' && p.step !== 'setup') return null;
+  if (p.step !== 'verify' && p.step !== 'setup' && p.step !== 'password') return null;
   return { username: p.username, sv: p.sv, step: p.step };
 }
 

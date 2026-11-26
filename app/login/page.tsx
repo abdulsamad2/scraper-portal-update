@@ -4,7 +4,7 @@ import { useState } from 'react';
 import { Eye, EyeOff, Loader2, ShieldCheck, ArrowLeft, LockKeyhole } from 'lucide-react';
 import { CodeInput, SetupApp, RecoveryCodes } from '@/components/auth/TwoFactorBits';
 
-type Step = 'password' | 'verify' | 'setup' | 'codes';
+type Step = 'password' | 'verify' | 'setup' | 'codes' | 'change';
 
 /**
  * Sign-in: password, then, when the account has two-step sign-in, the 6-digit code from the
@@ -20,6 +20,9 @@ export default function LoginPage() {
   const [setup, setSetup] = useState<{ qr: string; secret: string; account: string } | null>(null);
   const [codes, setCodes] = useState<string[]>([]);
   const [saved, setSaved] = useState(false);
+  const [mustChange, setMustChange] = useState(false);
+  const [newPw, setNewPw] = useState('');
+  const [newPw2, setNewPw2] = useState('');
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
 
@@ -49,6 +52,7 @@ export default function LoginPage() {
       const { res, data } = await post('/api/auth/login', { username, password, website });
       if (!res.ok) { setError(data.error || 'Invalid username or password'); return; }
       setPassword('');
+      if (data.mustChangePassword) { setStep('change'); return; }
       if (data.twoFactor === 'verify') { setStep('verify'); return; }
       if (data.twoFactor === 'setup') { setSetup({ qr: data.qr, secret: data.secret, account: data.account }); setStep('setup'); return; }
       await enter();
@@ -65,7 +69,24 @@ export default function LoginPage() {
         setError(data.error || 'That code is not right.');
         return;
       }
-      if (data.recoveryCodes?.length) { setCodes(data.recoveryCodes); setStep('codes'); return; }
+      if (data.recoveryCodes?.length) { setCodes(data.recoveryCodes); setMustChange(!!data.mustChangePassword); setStep('codes'); return; }
+      if (data.mustChangePassword) { setStep('change'); return; }
+      await enter();
+    } catch { setError('Network error. Please try again.'); } finally { setLoading(false); }
+  };
+
+  const submitChange = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (newPw !== newPw2) { setError('The two passwords do not match.'); return; }
+    setError(''); setLoading(true);
+    try {
+      const { res, data } = await post('/api/auth/password', { password: newPw });
+      if (!res.ok) {
+        if (data.restart) { setStep('password'); setNewPw(''); setNewPw2(''); }
+        setError(data.error || 'That did not work.');
+        return;
+      }
+      setNewPw(''); setNewPw2('');
       await enter();
     } catch { setError('Network error. Please try again.'); } finally { setLoading(false); }
   };
@@ -74,12 +95,13 @@ export default function LoginPage() {
   const field = 'w-full h-11 px-3.5 rounded-xl border border-slate-300 bg-white text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-4 focus:ring-indigo-100 focus:border-indigo-500';
   const primary = 'w-full h-11 inline-flex items-center justify-center gap-2 rounded-xl bg-indigo-600 text-white font-semibold hover:bg-indigo-700 disabled:opacity-60 disabled:cursor-not-allowed focus:outline-none focus-visible:ring-4 focus-visible:ring-indigo-200';
 
-  const title = { password: 'Sign in', verify: 'Enter your code', setup: 'Set up two-step sign-in', codes: 'Save your recovery codes' }[step];
+  const title = { password: 'Sign in', verify: 'Enter your code', setup: 'Set up two-step sign-in', codes: 'Save your recovery codes', change: 'Choose a new password' }[step];
   const subtitle = {
     password: 'Use the username and password your admin gave you.',
     verify: recovery ? 'Type one of the recovery codes you saved when you set up the app.' : 'Open your authenticator app and type the 6-digit code it shows for this portal.',
     setup: 'Your admin requires a code from your phone as well as your password. This takes a minute.',
     codes: 'Two-step sign-in is on.',
+    change: 'Your password appears in a public list of leaked passwords, so attackers can guess it. Choose a new one to continue.',
   }[step];
 
   return (
@@ -96,7 +118,7 @@ export default function LoginPage() {
       <main className="flex items-center justify-center p-6">
         <div className={`w-full ${step === 'setup' || step === 'codes' ? 'max-w-lg' : 'max-w-sm'}`}>
           <div className="lg:hidden flex items-center gap-2 mb-8 text-slate-900 font-semibold"><LockKeyhole className="w-5 h-5 text-indigo-600" aria-hidden />TMC Portal</div>
-          {step !== 'password' && step !== 'codes' && (
+          {step !== 'password' && step !== 'codes' && step !== 'change' && (
             <button type="button" onClick={back} className="mb-4 inline-flex items-center gap-1 text-sm text-slate-500 hover:text-slate-900">
               <ArrowLeft className="w-4 h-4" aria-hidden />Back
             </button>
@@ -161,8 +183,24 @@ export default function LoginPage() {
                 <input type="checkbox" checked={saved} onChange={(e) => setSaved(e.target.checked)} className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500" />
                 I have saved my recovery codes
               </label>
-              <button type="button" disabled={!saved} onClick={enter} className={primary}>Continue to the portal</button>
+              <button type="button" disabled={!saved} onClick={mustChange ? () => setStep('change') : enter} className={primary}>{mustChange ? 'Continue' : 'Continue to the portal'}</button>
             </div>
+          )}
+
+          {step === 'change' && (
+            <form onSubmit={submitChange} className="mt-6 space-y-4">
+              <input type="text" name="username" value={username} autoComplete="username" readOnly hidden />
+              <div>
+                <label htmlFor="new-password" className="block text-sm font-medium text-slate-700 mb-1.5">New password</label>
+                <input id="new-password" type="password" className={field} value={newPw} onChange={(e) => setNewPw(e.target.value)} autoComplete="new-password" minLength={10} autoFocus required aria-describedby="new-password-hint" />
+                <p id="new-password-hint" className="mt-1.5 text-xs text-slate-500">At least 10 characters. A few unrelated words work well.</p>
+              </div>
+              <div>
+                <label htmlFor="new-password-2" className="block text-sm font-medium text-slate-700 mb-1.5">Type it again</label>
+                <input id="new-password-2" type="password" className={field} value={newPw2} onChange={(e) => setNewPw2(e.target.value)} autoComplete="new-password" minLength={10} required />
+              </div>
+              <button type="submit" disabled={loading} className={primary}>{loading && <Loader2 className="w-4 h-4 animate-spin" aria-hidden />}Save and sign in</button>
+            </form>
           )}
         </div>
       </main>

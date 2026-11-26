@@ -25,6 +25,8 @@ const userSchema = new mongoose.Schema({
   recoveryCodes: { type: [String], default: [] },
   // Set by an admin: this user must use two-step sign-in, and is walked through setting it up
   require2fa: { type: Boolean, default: false },
+  // Found in a data breach at sign-in: they must choose a new password before getting in
+  passwordLeaked: { type: Boolean, default: false },
 }, { timestamps: true });
 
 // Its own collection: the database already has a `users` collection from an older system

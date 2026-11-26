@@ -15,7 +15,7 @@ export interface UserDoc {
   _id: unknown; username: string; passwordHash: string; role: Role; access: string[]; active: boolean; sessionVersion: number;
   failedLogins: number; lockedUntil: Date | null; lastLoginAt: Date | null; createdBy: string | null; createdAt: Date;
   totpEnabled?: boolean; totpSecret?: string | null; totpPending?: string | null; totpLastStep?: number | null;
-  recoveryCodes?: string[]; require2fa?: boolean; updatedAt?: Date;
+  recoveryCodes?: string[]; require2fa?: boolean; updatedAt?: Date; passwordLeaked?: boolean;
 }
 
 /** What an authenticator app shows as the account's issuer. */

@@ -3,7 +3,7 @@ import { randomBytes } from 'node:crypto';
 import dbConnect from '@/lib/dbConnect';
 import { User } from '@/models/userModel';
 import { validateCredentials } from '@/lib/authCredentials';
-import { hashPassword, verifyPassword, PasswordBusy } from '@/lib/password';
+import { hashPassword, verifyPassword, PasswordBusy, timesLeaked } from '@/lib/password';
 import { overLimit, clearLimit, clientIp } from '@/lib/rateLimit';
 import { findUser, record, withSession, startTotpSetup, MAX_FAILED, LOCK_MINUTES } from '@/lib/users';
 import { createPendingToken, pendingCookieConfig } from '@/lib/auth';
@@ -69,12 +69,24 @@ export async function POST(request: Request) {
     if (!user.active) return refuse('account disabled');
 
     clearLimit(`login-name:${username}`);
+    // A password already in breach lists must be changed. Remembered on the account, so it holds even when the list cannot be reached next time.
+    if (!user.passwordLeaked && (await timesLeaked(password))) {
+      await User.updateOne({ _id: user._id }, { $set: { passwordLeaked: true } });
+      user.passwordLeaked = true;
+      await record(request, { username, type: 'password-leaked', ok: false, detail: 'password found in data breaches; must change it' });
+    }
     // Password right. With two-step sign-in on, required by an admin, or the account a week old, a code comes next.
     if (user.totpEnabled || mustUseTwoStep(user)) {
       await User.updateOne({ _id: user._id }, { $set: { failedLogins: 0, lockedUntil: null } });
       const step = user.totpEnabled ? 'verify' : 'setup';
       const res = NextResponse.json(step === 'verify' ? { twoFactor: 'verify' } : { twoFactor: 'setup', ...(await startTotpSetup(user)) });
       res.cookies.set(pendingCookieConfig(await createPendingToken({ username: user.username, sv: user.sessionVersion, step })));
+      return res;
+    }
+    if (user.passwordLeaked) {
+      await User.updateOne({ _id: user._id }, { $set: { failedLogins: 0, lockedUntil: null } });
+      const res = NextResponse.json({ mustChangePassword: true });
+      res.cookies.set(pendingCookieConfig(await createPendingToken({ username: user.username, sv: user.sessionVersion, step: 'password' })));
       return res;
     }
     await User.updateOne({ _id: user._id }, { $set: { failedLogins: 0, lockedUntil: null, lastLoginAt: new Date() } });

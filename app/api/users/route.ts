@@ -68,7 +68,7 @@ export async function PATCH(request: NextRequest) {
     const problem = await newPasswordProblem(body.password, target.username);
     if (problem) return bad(problem);
     set.passwordHash = await hashPassword(body.password);
-    set.failedLogins = 0; set.lockedUntil = null;
+    set.failedLogins = 0; set.lockedUntil = null; set.passwordLeaked = false;
     notes.push('password reset');
   }
   if (notes.length === 0) return NextResponse.json({ success: true });
