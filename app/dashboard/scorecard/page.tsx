@@ -180,14 +180,6 @@ async function Scorecard({ params }: { params: Params }) {
     else (passed(o) ? groups.elsewherePlayed : groups.elsewhereUpcoming).push(o);
   }
   const evs = (os: typeof periodAll) => `${num(new Set(os.map((o) => o.pos_event_id)).size)} events`;
-  const over = [...groups.played, ...groups.elsewherePlayed];
-  const split = [
-    { key: 'active', label: 'Active now', n: periodAll.filter((o) => listedAll.has(String(o.pos_event_id ?? ''))).length, cls: 'bg-indigo-500', note: `${evs(periodAll.filter((o) => listedAll.has(String(o.pos_event_id ?? ''))))} · scored below` },
-    // Played events are stopped and then auto-deleted, so most of these are no longer in the portal
-    { key: 'over', label: 'Event date passed', n: over.length, cls: 'bg-slate-400', note: `${evs(over)} that have already taken place` },
-    { key: 'stopped', label: 'Stopped, event has not taken place yet', n: groups.stoppedEarly.length, cls: 'bg-amber-400', note: evs(groups.stoppedEarly) },
-    { key: 'elsewhere', label: 'Upcoming, not in the portal', n: groups.elsewhereUpcoming.length, cls: 'bg-slate-200', note: evs(groups.elsewhereUpcoming) },
-  ];
 
 
   const compareLabel = period.key === 'all' ? null : period.key === thisMonth ? 'vs same days last month' : 'vs previous period';
@@ -256,7 +248,7 @@ async function Scorecard({ params }: { params: Params }) {
                 <FilterMenu label="Market" icon={<Store className="w-3.5 h-3.5" />} selected={market} tone="indigo" capitalize
                   options={[
                     { key: '', label: 'All markets', href: href({ market: undefined, page: undefined }), count: markets.reduce((n, m) => n + m.orders, 0), hint: 'sales' },
-                    ...markets.map((m) => ({ key: m.key, label: m.key, href: href({ market: m.key, page: undefined }), count: m.orders, share: m.orderShare, hint: `${pct(m.orderShare)} of sales` })),
+                    ...markets.map((m) => ({ key: m.key, label: marketName(m.key), href: href({ market: m.key, page: undefined }), count: m.orders, share: m.orderShare, hint: `${pct(m.orderShare)} of sales` })),
                   ]} />
                 <FilterMenu label="Category" icon={<LayoutGrid className="w-3.5 h-3.5" />} selected={category} tone="violet"
                   options={[
@@ -293,6 +285,8 @@ async function Scorecard({ params }: { params: Params }) {
           )}
         </div>
 
+
+        <GroupTitle title="Results" hint="What the period brought in" />
         {/* What the period brought in */}
         <section aria-label="Results" className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
           <Kpi icon={<DollarSign className="w-4 h-4" />} tone="text-emerald-600 bg-emerald-50" label="Revenue" value={money(revenue)}
@@ -310,8 +304,8 @@ async function Scorecard({ params }: { params: Params }) {
         </section>
 
         {/* Where more could be earned: each card is one thing to act on, and opens its list */}
+        <GroupTitle title="Where there is more to earn" hint="Four things to act on. Each card opens its list." />
         <section aria-label="Where there is more to earn">
-          <h2 className="text-xs font-semibold uppercase tracking-wide text-slate-500 mb-2">Where there is more to earn</h2>
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
             {!category && (
               <Kpi icon={<CalendarClock className="w-4 h-4" />} tone="text-amber-700 bg-amber-50" label="Selling events we stopped" value={money(stoppedRevenue)}
@@ -338,32 +332,13 @@ async function Scorecard({ params }: { params: Params }) {
           </div>
         </section>
 
-        <div className="grid xl:grid-cols-2 gap-4 items-stretch">
-        {/* Every order, reconciled */}
-        <section aria-label="All orders" className="bg-white rounded-2xl ring-1 ring-slate-200 shadow-sm p-4 sm:p-5 h-full">
-          <div className="flex flex-wrap items-baseline justify-between gap-2">
-            <h2 className="text-sm font-semibold text-slate-900">
-              What became of the events behind {num(periodAll.length)} orders <span className="font-normal text-slate-500">· {period.label}{market && ` · ${marketName(market)}`}</span>
-            </h2>
-          </div>
-          <div className="flex h-2.5 rounded-full overflow-hidden bg-slate-100 gap-0.5 mt-3" role="img" aria-label={split.map((x) => `${x.label} ${x.n}`).join(', ')}>
-            {split.filter((x) => x.n).map((x) => <span key={x.key} className={x.cls} style={{ width: `${(x.n / Math.max(1, periodAll.length)) * 100}%` }} />)}
-          </div>
-          <dl className="grid grid-cols-2 lg:grid-cols-4 xl:grid-cols-2 2xl:grid-cols-4 gap-3 mt-3">
-            {split.map((x) => (
-              <div key={x.key}>
-                <dt className="text-xs text-slate-500 flex items-center gap-1.5"><span className={`w-2 h-2 rounded-full ${x.cls}`} aria-hidden />{x.label}</dt>
-                <dd className="mt-0.5 flex items-baseline gap-1.5">
-                  <span className="text-lg font-semibold text-slate-900 tabular-nums">{num(x.n)}</span>
-                  <span className="text-xs text-slate-400 tabular-nums">{pct((x.n / Math.max(1, periodAll.length)) * 100)} · {x.note}</span>
-                </dd>
-              </div>
-            ))}
-          </dl>
-        </section>
-
+        <GroupTitle title="Trend" hint="Month by month, and how the events we list today are doing" />
+        <div className="grid lg:grid-cols-5 2xl:grid-cols-3 gap-4">
+          <Card className="lg:col-span-3 2xl:col-span-2" title="Orders by month" icon={<TrendingUp className="w-4 h-4" />} subtitle="Every order placed in each month. Click a month to see only that month.">
+            <MonthChart months={[...months].reverse()} picked={period.key} now={now} href={(k) => href({ period: k === thisMonth ? undefined : k, page: undefined })} />
+          </Card>
         {/* Portfolio health */}
-        <Card className="h-full" title="How are our active events doing?" icon={<Activity className="w-4 h-4" />} subtitle="Each event we list today falls in one group: selling now, sold before, no sale yet, not selling for 14+ days, or too new to judge.">
+        <Card className="lg:col-span-2 2xl:col-span-1" title="How are our active events doing?" icon={<Activity className="w-4 h-4" />} subtitle="Each event we list today falls in one group: selling now, sold earlier but quiet now, no order yet, not selling for 14+ days, or too new to judge.">
           <div className="flex h-3 rounded-full overflow-hidden bg-slate-100 gap-0.5" role="img"
             aria-label={health.map((h) => `${STATUS[h.key].label} ${h.n}`).join(', ')}>
             {health.filter((h) => h.n).map((h) => (
@@ -403,34 +378,7 @@ async function Scorecard({ params }: { params: Params }) {
         </Card>
         </div>
 
-        {/* Trend + marketplaces */}
-        <div className="grid lg:grid-cols-5 2xl:grid-cols-3 gap-4">
-          <Card className="lg:col-span-3 2xl:col-span-2" title="Orders by month" icon={<TrendingUp className="w-4 h-4" />} subtitle="Every order placed in each month. Click a month to see only that month.">
-            <MonthChart months={[...months].reverse()} picked={period.key} now={now} href={(k) => href({ period: k === thisMonth ? undefined : k, page: undefined })} />
-          </Card>
-          <Card className="lg:col-span-2 2xl:col-span-1" title="Which marketplaces the orders come from" icon={<Store className="w-4 h-4" />} subtitle={`${period.label} · click a marketplace to see only its orders`}>
-            {!markets.some((m) => m.orders || m.failed) ? <Empty>No sales in this period.</Empty> : (
-              <ul className="space-y-2">
-                {markets.filter((m) => m.orders || m.failed).map((m) => (
-                  <li key={m.key}>
-                    <Link href={href({ market: market === m.key ? undefined : m.key, page: undefined })} aria-current={market === m.key ? 'page' : undefined}
-                      className={`block rounded-lg -mx-2 px-2 py-1 transition ${market === m.key ? 'bg-indigo-50 ring-1 ring-indigo-200' : market ? 'opacity-50 hover:opacity-100 hover:bg-slate-50' : 'hover:bg-slate-50'}`}>
-                    <div className="flex items-baseline justify-between gap-2 text-sm">
-                      <span className="font-medium text-slate-800 truncate">{marketName(m.key)}</span>
-                      <span className="tabular-nums text-slate-900 shrink-0">{num(m.orders)} <span className="text-xs text-slate-400">· {pct(m.orderShare)}</span></span>
-                    </div>
-                    <div className="mt-1.5 h-1.5 rounded-full bg-slate-100 overflow-hidden" aria-hidden>
-                      <div className="h-full rounded-full bg-gradient-to-r from-indigo-500 to-violet-500" style={{ width: `${Math.max(2, m.orderShare)}%` }} />
-                    </div>
-                    {m.failed > 0 && <p className="text-[11px] text-rose-600 mt-1">{num(m.failed)} rejected</p>}
-                    </Link>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </Card>
-        </div>
-
+        <GroupTitle title="Marketplaces" hint="Where orders come from, and whether our listings are up on each one" />
         {/* Markets side by side: what each one buys */}
         <section aria-label="Markets compared" className="bg-white rounded-2xl ring-1 ring-slate-200 shadow-sm overflow-hidden">
           <div className="px-4 sm:px-5 pt-4 pb-3 flex flex-wrap items-baseline justify-between gap-2">
@@ -492,6 +440,172 @@ async function Scorecard({ params }: { params: Params }) {
               </tbody>
             </table>
           </div>
+        </section>
+
+        {/* Where our listings are actually live */}
+        <section id="listed" aria-label="Where it is listed" className="bg-white rounded-2xl ring-1 ring-slate-200 shadow-sm overflow-hidden">
+          <div className="px-4 sm:px-5 pt-4 pb-3 flex flex-wrap items-baseline justify-between gap-2">
+            <h2 className="text-sm font-semibold text-slate-900">Are our listings on sale on every marketplace?</h2>
+            <p className="text-xs text-slate-500">
+              {data.listingStatus
+                ? (() => {
+                    // The rows count listings on events still active today; say that number, not the snapshot's whole total
+                    const counted = Math.max(0, ...listed9.map((m) => m.total));
+                    const left = data.listingStatus.listings - counted;
+                    const ageH = (Date.now() - new Date(data.listingStatus.at).getTime()) / 3_600_000;
+                    return (
+                      <>
+                        Of {num(counted)} listings on {category ? `${category} events` : 'events active today'}, how many are live on each market
+                        {!category && left > 0 && <> ({num(left)} more were on events since stopped)</>}
+                        {' · '}read {ageH < 1 ? 'under an hour ago' : ageH < 36 ? `${Math.round(ageH)} hour${Math.round(ageH) === 1 ? '' : 's'} ago` : day(new Date(data.listingStatus.at).toISOString())}
+                        {ageH > 36 && <span className="ml-1.5 font-medium text-amber-700">· {Math.floor(ageH / 24)} days old: the read has not succeeded since</span>}
+                      </>
+                    );
+                  })()
+                : 'Automatiq is read every few hours; the first reading appears about 20 minutes after deploying.'}
+            </p>
+          </div>
+          {listed9.length > 0 && (
+            <div className="overflow-x-auto">
+              <table className="min-w-full text-sm">
+                <caption className="sr-only">Per marketplace: listings live, excluded and not synced, and how many of the not synced carry an error</caption>
+                <thead>
+                  <tr className="text-left text-[11px] uppercase tracking-wide font-medium text-slate-500 bg-slate-50/70">
+                    <th scope="col" title="The marketplace" className="px-4 py-2">Market</th>
+                    <th scope="col" title="Listings on sale there right now" className="px-4 py-2 w-1/3">Live</th>
+                    <th scope="col" title="Kept off on purpose, by a note such as -gotick or a marketplace setting" className="px-4 py-2 text-right">Excluded</th>
+                    <th scope="col" title="Automatiq holds these but has not put them up there" className="px-4 py-2 text-right whitespace-nowrap">Not synced</th>
+                    <th scope="col" className="px-4 py-2 text-right whitespace-nowrap" title="Part of Not synced, not in addition to it">of which failing</th>
+                    <th scope="col" title="The reason Automatiq gives most often when a listing fails" className="hidden md:table-cell px-4 py-2">Commonest error</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {listed9.map((m) => (
+                    <tr key={m.key} className={market === m.key ? 'bg-violet-50/60' : 'hover:bg-slate-50/70'}>
+                      <th scope="row" className="px-4 py-2.5 text-left font-medium text-slate-800 whitespace-nowrap">{marketName(m.key)}</th>
+                      <td className="px-4 py-2.5">
+                        <div className="flex items-center gap-2">
+                          <div className="h-2 flex-1 rounded-full bg-slate-100 overflow-hidden" role="img" aria-label={`${pct(m.liveShare)} live`}>
+                            <div className={`h-full rounded-full ${m.liveShare >= 90 ? 'bg-emerald-500' : m.liveShare >= 60 ? 'bg-amber-400' : 'bg-rose-500'}`} style={{ width: `${m.liveShare}%` }} />
+                          </div>
+                          <span className="w-24 text-xs tabular-nums text-slate-700 whitespace-nowrap">{pct(m.liveShare)} · {num(m.live)}</span>
+                        </div>
+                      </td>
+                      <td className="px-4 py-2.5 text-right tabular-nums text-slate-700">{num(m.excluded)}</td>
+                      <td className={`px-4 py-2.5 text-right tabular-nums ${m.notSynced > m.total * 0.1 ? 'text-rose-700 font-medium' : 'text-slate-700'}`}>{num(m.notSynced)}</td>
+                      <td className="px-4 py-2.5 text-right tabular-nums text-slate-700">{num(m.errors)}</td>
+                      <td className="hidden md:table-cell px-4 py-2.5 text-xs text-slate-500 max-w-xs truncate" title={m.topError ?? undefined}>{m.topError ?? '—'}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+          <p className="px-4 sm:px-5 py-3 text-xs text-slate-500 border-t border-slate-100">A listing that is not live on a market cannot sell there. Excluded: kept off on purpose (a note such as -gotick, or a market setting). Not synced: Automatiq has not put it up.</p>
+        </section>
+
+        <GroupTitle title="What sells" hint="By kind of event, by how close to the event, and by size of order" />
+        {/* By category */}
+        <section id="kinds" aria-label="By category" className="bg-white rounded-2xl ring-1 ring-slate-200 shadow-sm overflow-hidden">
+          <div className="px-4 sm:px-5 pt-4 pb-3 flex flex-wrap items-baseline justify-between gap-2">
+            <h2 className="text-sm font-semibold text-slate-900 flex items-center gap-1.5"><LayoutGrid className="w-4 h-4 text-slate-400" aria-hidden />Which kinds of events sell</h2>
+            <p className="text-xs text-slate-500">What each kind brings in, and what one listing of it earns · {period.label}{market && ` · ${marketName(market)}`}. Click one to focus the page.</p>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="min-w-full text-sm">
+              <caption className="sr-only">Orders and earnings by kind of event</caption>
+              <thead>
+                <tr className="text-left text-[11px] uppercase tracking-wide font-medium text-slate-500 bg-slate-50/70">
+                  <th scope="col" title="The kind of event" className="px-4 py-2">Category</th>
+                  <th scope="col" title="Orders sold for this kind of event, divided by all orders sold in the period" className="hidden sm:table-cell px-4 py-2 w-1/4">Share of orders</th>
+                  <th scope="col" title="Orders sold" className="px-4 py-2 text-right">Orders sold</th>
+                  <th scope="col" title="Active events of this kind with at least one order" className="px-4 py-2 text-right whitespace-nowrap">Events with an order</th>
+                  <th scope="col" title="Revenue divided by the number of orders sold" className="hidden md:table-cell px-4 py-2 text-right whitespace-nowrap">Average order</th>
+                  <th scope="col" title="Revenue in the period divided by the listings we carry for this kind. Higher means each listing earns more: add more of these." className="px-4 py-2 text-right whitespace-nowrap">Earned per listing</th>
+                  <th scope="col" title="Share of this kind's orders that we had to reject" className="hidden md:table-cell px-4 py-2 text-right whitespace-nowrap">Rejected</th>
+                  <th scope="col" title="Events listed 14 days or more without a single order" className="px-4 py-2 text-right whitespace-nowrap">Not selling 14+ days</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {categories.map((c) => {
+                  const on = category === c.key;
+                  return (
+                    <tr key={c.key} className={on ? 'bg-violet-50/60' : 'hover:bg-slate-50/70'}>
+                      <th scope="row" className="px-4 py-2.5 text-left font-medium whitespace-nowrap">
+                        <Link href={href({ category: on ? undefined : c.key, page: undefined })} aria-current={on ? 'page' : undefined}
+                          className={on ? 'text-violet-700' : 'text-slate-800 hover:text-violet-700'}>{c.key}</Link>
+                        <span className="ml-1.5 text-xs font-normal text-slate-400">{num(c.events)} events</span>
+                      </th>
+                      <td className="hidden sm:table-cell px-4 py-2.5">
+                        <div className="flex items-center gap-2">
+                          <div className="flex-1 h-1.5 rounded-full bg-slate-100 overflow-hidden" aria-hidden>
+                            <div className="h-full rounded-full bg-gradient-to-r from-violet-500 to-indigo-500" style={{ width: `${Math.max(c.share ? 2 : 0, c.share)}%` }} />
+                          </div>
+                          <span className="w-10 text-right text-xs tabular-nums text-slate-700">{pct(c.share)}</span>
+                        </div>
+                      </td>
+                      <td className="px-4 py-2.5 text-right tabular-nums font-semibold text-slate-900">{c.orders ? num(c.orders) : <span className="text-slate-300 font-normal">0</span>}</td>
+                      <td className="px-4 py-2.5 text-right tabular-nums whitespace-nowrap">
+                        <span className="text-slate-900">{num(c.sold)}</span><span className="text-xs text-slate-400"> · {pct(c.hitRate)}</span>
+                      </td>
+                      <td className="hidden md:table-cell px-4 py-2.5 text-right tabular-nums text-slate-700">{c.orders ? money(c.avgSale) : '—'}</td>
+                      <td className={`px-4 py-2.5 text-right tabular-nums whitespace-nowrap ${bestKind?.key === c.key ? 'text-emerald-700 font-semibold' : 'text-slate-700'}`}>
+                        {c.listings ? cents(c.perListing) : '—'}<span className="text-xs font-normal text-slate-400"> · {num(c.listings)} listings</span>
+                      </td>
+                      <td className={`hidden md:table-cell px-4 py-2.5 text-right tabular-nums ${c.failRate >= 10 ? 'text-rose-600 font-medium' : 'text-slate-700'}`}>{c.orders + c.failed ? `${c.failRate.toFixed(1)}%` : '—'}</td>
+                      <td className="px-4 py-2.5 text-right tabular-nums whitespace-nowrap">
+                        {c.dead ? <Link href={href({ category: c.key, view: 'exclude', page: undefined })} className="text-rose-700 font-medium hover:underline">{num(c.dead)}</Link> : <span className="text-slate-300">0</span>}
+                        {c.fresh > 0 && <span className="text-xs text-sky-700"> +{num(c.fresh)} new</span>}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        {/* When sales happen, against where the inventory sits */}
+        <section aria-label="When sales happen" className="bg-white rounded-2xl ring-1 ring-slate-200 shadow-sm overflow-hidden">
+          <div className="px-4 sm:px-5 pt-4 pb-3 flex flex-wrap items-baseline justify-between gap-2">
+            <h2 className="text-sm font-semibold text-slate-900">How close to the event do tickets sell?</h2>
+            <p className="text-xs text-slate-500">How long before the event buyers buy, next to where our listings sit today · {period.label}{market && ` · ${marketName(market)}`}{category && ` · ${category}`}</p>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="min-w-full text-sm">
+              <caption className="sr-only">Sales by days before the event, against the share of listings on events that far away</caption>
+              <thead>
+                <tr className="text-left text-[11px] uppercase tracking-wide font-medium text-slate-500 bg-slate-50/70">
+                  <th scope="col" title="How many days before the event the order was placed" className="px-4 py-2">Time to event</th>
+                  <th scope="col" title="Green: share of orders placed this far ahead. Grey: share of our listings sitting this far ahead." className="px-4 py-2 w-1/3">Share of orders vs share of listings</th>
+                  <th scope="col" title="Orders placed this far ahead" className="px-4 py-2 text-right">Orders sold</th>
+                  <th scope="col" title="Revenue from orders placed this far ahead, divided by all revenue in the period" className="hidden sm:table-cell px-4 py-2 text-right whitespace-nowrap">Share of money</th>
+                  <th scope="col" title="Revenue divided by the number of orders sold" className="hidden md:table-cell px-4 py-2 text-right whitespace-nowrap">Average order</th>
+                  <th scope="col" title="Active events that are this far from their date today" className="px-4 py-2 text-right whitespace-nowrap">Events now</th>
+                  <th scope="col" className="px-4 py-2 text-right whitespace-nowrap" title="How often these listings sell compared with our average listing. 2× means twice as often; 0.5× means half as often. It is the share of orders divided by the share of listings.">Sells fast or slow?</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {lead.map((b) => (
+                  <tr key={b.key} className="hover:bg-slate-50/70">
+                    <th scope="row" className="px-4 py-2.5 text-left font-medium text-slate-800 whitespace-nowrap">{b.label}</th>
+                    <td className="px-4 py-2.5">
+                      <div className="space-y-1" role="img" aria-label={`${pct(b.saleShare)} of sales, ${pct(b.listingShare)} of listings`}>
+                        <div className="flex items-center gap-2"><div className="h-2 rounded-full bg-emerald-500" style={{ width: `${(b.saleShare / leadMax) * 100}%`, minWidth: b.saleShare ? 2 : 0 }} /><span className="text-xs tabular-nums text-slate-700">{pct(b.saleShare)} sales</span></div>
+                        <div className="flex items-center gap-2"><div className="h-2 rounded-full bg-slate-300" style={{ width: `${(b.listingShare / leadMax) * 100}%`, minWidth: b.listingShare ? 2 : 0 }} /><span className="text-xs tabular-nums text-slate-500">{pct(b.listingShare)} listings</span></div>
+                      </div>
+                    </td>
+                    <td className="px-4 py-2.5 text-right tabular-nums text-slate-800">{num(b.sales)}</td>
+                    <td className="hidden sm:table-cell px-4 py-2.5 text-right tabular-nums text-slate-700">{pct(b.revenueShare)}</td>
+                    <td className="hidden md:table-cell px-4 py-2.5 text-right tabular-nums text-slate-700">{b.sales ? money(b.avgSale) : '—'}</td>
+                    <td className="px-4 py-2.5 text-right tabular-nums text-slate-700">{num(b.events)}</td>
+                    <td className={`px-4 py-2.5 text-right tabular-nums font-medium ${b.pull == null ? 'text-slate-400' : b.pull >= 1 ? 'text-emerald-700' : b.pull < 0.5 ? 'text-rose-700' : 'text-slate-700'}`}>{b.pull == null ? '—' : `${b.pull >= 1.2 ? 'Fast' : b.pull < 0.8 ? 'Slow' : 'Average'} · ${b.pull.toFixed(1)}×`}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <p className="px-4 sm:px-5 py-3 text-xs text-slate-500 border-t border-slate-100">Pull under 0.5× (red): inventory that mostly waits. Pick a market above to see its own buying window.</p>
         </section>
 
         {/* What sells: seats per sale and ticket type */}
@@ -558,171 +672,7 @@ async function Scorecard({ params }: { params: Params }) {
           </Card>
         </div>
 
-        {/* Where our listings are actually live */}
-        <section id="listed" aria-label="Where it is listed" className="bg-white rounded-2xl ring-1 ring-slate-200 shadow-sm overflow-hidden">
-          <div className="px-4 sm:px-5 pt-4 pb-3 flex flex-wrap items-baseline justify-between gap-2">
-            <h2 className="text-sm font-semibold text-slate-900">Are our listings on sale on every marketplace?</h2>
-            <p className="text-xs text-slate-500">
-              {data.listingStatus
-                ? (() => {
-                    // The rows count listings on events still active today; say that number, not the snapshot's whole total
-                    const counted = Math.max(0, ...listed9.map((m) => m.total));
-                    const left = data.listingStatus.listings - counted;
-                    const ageH = (Date.now() - new Date(data.listingStatus.at).getTime()) / 3_600_000;
-                    return (
-                      <>
-                        Of {num(counted)} listings on {category ? `${category} events` : 'events active today'}, how many are live on each market
-                        {!category && left > 0 && <> ({num(left)} more were on events since stopped)</>}
-                        {' · '}read {ageH < 1 ? 'under an hour ago' : ageH < 36 ? `${Math.round(ageH)} hour${Math.round(ageH) === 1 ? '' : 's'} ago` : day(new Date(data.listingStatus.at).toISOString())}
-                        {ageH > 36 && <span className="ml-1.5 font-medium text-amber-700">· {Math.floor(ageH / 24)} days old: the read has not succeeded since</span>}
-                      </>
-                    );
-                  })()
-                : 'Automatiq is read every few hours; the first reading appears about 20 minutes after deploying.'}
-            </p>
-          </div>
-          {listed9.length > 0 && (
-            <div className="overflow-x-auto">
-              <table className="min-w-full text-sm">
-                <caption className="sr-only">Per marketplace: listings live, excluded and not synced, and how many of the not synced carry an error</caption>
-                <thead>
-                  <tr className="text-left text-[11px] uppercase tracking-wide font-medium text-slate-500 bg-slate-50/70">
-                    <th scope="col" title="The marketplace" className="px-4 py-2">Market</th>
-                    <th scope="col" title="Listings on sale there right now" className="px-4 py-2 w-1/3">Live</th>
-                    <th scope="col" title="Kept off on purpose, by a note such as -gotick or a marketplace setting" className="px-4 py-2 text-right">Excluded</th>
-                    <th scope="col" title="Automatiq holds these but has not put them up there" className="px-4 py-2 text-right whitespace-nowrap">Not synced</th>
-                    <th scope="col" className="px-4 py-2 text-right whitespace-nowrap" title="Part of Not synced, not in addition to it">of which failing</th>
-                    <th scope="col" title="The reason Automatiq gives most often when a listing fails" className="hidden md:table-cell px-4 py-2">Commonest error</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {listed9.map((m) => (
-                    <tr key={m.key} className={market === m.key ? 'bg-violet-50/60' : 'hover:bg-slate-50/70'}>
-                      <th scope="row" className="px-4 py-2.5 text-left font-medium text-slate-800 whitespace-nowrap">{marketName(m.key)}</th>
-                      <td className="px-4 py-2.5">
-                        <div className="flex items-center gap-2">
-                          <div className="h-2 flex-1 rounded-full bg-slate-100 overflow-hidden" role="img" aria-label={`${pct(m.liveShare)} live`}>
-                            <div className={`h-full rounded-full ${m.liveShare >= 90 ? 'bg-emerald-500' : m.liveShare >= 60 ? 'bg-amber-400' : 'bg-rose-500'}`} style={{ width: `${m.liveShare}%` }} />
-                          </div>
-                          <span className="w-24 text-xs tabular-nums text-slate-700 whitespace-nowrap">{pct(m.liveShare)} · {num(m.live)}</span>
-                        </div>
-                      </td>
-                      <td className="px-4 py-2.5 text-right tabular-nums text-slate-700">{num(m.excluded)}</td>
-                      <td className={`px-4 py-2.5 text-right tabular-nums ${m.notSynced > m.total * 0.1 ? 'text-rose-700 font-medium' : 'text-slate-700'}`}>{num(m.notSynced)}</td>
-                      <td className="px-4 py-2.5 text-right tabular-nums text-slate-700">{num(m.errors)}</td>
-                      <td className="hidden md:table-cell px-4 py-2.5 text-xs text-slate-500 max-w-xs truncate" title={m.topError ?? undefined}>{m.topError ?? '—'}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-          <p className="px-4 sm:px-5 py-3 text-xs text-slate-500 border-t border-slate-100">A listing that is not live on a market cannot sell there. Excluded: kept off on purpose (a note such as -gotick, or a market setting). Not synced: Automatiq has not put it up.</p>
-        </section>
-
-        {/* When sales happen, against where the inventory sits */}
-        <section aria-label="When sales happen" className="bg-white rounded-2xl ring-1 ring-slate-200 shadow-sm overflow-hidden">
-          <div className="px-4 sm:px-5 pt-4 pb-3 flex flex-wrap items-baseline justify-between gap-2">
-            <h2 className="text-sm font-semibold text-slate-900">How close to the event do tickets sell?</h2>
-            <p className="text-xs text-slate-500">How long before the event buyers buy, next to where our listings sit today · {period.label}{market && ` · ${marketName(market)}`}{category && ` · ${category}`}</p>
-          </div>
-          <div className="overflow-x-auto">
-            <table className="min-w-full text-sm">
-              <caption className="sr-only">Sales by days before the event, against the share of listings on events that far away</caption>
-              <thead>
-                <tr className="text-left text-[11px] uppercase tracking-wide font-medium text-slate-500 bg-slate-50/70">
-                  <th scope="col" title="How many days before the event the order was placed" className="px-4 py-2">Time to event</th>
-                  <th scope="col" title="Green: share of orders placed this far ahead. Grey: share of our listings sitting this far ahead." className="px-4 py-2 w-1/3">Share of orders vs share of listings</th>
-                  <th scope="col" title="Orders placed this far ahead" className="px-4 py-2 text-right">Orders sold</th>
-                  <th scope="col" title="Revenue from orders placed this far ahead, divided by all revenue in the period" className="hidden sm:table-cell px-4 py-2 text-right whitespace-nowrap">Share of money</th>
-                  <th scope="col" title="Revenue divided by the number of orders sold" className="hidden md:table-cell px-4 py-2 text-right whitespace-nowrap">Average order</th>
-                  <th scope="col" title="Active events that are this far from their date today" className="px-4 py-2 text-right whitespace-nowrap">Events now</th>
-                  <th scope="col" className="px-4 py-2 text-right whitespace-nowrap" title="How often these listings sell compared with our average listing. 2× means twice as often; 0.5× means half as often. It is the share of orders divided by the share of listings.">Sells fast or slow?</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {lead.map((b) => (
-                  <tr key={b.key} className="hover:bg-slate-50/70">
-                    <th scope="row" className="px-4 py-2.5 text-left font-medium text-slate-800 whitespace-nowrap">{b.label}</th>
-                    <td className="px-4 py-2.5">
-                      <div className="space-y-1" role="img" aria-label={`${pct(b.saleShare)} of sales, ${pct(b.listingShare)} of listings`}>
-                        <div className="flex items-center gap-2"><div className="h-2 rounded-full bg-emerald-500" style={{ width: `${(b.saleShare / leadMax) * 100}%`, minWidth: b.saleShare ? 2 : 0 }} /><span className="text-xs tabular-nums text-slate-700">{pct(b.saleShare)} sales</span></div>
-                        <div className="flex items-center gap-2"><div className="h-2 rounded-full bg-slate-300" style={{ width: `${(b.listingShare / leadMax) * 100}%`, minWidth: b.listingShare ? 2 : 0 }} /><span className="text-xs tabular-nums text-slate-500">{pct(b.listingShare)} listings</span></div>
-                      </div>
-                    </td>
-                    <td className="px-4 py-2.5 text-right tabular-nums text-slate-800">{num(b.sales)}</td>
-                    <td className="hidden sm:table-cell px-4 py-2.5 text-right tabular-nums text-slate-700">{pct(b.revenueShare)}</td>
-                    <td className="hidden md:table-cell px-4 py-2.5 text-right tabular-nums text-slate-700">{b.sales ? money(b.avgSale) : '—'}</td>
-                    <td className="px-4 py-2.5 text-right tabular-nums text-slate-700">{num(b.events)}</td>
-                    <td className={`px-4 py-2.5 text-right tabular-nums font-medium ${b.pull == null ? 'text-slate-400' : b.pull >= 1 ? 'text-emerald-700' : b.pull < 0.5 ? 'text-rose-700' : 'text-slate-700'}`}>{b.pull == null ? '—' : `${b.pull >= 1.2 ? 'Fast' : b.pull < 0.8 ? 'Slow' : 'Average'} · ${b.pull.toFixed(1)}×`}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-          <p className="px-4 sm:px-5 py-3 text-xs text-slate-500 border-t border-slate-100">Pull under 0.5× (red): inventory that mostly waits. Pick a market above to see its own buying window.</p>
-        </section>
-
-        {/* By category */}
-        <section id="kinds" aria-label="By category" className="bg-white rounded-2xl ring-1 ring-slate-200 shadow-sm overflow-hidden">
-          <div className="px-4 sm:px-5 pt-4 pb-3 flex flex-wrap items-baseline justify-between gap-2">
-            <h2 className="text-sm font-semibold text-slate-900 flex items-center gap-1.5"><LayoutGrid className="w-4 h-4 text-slate-400" aria-hidden />Which kinds of events sell</h2>
-            <p className="text-xs text-slate-500">What each kind brings in, and what one listing of it earns · {period.label}{market && ` · ${marketName(market)}`}. Click one to focus the page.</p>
-          </div>
-          <div className="overflow-x-auto">
-            <table className="min-w-full text-sm">
-              <caption className="sr-only">Orders and earnings by kind of event</caption>
-              <thead>
-                <tr className="text-left text-[11px] uppercase tracking-wide font-medium text-slate-500 bg-slate-50/70">
-                  <th scope="col" title="The kind of event" className="px-4 py-2">Category</th>
-                  <th scope="col" title="Orders sold for this kind of event, divided by all orders sold in the period" className="hidden sm:table-cell px-4 py-2 w-1/4">Share of orders</th>
-                  <th scope="col" title="Orders sold" className="px-4 py-2 text-right">Orders sold</th>
-                  <th scope="col" title="Active events of this kind with at least one order" className="px-4 py-2 text-right whitespace-nowrap">Events with an order</th>
-                  <th scope="col" title="Revenue divided by the number of orders sold" className="hidden md:table-cell px-4 py-2 text-right whitespace-nowrap">Average order</th>
-                  <th scope="col" title="Revenue in the period divided by the listings we carry for this kind. Higher means each listing earns more: add more of these." className="px-4 py-2 text-right whitespace-nowrap">Earned per listing</th>
-                  <th scope="col" title="Share of this kind's orders that we had to reject" className="hidden md:table-cell px-4 py-2 text-right whitespace-nowrap">Rejected</th>
-                  <th scope="col" title="Events listed 14 days or more without a single order" className="px-4 py-2 text-right whitespace-nowrap">Not selling 14+ days</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {categories.map((c) => {
-                  const on = category === c.key;
-                  return (
-                    <tr key={c.key} className={on ? 'bg-violet-50/60' : 'hover:bg-slate-50/70'}>
-                      <th scope="row" className="px-4 py-2.5 text-left font-medium whitespace-nowrap">
-                        <Link href={href({ category: on ? undefined : c.key, page: undefined })} aria-current={on ? 'page' : undefined}
-                          className={on ? 'text-violet-700' : 'text-slate-800 hover:text-violet-700'}>{c.key}</Link>
-                        <span className="ml-1.5 text-xs font-normal text-slate-400">{num(c.events)} events</span>
-                      </th>
-                      <td className="hidden sm:table-cell px-4 py-2.5">
-                        <div className="flex items-center gap-2">
-                          <div className="flex-1 h-1.5 rounded-full bg-slate-100 overflow-hidden" aria-hidden>
-                            <div className="h-full rounded-full bg-gradient-to-r from-violet-500 to-indigo-500" style={{ width: `${Math.max(c.share ? 2 : 0, c.share)}%` }} />
-                          </div>
-                          <span className="w-10 text-right text-xs tabular-nums text-slate-700">{pct(c.share)}</span>
-                        </div>
-                      </td>
-                      <td className="px-4 py-2.5 text-right tabular-nums font-semibold text-slate-900">{c.orders ? num(c.orders) : <span className="text-slate-300 font-normal">0</span>}</td>
-                      <td className="px-4 py-2.5 text-right tabular-nums whitespace-nowrap">
-                        <span className="text-slate-900">{num(c.sold)}</span><span className="text-xs text-slate-400"> · {pct(c.hitRate)}</span>
-                      </td>
-                      <td className="hidden md:table-cell px-4 py-2.5 text-right tabular-nums text-slate-700">{c.orders ? money(c.avgSale) : '—'}</td>
-                      <td className={`px-4 py-2.5 text-right tabular-nums whitespace-nowrap ${bestKind?.key === c.key ? 'text-emerald-700 font-semibold' : 'text-slate-700'}`}>
-                        {c.listings ? cents(c.perListing) : '—'}<span className="text-xs font-normal text-slate-400"> · {num(c.listings)} listings</span>
-                      </td>
-                      <td className={`hidden md:table-cell px-4 py-2.5 text-right tabular-nums ${c.failRate >= 10 ? 'text-rose-600 font-medium' : 'text-slate-700'}`}>{c.orders + c.failed ? `${c.failRate.toFixed(1)}%` : '—'}</td>
-                      <td className="px-4 py-2.5 text-right tabular-nums whitespace-nowrap">
-                        {c.dead ? <Link href={href({ category: c.key, view: 'exclude', page: undefined })} className="text-rose-700 font-medium hover:underline">{num(c.dead)}</Link> : <span className="text-slate-300">0</span>}
-                        {c.fresh > 0 && <span className="text-xs text-sky-700"> +{num(c.fresh)} new</span>}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        </section>
-
+        <GroupTitle title="Events" hint="The best and worst, every event that sold, and every event we list today" />
         {/* Leaderboards */}
         <div className="grid lg:grid-cols-3 gap-4">
           <Board title="Best-selling events" subtitle={market ? `Each event's share of orders on ${marketName(market)}` : 'Each event\'s share of all our orders'} more={href({ view: 'sold', sort: undefined, page: undefined })}
@@ -833,7 +783,6 @@ async function Scorecard({ params }: { params: Params }) {
             </section>
           );
         })()}
-
         <section aria-label="Every event" className="bg-white rounded-2xl ring-1 ring-slate-200 shadow-sm overflow-hidden">
           {/* Title, search, sort */}
           <div className="px-4 sm:px-5 pt-4 flex flex-wrap items-center gap-3">
@@ -1012,6 +961,16 @@ async function Scorecard({ params }: { params: Params }) {
           Days and months run on US Eastern time.
         </p>
       </div>
+    </div>
+  );
+}
+
+/** A group of sections: its name and what it answers, so the page reads top to bottom without a guide. */
+function GroupTitle({ title, hint }: { title: string; hint: string }) {
+  return (
+    <div className="pt-4 border-t border-slate-200 flex flex-wrap items-baseline gap-x-3 gap-y-0.5">
+      <h2 className="text-base font-semibold text-slate-900">{title}</h2>
+      <p className="text-sm text-slate-500">{hint}</p>
     </div>
   );
 }
