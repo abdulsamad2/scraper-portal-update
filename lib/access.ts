@@ -10,16 +10,16 @@ export type Role = 'admin' | 'user';
 export interface Session { username: string; role: Role; access: string[] }
 
 /** A section is its pages and the API routes those pages call. */
-export const SECTIONS: Array<{ key: string; label: string; pages: string[]; apis: string[] }> = [
-  { key: 'events', label: 'Events', pages: ['/dashboard/events', '/dashboard/list-event', '/dashboard/import-events'], apis: ['/api/events', '/api/ticketmaster', '/api/vividseats'] },
-  { key: 'inventory', label: 'Inventory', pages: ['/dashboard/inventory'], apis: [] },
-  { key: 'exclusions', label: 'Exclusion rules', pages: ['/dashboard/exclusions'], apis: ['/api/exclusion-rules'] },
-  { key: 'orders', label: 'Orders and purchase accounts', pages: ['/dashboard/orders'], apis: ['/api/orders', '/api/accounts'] },
-  { key: 'export', label: 'Export and auto-stop', pages: ['/dashboard/export-csv'], apis: ['/api/export-csv', '/api/generate-csv', '/api/download-csv', '/api/csv-status', '/api/csv-scheduler', '/api/auto-delete', '/api/danger-upload-csv'] },
-  { key: 'scorecard', label: 'Scorecard', pages: ['/dashboard/scorecard'], apis: [] },
-  { key: 'drops', label: 'Drops', pages: ['/dashboard/drops'], apis: [] },
-  { key: 'coverage', label: 'Coverage', pages: ['/dashboard/coverage'], apis: [] },
-  { key: 'proxies', label: 'Proxies', pages: ['/dashboard/proxies'], apis: [] },
+export const SECTIONS: Array<{ key: string; label: string; description: string; pages: string[]; apis: string[] }> = [
+  { key: 'events', label: 'Events', description: 'See, add, import and edit events', pages: ['/dashboard/events', '/dashboard/list-event', '/dashboard/import-events'], apis: ['/api/events', '/api/ticketmaster', '/api/vividseats'] },
+  { key: 'inventory', label: 'Inventory', description: 'Browse every listing we hold', pages: ['/dashboard/inventory'], apis: [] },
+  { key: 'exclusions', label: 'Exclusion rules', description: 'Sections and rows kept off sale', pages: ['/dashboard/exclusions'], apis: ['/api/exclusion-rules'] },
+  { key: 'orders', label: 'Orders and purchase accounts', description: 'Handle orders, deliveries and buying accounts', pages: ['/dashboard/orders'], apis: ['/api/orders', '/api/accounts'] },
+  { key: 'export', label: 'Export and auto-stop', description: 'What is sent to Automatiq and when; can change what is on sale', pages: ['/dashboard/export-csv'], apis: ['/api/export-csv', '/api/generate-csv', '/api/download-csv', '/api/csv-status', '/api/csv-scheduler', '/api/auto-delete', '/api/danger-upload-csv'] },
+  { key: 'scorecard', label: 'Scorecard', description: 'Sales, revenue and marketplace results', pages: ['/dashboard/scorecard'], apis: [] },
+  { key: 'drops', label: 'Drops', description: 'New seats and price cuts as they appear', pages: ['/dashboard/drops'], apis: [] },
+  { key: 'coverage', label: 'Coverage', description: 'How well events are being scraped', pages: ['/dashboard/coverage'], apis: [] },
+  { key: 'proxies', label: 'Proxies', description: 'Scraper network settings', pages: ['/dashboard/proxies'], apis: [] },
 ];
 export const SECTION_KEYS = SECTIONS.map((s) => s.key);
 

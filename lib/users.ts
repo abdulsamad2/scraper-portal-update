@@ -4,12 +4,72 @@ import dbConnect from '@/lib/dbConnect';
 import { User, LoginEvent } from '@/models/userModel';
 import { getSession, createSessionToken, getSessionCookieConfig, getExpiredCookieConfig } from '@/lib/auth';
 import { cleanAccess, type Role, type Session } from '@/lib/access';
+import { toDataURL } from 'qrcode';
+import { newSecret, sealSecret, openSecret, matchCode, otpauthUri, newRecoveryCodes, hashRecovery } from '@/lib/totp';
 
 /** Database side of login. Node runtime only (mongoose); middleware uses lib/auth and lib/access alone. */
 
 export interface UserDoc {
   _id: unknown; username: string; passwordHash: string; role: Role; access: string[]; active: boolean; sessionVersion: number;
   failedLogins: number; lockedUntil: Date | null; lastLoginAt: Date | null; createdBy: string | null; createdAt: Date;
+  totpEnabled?: boolean; totpSecret?: string | null; totpPending?: string | null; totpLastStep?: number | null;
+  recoveryCodes?: string[]; require2fa?: boolean;
+}
+
+/** What an authenticator app shows as the account's issuer. */
+export const TOTP_ISSUER = 'Scraper Portal';
+
+/** A fresh secret for this user, kept as pending until a code confirms it. Returns what the setup screen shows. */
+export async function startTotpSetup(u: UserDoc): Promise<{ qr: string; secret: string; account: string }> {
+  const secret = newSecret();
+  await dbConnect();
+  await User.updateOne({ _id: u._id }, { $set: { totpPending: sealSecret(secret) } });
+  const qr = await toDataURL(otpauthUri(TOTP_ISSUER, u.username, secret), { margin: 1, width: 220, errorCorrectionLevel: 'M' });
+  // Grouped in fours, as authenticator apps print it, for typing in by hand
+  return { qr, secret: secret.match(/.{1,4}/g)!.join(' '), account: u.username };
+}
+
+/**
+ * Checks a 6-digit code against a sealed secret and records its step, so the same code cannot be used twice,
+ * even by two requests at once. Returns whether it was accepted.
+ */
+export async function spendTotp(u: UserDoc, sealed: string | null | undefined, code: string): Promise<boolean> {
+  const secret = openSecret(sealed);
+  const step = secret ? matchCode(secret, code, Date.now(), u.totpLastStep ?? -1) : null;
+  if (step == null) return false;
+  const r = await User.updateOne(
+    { _id: u._id, $or: [{ totpLastStep: null }, { totpLastStep: { $lt: step } }] },
+    { $set: { totpLastStep: step } },
+  );
+  return r.modifiedCount === 1;
+}
+
+/** Uses up one recovery code. Returns whether it was one of this user's unused codes. */
+export async function spendRecoveryCode(u: UserDoc, code: string): Promise<boolean> {
+  const h = hashRecovery(code);
+  if (!(u.recoveryCodes ?? []).includes(h)) return false;
+  const r = await User.updateOne({ _id: u._id, recoveryCodes: h }, { $pull: { recoveryCodes: h } });
+  return r.modifiedCount === 1;
+}
+
+/** Turns two-step sign-in on with the pending secret, and returns the recovery codes to show once. */
+export async function enableTotp(u: UserDoc, opts: { endSessions?: boolean } = {}): Promise<string[]> {
+  const { codes, hashes } = newRecoveryCodes();
+  await User.updateOne({ _id: u._id }, {
+    $set: { totpEnabled: true, totpSecret: u.totpPending, totpPending: null, recoveryCodes: hashes },
+    ...(opts.endSessions ? { $inc: { sessionVersion: 1 } } : {}),
+  });
+  return codes;
+}
+
+/** A wrong code counts like a wrong password: five in a row lock the account. */
+export async function countFailure(u: UserDoc): Promise<boolean> {
+  const failed = (u.failedLogins ?? 0) + 1;
+  const lock = failed >= MAX_FAILED;
+  await User.updateOne({ _id: u._id }, lock
+    ? { $set: { failedLogins: 0, lockedUntil: new Date(Date.now() + LOCK_MINUTES * 60_000) } }
+    : { $set: { failedLogins: failed } });
+  return lock;
 }
 
 export const MAX_FAILED = 5;

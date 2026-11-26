@@ -18,10 +18,10 @@ export async function GET(request: NextRequest) {
   if (admin instanceof NextResponse) return admin;
   await dbConnect();
   const [users, history] = await Promise.all([
-    User.find({}, { passwordHash: 0, __v: 0 }).sort({ role: 1, username: 1 }).lean(),
+    User.find({}, { passwordHash: 0, totpSecret: 0, totpPending: 0, totpLastStep: 0, recoveryCodes: 0, __v: 0 }).sort({ role: 1, username: 1 }).lean(),
     LoginEvent.find({}, { __v: 0 }).sort({ at: -1 }).limit(200).lean(),
   ]);
-  return NextResponse.json({ me: admin.username, users, history, sections: SECTIONS.map(({ key, label }) => ({ key, label })) });
+  return NextResponse.json({ me: admin.username, users, history, sections: SECTIONS.map(({ key, label, description }) => ({ key, label, description })) });
 }
 
 export async function POST(request: NextRequest) {
@@ -33,7 +33,7 @@ export async function POST(request: NextRequest) {
   const problem = passwordProblem(body.password, username);
   if (problem) return bad(problem);
   try {
-    await User.create({ username, passwordHash: await hashPassword(body.password), role: roleOf(body.role), access: cleanAccess(body.access), createdBy: admin.username });
+    await User.create({ username, passwordHash: await hashPassword(body.password), role: roleOf(body.role), access: cleanAccess(body.access), require2fa: body.require2fa === true, createdBy: admin.username });
   } catch (e: unknown) {
     if ((e as { code?: number })?.code === 11000) return bad('That username is taken.', 409);
     throw e;
@@ -55,6 +55,15 @@ export async function PATCH(request: NextRequest) {
   if (body.access !== undefined) { set.access = cleanAccess(body.access); notes.push(`access: ${(set.access as string[]).join(', ') || 'none'}`); }
   if (typeof body.active === 'boolean' && body.active !== target.active) { set.active = body.active; notes.push(body.active ? 'access restored' : 'access removed'); }
   if (body.unlock === true) { set.failedLogins = 0; set.lockedUntil = null; notes.push('unlocked'); }
+  if (typeof body.require2fa === 'boolean' && body.require2fa !== !!target.require2fa) {
+    set.require2fa = body.require2fa;
+    notes.push(body.require2fa ? 'two-step sign-in required' : 'two-step sign-in no longer required');
+  }
+  // For a lost phone: the user signs in with their password and, if required, sets up a new app
+  if (body.reset2fa === true) {
+    Object.assign(set, { totpEnabled: false, totpSecret: null, totpPending: null, totpLastStep: null, recoveryCodes: [] });
+    notes.push('two-step sign-in reset');
+  }
   if (body.password !== undefined) {
     const problem = passwordProblem(body.password, target.username);
     if (problem) return bad(problem);

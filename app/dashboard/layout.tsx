@@ -21,7 +21,7 @@ import {
   Users,
   ChevronsLeft,
   ChevronsRight, Zap,
-  Gauge, Trophy
+  Gauge, Trophy, UserRound
 } from 'lucide-react';
 
 interface FeatureFlags {
@@ -287,6 +287,16 @@ const DashboardLayout = ({ children }: { children: React.ReactNode }) => {
 
         {/* Footer */}
         <div className={`${isCollapsed ? 'lg:px-2' : 'px-3'} py-4 border-t border-slate-100 shrink-0`}>
+          <Link
+            href="/dashboard/account"
+            title={isCollapsed ? 'Account & security' : undefined}
+            className={`flex items-center gap-3 ${isCollapsed ? 'lg:justify-center lg:px-2' : 'px-3'} py-2.5 rounded-xl w-full transition-colors mb-1 ${
+              pathname === '/dashboard/account' ? 'bg-slate-900 text-white' : 'text-slate-500 hover:text-slate-900 hover:bg-slate-100'
+            }`}
+          >
+            <UserRound className="w-5 h-5 shrink-0" />
+            <span className={`font-medium text-sm truncate ${isCollapsed ? 'lg:hidden' : ''}`}>{me ? me.username : 'Account'}</span>
+          </Link>
           {isAdmin && (
             <Link
               href="/dashboard/admin"

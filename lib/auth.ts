@@ -46,7 +46,8 @@ export async function createSessionToken(session: Session & { sv: number }): Pro
 export async function getSession(request: NextRequest): Promise<(Session & { sv: number }) | null> {
   const token = request.cookies.get(COOKIE_NAME)?.value;
   const p = token ? await verifySessionToken(token) : null;
-  if (!p || typeof p.username !== 'string' || typeof p.sv !== 'number') return null;
+  // A half-finished sign-in (password right, code not yet given) is never a session
+  if (!p || p.pending || typeof p.username !== 'string' || typeof p.sv !== 'number') return null;
   return { username: p.username, role: p.role === 'admin' ? 'admin' : 'user', access: cleanAccess(p.access), sv: p.sv };
 }
 
@@ -128,6 +129,33 @@ export async function requireAuth(request: NextRequest): Promise<NextResponse | 
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
   return null;
+}
+
+/**
+ * Between the password and the authenticator code: a five-minute token in its own cookie,
+ * saying who got the password right and which step comes next. It opens nothing else.
+ */
+const PENDING_COOKIE = 'pending_2fa';
+export type PendingStep = 'verify' | 'setup';
+
+export async function createPendingToken(p: { username: string; sv: number; step: PendingStep }): Promise<string> {
+  return new SignJWT({ ...p, pending: true } as JWTPayload)
+    .setProtectedHeader({ alg: 'HS256' })
+    .setIssuedAt()
+    .setExpirationTime('5m')
+    .sign(getSecret());
+}
+
+export async function readPending(request: NextRequest): Promise<{ username: string; sv: number; step: PendingStep } | null> {
+  const token = request.cookies.get(PENDING_COOKIE)?.value;
+  const p = token ? await verifySessionToken(token) : null;
+  if (!p || p.pending !== true || typeof p.username !== 'string' || typeof p.sv !== 'number') return null;
+  if (p.step !== 'verify' && p.step !== 'setup') return null;
+  return { username: p.username, sv: p.sv, step: p.step };
+}
+
+export function pendingCookieConfig(token: string | null) {
+  return { name: PENDING_COOKIE, value: token ?? '', httpOnly: true, secure: sessionCookieIsSecure(), sameSite: 'lax' as const, path: '/', maxAge: token ? 300 : 0 };
 }
 
 export { COOKIE_NAME };

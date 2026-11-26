@@ -14,6 +14,17 @@ const userSchema = new mongoose.Schema({
   lockedUntil: { type: Date, default: null },
   lastLoginAt: { type: Date, default: null },
   createdBy: { type: String, default: null },
+  // Two-step sign-in with an authenticator app (lib/totp.ts). Secrets are sealed with AUTH_SECRET.
+  totpEnabled: { type: Boolean, default: false },
+  totpSecret: { type: String, default: null },
+  // A secret being set up, not yet confirmed with a code
+  totpPending: { type: String, default: null },
+  // The last 30-second step used, so a code works once
+  totpLastStep: { type: Number, default: null },
+  // Hashes of unused recovery codes
+  recoveryCodes: { type: [String], default: [] },
+  // Set by an admin: this user must use two-step sign-in, and is walked through setting it up
+  require2fa: { type: Boolean, default: false },
 }, { timestamps: true });
 
 // Its own collection: the database already has a `users` collection from an older system

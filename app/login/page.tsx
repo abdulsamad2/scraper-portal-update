@@ -1,93 +1,168 @@
 'use client';
 
 import { useState } from 'react';
+import { Eye, EyeOff, Loader2, ShieldCheck, ArrowLeft, LockKeyhole } from 'lucide-react';
+import { CodeInput, SetupApp, RecoveryCodes } from '@/components/auth/TwoFactorBits';
 
+type Step = 'password' | 'verify' | 'setup' | 'codes';
+
+/**
+ * Sign-in: password, then, when the account has two-step sign-in, the 6-digit code from the
+ * authenticator app. An account an admin requires to use it is walked through setting it up here.
+ */
 export default function LoginPage() {
+  const [step, setStep] = useState<Step>('password');
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [code, setCode] = useState('');
+  const [recovery, setRecovery] = useState(false);
+  const [setup, setSetup] = useState<{ qr: string; secret: string; account: string } | null>(null);
+  const [codes, setCodes] = useState<string[]>([]);
+  const [saved, setSaved] = useState(false);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
 
-  const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
-    setError('');
-    setLoading(true);
-
-    try {
-      const res = await fetch('/api/auth/login', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ username, password }),
-      });
-
-      const data = await res.json();
-
-      if (res.ok && data.success) {
-        // Did the browser keep the session cookie? Over plain http it silently drops a Secure
-        // cookie, and the dashboard then bounces straight back here with no explanation.
-        const me = await fetch('/api/auth/me', { cache: 'no-store' }).catch(() => null);
-        if (!me?.ok) {
-          setError(window.location.protocol === 'http:'
-            ? 'Signed in, but this browser did not keep the session. The portal is open over http: use the https address, or set AUTH_COOKIE_SECURE=false on the server.'
-            : 'Signed in, but this browser did not keep the session. Check that cookies are allowed for this site.');
-          return;
-        }
-        // A full page load, not a soft one: the first dashboard request carries the new cookie and nothing stale is reused
-        window.location.assign('/dashboard');
-        return;
-      } else {
-        setError(data.error || 'Invalid username or password');
-      }
-    } catch {
-      setError('Network error. Please try again.');
-    } finally {
-      setLoading(false);
+  /** Did the browser keep the session? Over plain http it silently drops a Secure cookie. */
+  const enter = async () => {
+    const me = await fetch('/api/auth/me', { cache: 'no-store' }).catch(() => null);
+    if (!me?.ok) {
+      setError(window.location.protocol === 'http:'
+        ? 'Signed in, but this browser did not keep the session. The portal is open over http: use the https address, or set AUTH_COOKIE_SECURE=false on the server.'
+        : 'Signed in, but this browser did not keep the session. Check that cookies are allowed for this site.');
+      return;
     }
+    // A full page load: the first dashboard request carries the new cookie and nothing stale is reused
+    window.location.assign('/dashboard');
   };
 
+  const post = async (url: string, body: object) => {
+    const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    return { res, data: await res.json().catch(() => ({})) };
+  };
+
+  const submitPassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(''); setLoading(true);
+    try {
+      const { res, data } = await post('/api/auth/login', { username, password });
+      if (!res.ok) { setError(data.error || 'Invalid username or password'); return; }
+      setPassword('');
+      if (data.twoFactor === 'verify') { setStep('verify'); return; }
+      if (data.twoFactor === 'setup') { setSetup({ qr: data.qr, secret: data.secret, account: data.account }); setStep('setup'); return; }
+      await enter();
+    } catch { setError('Network error. Please try again.'); } finally { setLoading(false); }
+  };
+
+  const submitCode = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(''); setLoading(true);
+    try {
+      const { res, data } = await post('/api/auth/2fa/login', { code, recovery });
+      if (!res.ok) {
+        if (data.restart) { setStep('password'); setCode(''); setRecovery(false); }
+        setError(data.error || 'That code is not right.');
+        return;
+      }
+      if (data.recoveryCodes?.length) { setCodes(data.recoveryCodes); setStep('codes'); return; }
+      await enter();
+    } catch { setError('Network error. Please try again.'); } finally { setLoading(false); }
+  };
+
+  const back = () => { setStep('password'); setCode(''); setRecovery(false); setError(''); };
+  const field = 'w-full h-11 px-3.5 rounded-xl border border-slate-300 bg-white text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-4 focus:ring-indigo-100 focus:border-indigo-500';
+  const primary = 'w-full h-11 inline-flex items-center justify-center gap-2 rounded-xl bg-indigo-600 text-white font-semibold hover:bg-indigo-700 disabled:opacity-60 disabled:cursor-not-allowed focus:outline-none focus-visible:ring-4 focus-visible:ring-indigo-200';
+
+  const title = { password: 'Sign in', verify: 'Enter your code', setup: 'Set up two-step sign-in', codes: 'Save your recovery codes' }[step];
+  const subtitle = {
+    password: 'Use the username and password your admin gave you.',
+    verify: recovery ? 'Type one of the recovery codes you saved when you set up the app.' : 'Open your authenticator app and type the 6-digit code it shows for this portal.',
+    setup: 'Your admin requires a code from your phone as well as your password. This takes a minute.',
+    codes: 'Two-step sign-in is on.',
+  }[step];
+
   return (
-    <div className="min-h-screen flex items-center justify-center bg-gray-100">
-      <div className="bg-white p-8 rounded-lg shadow-md w-full max-w-md">
-        <h2 className="text-2xl font-bold mb-6 text-center">Admin Login</h2>
-        <form onSubmit={handleSubmit}>
-          <div className="mb-4">
-            <label htmlFor="username" className="block text-gray-700 text-sm font-bold mb-2">
-              Username:
-            </label>
-            <input
-              type="text"
-              id="username"
-              className="shadow appearance-none border rounded w-full py-2 px-3 text-gray-700 leading-tight focus:outline-none focus:shadow-outline"
-              value={username}
-              onChange={(e) => setUsername(e.target.value)}
-              required
-            />
-          </div>
-          <div className="mb-6">
-            <label htmlFor="password" className="block text-gray-700 text-sm font-bold mb-2">
-              Password:
-            </label>
-            <input
-              type="password"
-              id="password"
-              className="shadow appearance-none border rounded w-full py-2 px-3 text-gray-700 mb-3 leading-tight focus:outline-none focus:shadow-outline"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              required
-            />
-          </div>
-          {error && <p className="text-red-500 text-xs italic mb-4">{error}</p>}
-          <div className="flex items-center justify-between">
-            <button
-              type="submit"
-              disabled={loading}
-              className="bg-blue-500 hover:bg-blue-700 disabled:bg-blue-300 text-white font-bold py-2 px-4 rounded focus:outline-none focus:shadow-outline"
-            >
-              {loading ? 'Signing in...' : 'Sign In'}
+    <div className="min-h-screen grid lg:grid-cols-2 bg-slate-50">
+      <aside className="hidden lg:flex flex-col justify-between bg-gradient-to-br from-indigo-700 via-indigo-600 to-violet-600 p-12 text-white">
+        <div className="flex items-center gap-2.5 text-lg font-semibold"><LockKeyhole className="w-6 h-6" aria-hidden />Scraper Portal</div>
+        <div>
+          <p className="text-3xl font-semibold leading-tight">Listings, orders and results in one place.</p>
+          <p className="mt-3 text-indigo-100">Each person sees only the pages their admin gave them.</p>
+        </div>
+        <p className="flex items-center gap-2 text-sm text-indigo-100"><ShieldCheck className="w-4 h-4" aria-hidden />Protected with two-step sign-in</p>
+      </aside>
+
+      <main className="flex items-center justify-center p-6">
+        <div className={`w-full ${step === 'setup' || step === 'codes' ? 'max-w-lg' : 'max-w-sm'}`}>
+          <div className="lg:hidden flex items-center gap-2 mb-8 text-slate-900 font-semibold"><LockKeyhole className="w-5 h-5 text-indigo-600" aria-hidden />Scraper Portal</div>
+          {step !== 'password' && step !== 'codes' && (
+            <button type="button" onClick={back} className="mb-4 inline-flex items-center gap-1 text-sm text-slate-500 hover:text-slate-900">
+              <ArrowLeft className="w-4 h-4" aria-hidden />Back
             </button>
-          </div>
-        </form>
-      </div>
+          )}
+          <h1 className="text-2xl font-semibold text-slate-900">{title}</h1>
+          <p className="mt-1.5 text-sm text-slate-600">{subtitle}</p>
+
+          {error && <p role="alert" className="mt-5 rounded-xl bg-rose-50 ring-1 ring-rose-200 px-4 py-3 text-sm text-rose-800">{error}</p>}
+
+          {step === 'password' && (
+            <form onSubmit={submitPassword} className="mt-6 space-y-4">
+              <div>
+                <label htmlFor="username" className="block text-sm font-medium text-slate-700 mb-1.5">Username</label>
+                <input id="username" className={field} value={username} onChange={(e) => setUsername(e.target.value)} autoComplete="username" autoFocus required />
+              </div>
+              <div>
+                <label htmlFor="password" className="block text-sm font-medium text-slate-700 mb-1.5">Password</label>
+                <div className="relative">
+                  <input id="password" type={showPassword ? 'text' : 'password'} className={`${field} pr-11`} value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" required />
+                  <button type="button" onClick={() => setShowPassword((v) => !v)} aria-label={showPassword ? 'Hide password' : 'Show password'}
+                    className="absolute inset-y-0 right-0 px-3 text-slate-400 hover:text-slate-700">
+                    {showPassword ? <EyeOff className="w-4 h-4" aria-hidden /> : <Eye className="w-4 h-4" aria-hidden />}
+                  </button>
+                </div>
+              </div>
+              <button type="submit" disabled={loading} className={primary}>{loading && <Loader2 className="w-4 h-4 animate-spin" aria-hidden />}{loading ? 'Signing in…' : 'Sign in'}</button>
+              <p className="text-xs text-slate-500 text-center">Forgot your password or lost your phone? Ask an admin to reset it.</p>
+            </form>
+          )}
+
+          {step === 'verify' && (
+            <form onSubmit={submitCode} className="mt-6 space-y-4">
+              <CodeInput value={code} onChange={setCode} recovery={recovery} autoFocus />
+              <button type="submit" disabled={loading || (!recovery && code.length !== 6) || (recovery && code.length < 10)} className={primary}>
+                {loading && <Loader2 className="w-4 h-4 animate-spin" aria-hidden />}Verify
+              </button>
+              <button type="button" onClick={() => { setRecovery((v) => !v); setCode(''); setError(''); }} className="w-full text-sm font-medium text-indigo-700 hover:text-indigo-900">
+                {recovery ? 'Use the code from my app instead' : 'Lost your phone? Use a recovery code'}
+              </button>
+            </form>
+          )}
+
+          {step === 'setup' && setup && (
+            <form onSubmit={submitCode} className="mt-6 space-y-5">
+              <SetupApp {...setup} />
+              <div>
+                <label htmlFor="code" className="block text-sm font-medium text-slate-700 mb-1.5">Code from the app</label>
+                <CodeInput value={code} onChange={setCode} />
+              </div>
+              <button type="submit" disabled={loading || code.length !== 6} className={primary}>
+                {loading && <Loader2 className="w-4 h-4 animate-spin" aria-hidden />}Turn on and sign in
+              </button>
+            </form>
+          )}
+
+          {step === 'codes' && (
+            <div className="mt-6 space-y-5">
+              <RecoveryCodes codes={codes} account={setup?.account ?? username} />
+              <label className="flex items-center gap-2 text-sm text-slate-700">
+                <input type="checkbox" checked={saved} onChange={(e) => setSaved(e.target.checked)} className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500" />
+                I have saved my recovery codes
+              </label>
+              <button type="button" disabled={!saved} onClick={enter} className={primary}>Continue to the portal</button>
+            </div>
+          )}
+        </div>
+      </main>
     </div>
   );
 }

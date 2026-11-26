@@ -1,6 +1,6 @@
 'use client';
 
-import UsersPanel from './UsersPanel';
+import UsersPanel, { HistoryPanel } from './UsersPanel';
 
 import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
@@ -107,6 +107,7 @@ const STATE_CONFIG: Record<FlagState, { label: string; color: string; bg: string
 
 export default function AdminPage() {
   const [roleChecked, setRoleChecked] = useState(false);
+  const [tab, setTab] = useState<'team' | 'history' | 'features'>('team');
   const [flags, setFlags] = useState<FeatureFlags>(DEFAULT_FLAGS);
   const [savedFlags, setSavedFlags] = useState<FeatureFlags>(DEFAULT_FLAGS);
   const [loading, setLoading] = useState(true);
@@ -208,16 +209,30 @@ export default function AdminPage() {
   }
 
   return (
-    <div className="max-w-4xl mx-auto space-y-6">
-      <UsersPanel />
+    <div className="max-w-6xl space-y-6">
+      <header className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-semibold text-slate-900">Admin</h1>
+          <p className="text-sm text-slate-600 mt-1">Who can sign in, what each person can open, and which features are on.</p>
+        </div>
+      </header>
+      <nav role="tablist" aria-label="Admin sections" className="flex gap-1 border-b border-slate-200">
+        {([['team', 'Team'], ['history', 'Sign-in history'], ['features', 'Feature switches']] as const).map(([k, label]) => (
+          <button key={k} type="button" role="tab" aria-selected={tab === k} onClick={() => setTab(k)}
+            className={`-mb-px px-4 py-2.5 text-sm font-medium border-b-2 transition-colors ${tab === k ? 'border-indigo-600 text-indigo-700' : 'border-transparent text-slate-500 hover:text-slate-900'}`}>
+            {label}
+          </button>
+        ))}
+      </nav>
+      {tab === 'team' && <UsersPanel />}
+      {tab === 'history' && <HistoryPanel />}
+      {tab === 'features' && (<div className="max-w-4xl space-y-6">
       {/* Header */}
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-red-500 to-rose-600 flex items-center justify-center shadow-md shadow-red-200">
-            <Shield className="w-5 h-5 text-white" />
-          </div>
+          <span className="w-10 h-10 rounded-xl bg-slate-100 text-slate-500 flex items-center justify-center" aria-hidden><Shield className="w-5 h-5" /></span>
           <div>
-            <h1 className="text-2xl font-bold text-slate-800">Feature switches</h1>
+            <h2 className="text-lg font-semibold text-slate-900">Feature switches</h2>
             <p className="text-sm text-slate-500">
               <span className="text-green-600">{enabledCount} on</span>
               {hiddenCount > 0 && <span className="text-amber-600"> · {hiddenCount} hidden</span>}
@@ -320,6 +335,7 @@ export default function AdminPage() {
           </div>
         </div>
       ))}
+      </div>)}
     </div>
   );
 }

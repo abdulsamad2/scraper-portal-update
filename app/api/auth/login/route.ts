@@ -4,7 +4,8 @@ import dbConnect from '@/lib/dbConnect';
 import { User } from '@/models/userModel';
 import { validateCredentials } from '@/lib/authCredentials';
 import { hashPassword, verifyPassword } from '@/lib/password';
-import { findUser, record, withSession, MAX_FAILED, LOCK_MINUTES } from '@/lib/users';
+import { findUser, record, withSession, startTotpSetup, MAX_FAILED, LOCK_MINUTES } from '@/lib/users';
+import { createPendingToken, pendingCookieConfig } from '@/lib/auth';
 
 // Checked when the username does not exist, so an unknown name costs the same time as a wrong password.
 // Made at first use from random bytes nobody keeps: there is no fixed value in the code to look like a secret.
@@ -93,6 +94,14 @@ export async function POST(request: Request) {
     if (!user.active) return refuse('account disabled');
 
     loginAttempts.delete(ip);
+    // Password right. With two-step sign-in on, or required by an admin, a code comes next.
+    if (user.totpEnabled || user.require2fa) {
+      await User.updateOne({ _id: user._id }, { $set: { failedLogins: 0, lockedUntil: null } });
+      const step = user.totpEnabled ? 'verify' : 'setup';
+      const res = NextResponse.json(step === 'verify' ? { twoFactor: 'verify' } : { twoFactor: 'setup', ...(await startTotpSetup(user)) });
+      res.cookies.set(pendingCookieConfig(await createPendingToken({ username: user.username, sv: user.sessionVersion, step })));
+      return res;
+    }
     await User.updateOne({ _id: user._id }, { $set: { failedLogins: 0, lockedUntil: null, lastLoginAt: new Date() } });
     await record(request, { username, type: 'login', ok: true });
     return withSession(NextResponse.json({ success: true }), user);
