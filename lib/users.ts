@@ -18,7 +18,7 @@ export interface UserDoc {
 }
 
 /** What an authenticator app shows as the account's issuer. */
-export const TOTP_ISSUER = 'Scraper Portal';
+export const TOTP_ISSUER = 'TMC Portal';
 
 /** A fresh secret for this user, kept as pending until a code confirms it. Returns what the setup screen shows. */
 export async function startTotpSetup(u: UserDoc): Promise<{ qr: string; secret: string; account: string }> {

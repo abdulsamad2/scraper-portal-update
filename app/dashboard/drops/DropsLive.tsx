@@ -149,7 +149,7 @@ export default function DropsLive({
   };
 
   useEffect(() => {
-    document.title = unseenCount > 0 ? `(${unseenCount}) Drops — Scraper Portal` : 'Drops — Scraper Portal';
+    document.title = unseenCount > 0 ? `(${unseenCount}) Drops — TMC Portal` : 'Drops — TMC Portal';
   }, [unseenCount]);
 
   /**
