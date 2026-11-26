@@ -8,9 +8,9 @@ const pct = (n: number) => (n > 0 && n < 1 ? '<1%' : `${Math.round(n)}%`);
 
 const HEALTH: Record<string, { label: string; bar: string; dot: string; href?: string }> = {
   selling: { label: 'Selling now', bar: 'bg-emerald-500', dot: 'bg-emerald-500' },
-  quiet: { label: 'Sold before', bar: 'bg-amber-400', dot: 'bg-amber-500' },
-  never: { label: 'No sale yet', bar: 'bg-orange-300', dot: 'bg-orange-400', href: '/dashboard/scorecard?view=never' },
-  dead: { label: 'No orders 14+ days', bar: 'bg-rose-500', dot: 'bg-rose-500', href: '/dashboard/scorecard?view=exclude&sort=listedLongest' },
+  quiet: { label: 'Sold earlier, quiet now', bar: 'bg-amber-400', dot: 'bg-amber-500' },
+  never: { label: 'No order yet', bar: 'bg-orange-300', dot: 'bg-orange-400', href: '/dashboard/scorecard?view=never' },
+  dead: { label: 'Not selling 14+ days', bar: 'bg-rose-500', dot: 'bg-rose-500', href: '/dashboard/scorecard?view=exclude&sort=listedLongest' },
   new: { label: 'New, too early', bar: 'bg-sky-400', dot: 'bg-sky-500', href: '/dashboard/scorecard?age=new' },
 };
 

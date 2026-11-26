@@ -445,6 +445,8 @@ export interface CategoryScore {
   orders: number; failed: number; revenue: number; avgSale: number; failRate: number;
   /** Share of all sales (0-100), and the share of its events that sold at least once in the period (0-100). */
   share: number; hitRate: number;
+  /** Listings we carry for it, and what one of them earned in the period: where a listing earns its place. */
+  listings: number; perListing: number;
 }
 
 /** Events grouped by category: how many we run, how many sell, and how well. Most sales first. */
@@ -457,6 +459,7 @@ export function byCategory(rows: ScoreRow[]): CategoryScore[] {
     return {
       key, events: s.events, sold: s.sold, never: s.never, dead: s.dead, fresh: s.fresh, orders: s.orders, failed: s.failed, revenue: s.revenue,
       avgSale: s.avgSale, failRate: s.failRate, share: all ? (s.orders / all) * 100 : 0, hitRate: s.events ? (s.sold / s.events) * 100 : 0,
+      listings: s.listings, perListing: s.listings ? s.revenue / s.listings : 0,
     };
   }).sort((a, b) => b.orders - a.orders || b.events - a.events);
 }

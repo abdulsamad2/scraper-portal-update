@@ -196,6 +196,12 @@ test('categories: sales, hit rate and share per category; filter narrows to one'
   assert.equal(cats[0].hitRate, 100);
   assert.equal(cats[0].share, 100);
   assert.equal(cats[1].never, 1);
+  // What one listing earns: the kind's revenue over the listings we carry for it
+  assert.equal(cats[0].listings, 2500, 'events a and b carry 500 + 2000 listings');
+  assert.equal(cats[0].perListing, cats[0].revenue / 2500);
+  assert.ok(cats[0].perListing > 0);
+  assert.equal(cats[1].perListing, 0, 'no orders: a listing earned nothing');
+  assert.equal(byCategory([]).length, 0);
   assert.deepEqual(filterRows(rs, { category: 'Untyped' }).map((r) => r.id), ['c']);
 });
 
