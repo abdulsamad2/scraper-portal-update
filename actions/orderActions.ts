@@ -5,6 +5,7 @@ import { unstable_noStore as noStore } from 'next/cache';
 import dbConnect from '@/lib/dbConnect';
 import { Order } from '@/models/orderModel';
 import { Event } from '@/models/eventModel';
+import { ORIGIN_FILTERS } from '@/lib/orderOriginRules';
 import { revalidatePath } from 'next/cache';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -20,6 +21,7 @@ interface OrderFilters {
   orderDateTo?: string;
   eventDateFrom?: string;
   eventDateTo?: string;
+  origin?: string;           // a key of ORIGIN_FILTERS: where the listing came from
 }
 
 export async function getPaginatedOrders(
@@ -58,6 +60,9 @@ export async function getPaginatedOrders(
       { section: { $regex: escaped, $options: 'i' } },
       { order_id: { $regex: escaped, $options: 'i' } },
     ];
+  }
+  if (filters.origin && ORIGIN_FILTERS[filters.origin]) {
+    query['origin.source'] = ORIGIN_FILTERS[filters.origin].match;
   }
   if (filters.orderDateFrom || filters.orderDateTo) {
     query.order_date = {};

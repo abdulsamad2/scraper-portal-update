@@ -32,7 +32,20 @@ export function isUndercut(price: number | null | undefined, settledMin: number 
   return Number(price) < Number(settledMin) * (1 - pct / 100);
 }
 
-const escapeRx = (v: string) => v.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+/** How far under `ref` a price sits, as a whole %. Null when either is missing. */
+export function cutPct(price: number | null | undefined, ref: number | null | undefined): number | null {
+  if (!(Number(price) > 0) || !(Number(ref) > 0)) return null;
+  return Math.round((1 - Number(price) / Number(ref)) * 100);
+}
+
+/** What became of a listing after a hold let it into the CSV, from the orders placed on it. A rejection is the NLA we are after, so it wins. */
+export function joinOutcome(orders: Array<{ status?: string | null }>): 'nla' | 'sold' | 'open' | 'none' {
+  if (orders.some((o) => o.status === 'rejected')) return 'nla';
+  if (orders.some((o) => ['delivered', 'confirmed', 'confirmed_delay', 'delivery_problem'].includes(String(o.status)))) return 'sold';
+  return orders.length ? 'open' : 'none';
+}
+
+const escapeRx =(v: string) => v.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 /**
  * The drops search, as MongoDB conditions that must all hold. Each word narrows the list, so

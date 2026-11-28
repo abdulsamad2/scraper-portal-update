@@ -224,6 +224,11 @@ export default function ExclusionRulesPage() {
               </div>
               <h1 className="text-xl font-bold text-white">Exclusion Rules Management</h1>
               <p className="text-sm text-purple-100 mt-0.5">Configure seat exclusions for all events</p>
+              <Link href="/dashboard/exclusions/venues"
+                className="mt-2 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold bg-white text-purple-700 hover:bg-purple-50 transition-colors">
+                <MapPin size={12} />
+                Venue exclusions (all events at a venue)
+              </Link>
             </div>
             <div className="sm:w-80">
               <div className="relative">

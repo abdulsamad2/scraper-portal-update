@@ -1,0 +1,33 @@
+// Venue-wide exclusions (lib/venueExclusionRules). Run: npm test
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { rulesForEvent, isExcluded, parseRows } from '../lib/venueExclusionRules.ts';
+
+const rule = (o) => ({ venue: 'Madison Square Garden', section: '101', excludeEntireSection: false, excludedRows: [], ...o });
+
+test('a rule applies by venue, then narrows by event type and name', () => {
+  const ev = { Venue: '  madison square  garden ', eventType: 'NHL', Event_Name: 'New York Rangers vs. Bruins' };
+  assert.equal(rulesForEvent(ev, [rule({})]).length, 1, 'venue matched ignoring case and spaces');
+  assert.equal(rulesForEvent(ev, [rule({ eventType: 'NBA' })]).length, 0);
+  assert.equal(rulesForEvent(ev, [rule({ eventType: 'NHL' })]).length, 1);
+  assert.equal(rulesForEvent(ev, [rule({ nameContains: 'rangers' })]).length, 1);
+  assert.equal(rulesForEvent(ev, [rule({ nameContains: 'Knicks' })]).length, 0);
+  assert.equal(rulesForEvent(ev, [rule({ isActive: false })]).length, 0, 'paused rules do nothing');
+  assert.equal(rulesForEvent({ ...ev, Venue: 'Madison Square Garden, New York, NY' }, [rule({})]).length, 1, 'city suffix ignored');
+  assert.equal(rulesForEvent({ Venue: 'Barclays Center' }, [rule({})]).length, 0);
+  assert.equal(rulesForEvent({ Venue: '' }, [rule({ venue: '' })]).length, 0, 'an event with no venue never matches');
+});
+
+test('a whole section or listed rows are excluded', () => {
+  assert.equal(isExcluded('101', 'A', [rule({ excludeEntireSection: true })]), true);
+  assert.equal(isExcluded('102', 'A', [rule({ excludeEntireSection: true })]), false);
+  assert.equal(isExcluded('101', 'a', [rule({ excludedRows: ['A', 'B'] })]), true, 'row case ignored');
+  assert.equal(isExcluded('101', 'C', [rule({ excludedRows: ['A', 'B'] })]), false);
+  assert.equal(isExcluded('101', 'A', [rule({ excludedRows: [] })]), false, 'a section with no rows ticked excludes nothing');
+});
+
+test('rows typed as a list with number ranges', () => {
+  assert.deepEqual(parseRows('a, B 3-5'), ['A', 'B', '3', '4', '5']);
+  assert.deepEqual(parseRows('5-3, 4'), ['3', '4', '5']);
+  assert.equal(parseRows('1-1000').length, 200);
+});

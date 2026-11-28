@@ -73,6 +73,10 @@ const orderSchema = new mongoose.Schema(
       default: '',
     },
     issueFlaggedAt: Date,
+
+    // Where the listing came from and what it did before the sale (lib/orderOriginRules OrderOrigin).
+    // Set once when the order is first seen; the listing row is gone soon after.
+    origin: mongoose.Schema.Types.Mixed,
   },
   {
     timestamps: true,
@@ -90,6 +94,8 @@ orderSchema.index({ hasIssue: 1, status: 1 });
 orderSchema.index({ confirmedAt: 1, order_date: 1, status: 1 });
 orderSchema.index({ marketplace: 1 });
 orderSchema.index({ sync_id: 1 });
+orderSchema.index({ custom_inventory_id: 1 });
+orderSchema.index({ 'origin.blockKey': 1 });
 orderSchema.index({ marketplace: 1, order_date: -1 });
 
 export const Order =

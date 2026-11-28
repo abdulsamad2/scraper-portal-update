@@ -8,6 +8,7 @@ import {
 import { loadScorecardData } from '@/lib/scorecardData';
 import { marketListing } from '@/lib/listingStatus';
 import FilterMenu from './FilterMenu';
+import NlaCard from './NlaCard';
 import {
   scoreEvents, summarize, sortRows, byMarketplace, NEW_EVENT_DAYS, filterRows, inView, inAge, forMarket, byCategory, byQuantity, byTicketType, byLeadTime, compareMarkets, stockChange, EXCLUDE_DAYS, AGES, periodOf, monthKey, totalsIn, monthly, VIEWS, SORTS,
   type ScoreRow, type ScoreSort, type ScoreView, type ScoreStatus, easternMidnight,
@@ -647,6 +648,11 @@ async function Scorecard({ params }: { params: Params }) {
           </div>
           <p className="px-4 sm:px-5 py-3 text-xs text-slate-500 border-t border-slate-100">Pull under 0.5× (red): inventory that mostly waits. Pick a market above to see its own buying window.</p>
         </section>
+
+        {/* NLA summary; the full analysis is its own page */}
+        <Suspense fallback={<div className="h-20 rounded-2xl ring-1 ring-slate-200 bg-slate-50 animate-pulse" />}>
+          <NlaCard from={period.from} to={period.to} market={market || undefined} label={period.label} periodKey={period.key} />
+        </Suspense>
 
         {/* What sells: seats per sale and ticket type */}
         <div className="grid lg:grid-cols-2 gap-4">

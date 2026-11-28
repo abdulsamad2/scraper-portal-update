@@ -2,6 +2,7 @@
 import mongoose from 'mongoose';
 import dbConnect from '@/lib/dbConnect';
 import { Order } from '@/models/orderModel';
+import { originsFor } from '@/lib/orderOrigin';
 
 /**
  * ── Order sync from Automatiq ────────────────────────────────────────────────
@@ -115,7 +116,32 @@ export async function upsertApiOrders(apiOrders: any[]): Promise<{ incomingOrder
   });
 
   await Order.bulkWrite(ops, { ordered: false });
-  return { incomingOrderIds, newOrderIds: incomingOrderIds.filter((id) => !existingMap.has(id)) };
+  const newOrderIds = incomingOrderIds.filter((id) => !existingMap.has(id));
+  await saveOrigins(apiOrders.filter((o) => !existingMap.has(o.order_id)));
+  return { incomingOrderIds, newOrderIds };
+}
+
+/**
+ * Where each new order's listing came from: drop, price cut, or a listing unchanged for days. Worked
+ * out once, when the order is first seen, because the listing row is gone soon after a sale and the
+ * listing log only keeps replaced versions three days. Never throws: an order must save without it.
+ */
+async function saveOrigins(newOrders: any[]) {
+  if (newOrders.length === 0) return;
+  try {
+    const origins = await originsFor(newOrders.map((o) => ({
+      order_id: o.order_id,
+      custom_inventory_id: o.custom_inventory_id != null ? String(o.custom_inventory_id) : null,
+      order_date: o.order_date ? apiDate(o.order_date) : null,
+      pos_event_id: o.pos_event_id || null,
+      section: o.section || null,
+      quantity: o.quantity ?? null,
+    })));
+    const ops = [...origins].map(([order_id, origin]) => ({ updateOne: { filter: { order_id, origin: { $exists: false } }, update: { $set: { origin } } } }));
+    if (ops.length) await Order.bulkWrite(ops, { ordered: false });
+  } catch (error) {
+    console.error('[orders] could not work out order origins:', error);
+  }
 }
 
 /* ─────────────────────────── the background sweep ───────────────────────── */

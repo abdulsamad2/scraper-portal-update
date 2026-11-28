@@ -13,4 +13,10 @@ export async function register() {
   startListingStatus();
   const { startDropPurge } = await import('./lib/dropPurge');
   startDropPurge();
+  const { startSyncChecks } = await import('./lib/syncSpeed');
+  startSyncChecks();
+  const { startDropArchive } = await import('./lib/dropHistory');
+  startDropArchive();
+  const { startAnalysisWarmup } = await import('./lib/analysisWarmup');
+  startAnalysisWarmup();
 }

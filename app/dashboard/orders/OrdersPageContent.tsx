@@ -7,6 +7,7 @@ interface ResolvedSearchParams {
   status?: string;
   search?: string;
   marketplace?: string;
+  origin?: string;
   perPage?: string;
   sortBy?: string;
   sortOrder?: string;
@@ -22,6 +23,7 @@ export default async function OrdersPageContent({ searchParams }: PageProps) {
   const page = parseInt(sp.page || '1');
   const search = sp.search || '';
   const marketplace = sp.marketplace || '';
+  const origin = sp.origin || '';
   const sortBy = sp.sortBy || 'order_date';
   const sortOrder = (sp.sortOrder || 'desc') as 'asc' | 'desc';
 
@@ -33,7 +35,7 @@ export default async function OrdersPageContent({ searchParams }: PageProps) {
 
   // Default page: pending only, no search/marketplace → show 20
   // Any other filter combination → show 100
-  const isDefaultView = statusParam === 'pending' && !search && !marketplace;
+  const isDefaultView = statusParam === 'pending' && !search && !marketplace && !origin;
   const perPage = parseInt(sp.perPage || (isDefaultView ? '20' : '100'));
   const urlStatuses = statusParam ? statusParam.split(',').filter(Boolean) : [];
 
@@ -61,6 +63,7 @@ export default async function OrdersPageContent({ searchParams }: PageProps) {
   if (marketplace && marketplace !== 'all') {
     filters.marketplace = marketplace;
   }
+  if (origin) filters.origin = origin;
 
   // Fetch data server-side
   const [result, tabCounts] = await Promise.all([
@@ -79,6 +82,7 @@ export default async function OrdersPageContent({ searchParams }: PageProps) {
       perPage={perPage}
       search={search}
       marketplace={marketplace}
+      origin={origin}
       statusFilter={urlStatuses}
       sortBy={sortBy}
       sortOrder={sortOrder}

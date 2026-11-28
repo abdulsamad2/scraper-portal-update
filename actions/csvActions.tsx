@@ -40,6 +40,8 @@ import { TcEvent } from '../models/tcEventModel';
 import { SchedulerSettings } from '../models/schedulerModel';
 import { AutoDeleteSettings } from '../models/autoDeleteModel';
 import { ExclusionRules } from '../models/exclusionRulesModel';
+import { VenueExclusion } from '../models/venueExclusionModel';
+import { rulesForEvent, isExcluded as isVenueExcluded, type VenueExclusion as VenueExclusionRule, type EventForRules } from '@/lib/venueExclusionRules';
 import SyncService from '../lib/syncService';
 import { createErrorLog } from './errorLogActions';
 import { deleteExpiredEvents, getExpiredEventsStats, deletePassedEvents, deleteDropsForPassedEvents, rememberLowSeatStops } from './autoDeleteActions';
@@ -58,7 +60,9 @@ import {
 } from '@/lib/dominatedListings';
 import { calculateSplitConfiguration } from '@/lib/csvSplits';
 import { loadGoFacts, saveExportCounts, loadExportCounts, GO_BACKTEST_DAYS } from '@/lib/scorecardData';
-import { RETURN_HOLD_MIN, RETURN_HOLD_CAP_MIN, UNDERCUT_PCT, heldAfterGone, isUndercut } from '@/lib/dropHold';
+import { RETURN_HOLD_MIN, RETURN_HOLD_CAP_MIN, UNDERCUT_PCT, heldAfterGone, isUndercut, cutPct } from '@/lib/dropHold';
+import { recordDropJoins, type HeldRow } from '@/lib/dropJoins';
+import { recordListingVersions } from '@/lib/orderOrigin';
 import { normalizeGoRule, matchGoRule, goHolds, goReleased, backtestGoRule, type GoGroup } from '@/lib/goRule';
 import { buildCsvNoteRules, eventInternalNotes, normalizeNoteLists, includesNote, hasGoNote, GO_NOTE, type CsvNoteRules } from '@/lib/csvNotes';
 import { changedEvents, dropStaleRows, type VersionMap } from '@/lib/inventoryRecheck';
@@ -169,6 +173,8 @@ interface CsvRow {
   rowRank?: number | null;
   /** Internal only — the inventory row's _id, for the pre-upload re-check (lib/inventoryRecheck). */
   doc_id?: string;
+  /** Internal only — when the inventory row was created (its last change), ms, for the listing version log. */
+  listed_at?: number | null;
 }
 
 const csvColumns = [
@@ -237,6 +243,20 @@ function getPriceAdjustmentPercentage(): number {
 // queries per chunk (Event.find + ExclusionRules.find). Hoisting those reads
 // to a single round each removes O(chunks) redundant queries.
 type ExclusionFilter = (record: CsvRow) => boolean;
+/** Why the drop hold withheld a listing, and how far under its reference price it was. */
+type DropHold = { reason: 'new_seats' | 'price_cut' | 'returned' | 'undercut'; cutPct: number | null; detectedAt: number | null };
+type DropHoldFilter = ExclusionFilter & { holdOf?: (record: CsvRow) => DropHold | null };
+
+/** A withheld listing as the drop-join log stores it. */
+function heldRow(r: CsvRow, filter: DropHoldFilter): HeldRow {
+  const h = filter.holdOf?.(r);
+  return {
+    inventory_id: r.inventory_id, event_id: r.event_id, event_name: r.event_name, event_date: r.event_date,
+    section: r.section, row: r.row, seats: r.seats, quantity: r.quantity, list_price: r.list_price,
+    reason: h?.reason ?? 'new_seats', cutPct: h?.cutPct ?? null, detectedAt: h?.detectedAt ?? null,
+    cost: r.cost, face_price: r.face_price, tags: r.tags ?? '', listed_at: r.listed_at ?? null,
+  };
+}
 const ALLOW_ALL: ExclusionFilter = () => true;
 
 interface SectionRowExclusion {
@@ -264,7 +284,7 @@ interface SectionRowExclusion {
  */
 const QUARANTINE_MAX_AGE_MIN = Number(process.env.DROP_QUARANTINE_MAX_AGE_MIN ?? 120);
 
-async function buildDropQuarantineFilter(mappingIds: string[]): Promise<ExclusionFilter> {
+async function buildDropQuarantineFilter(mappingIds: string[]): Promise<DropHoldFilter> {
   if (mappingIds.length === 0) return ALLOW_ALL;
 
   try {
@@ -284,9 +304,10 @@ async function buildDropQuarantineFilter(mappingIds: string[]): Promise<Exclusio
         detectedAt: { $gt: new Date(Date.now() - holdMs) },
         $or: [{ lastSeenAt: { $gte: staleCutoff } }, { detectedAt: { $gte: staleCutoff } }],
       },
-      { eventId: 1, section: 1, row: 1, newSeats: 1, _id: 0 }
+      { eventId: 1, section: 1, row: 1, newSeats: 1, kind: 1, listPrice: 1, oldPrice: 1, detectedAt: 1, _id: 0 }
     ).lean() as unknown as Array<{
       eventId?: string; section?: string; row?: string; newSeats?: string[];
+      kind?: string; listPrice?: number; oldPrice?: number; returned?: boolean; detectedAt?: Date; goneAt?: Date;
     }>;
     // Seats that vanished recently and may be back. Each return used to count as a brand-new drop, and only if the
     // tracker logged it (it did for a third); now the seats stay out for an hour after they last went gone, and an
@@ -303,7 +324,7 @@ async function buildDropQuarantineFilter(mappingIds: string[]): Promise<Exclusio
       b.times++;
       b.last = Math.max(b.last, d.goneAt ? new Date(d.goneAt).getTime() : 0);
     }
-    const returned = [...goneBlocks.values()].filter((b) => heldAfterGone(b.times, b.last, now)).map((b) => b.d);
+    const returned = [...goneBlocks.values()].filter((b) => heldAfterGone(b.times, b.last, now)).map((b) => ({ ...b.d, returned: true }));
     const activeDropCount = drops.length;
     drops.push(...returned);
 
@@ -324,15 +345,20 @@ async function buildDropQuarantineFilter(mappingIds: string[]): Promise<Exclusio
     const key = (mid: string, section: string, row: string) =>
       `${mid}|${String(section).trim().toUpperCase()}|${String(row).trim().toUpperCase()}`;
 
-    // section/row → the seat numbers still under quarantine
-    const quarantined = new Map<string, Set<string>>();
+    // section/row → the seat numbers still under quarantine, each with why it is held (the first reason wins)
+    const quarantined = new Map<string, { hold: DropHold; seats: Map<string, DropHold> }>();
+    const hold = (k: string, seats: unknown[], h: DropHold) => {
+      const q = quarantined.get(k) ?? quarantined.set(k, { hold: h, seats: new Map() }).get(k)!;
+      for (const s of seats) { const seat = String(s).trim(); if (!q.seats.has(seat)) q.seats.set(seat, h); }
+    };
     for (const d of drops) {
       const mid = d.eventId ? eventIdToMappingId.get(d.eventId) : undefined;
       if (!mid || !wanted.has(mid)) continue;
-      const k = key(mid, d.section ?? '', d.row ?? '');
-      let set = quarantined.get(k);
-      if (!set) { set = new Set(); quarantined.set(k, set); }
-      for (const seat of d.newSeats ?? []) set.add(String(seat).trim());
+      // For seats that came back, the moment they last went gone; otherwise when the tracker saw the drop
+      const detectedAt = d.returned ? (d.goneAt ? new Date(d.goneAt).getTime() : null) : (d.detectedAt ? new Date(d.detectedAt).getTime() : null);
+      hold(key(mid, d.section ?? '', d.row ?? ''), d.newSeats ?? [], d.returned
+        ? { reason: 'returned', cutPct: null, detectedAt }
+        : d.kind === 'price_cut' ? { reason: 'price_cut', cutPct: cutPct(d.listPrice, d.oldPrice), detectedAt } : { reason: 'new_seats', cutPct: null, detectedAt });
     }
     // A new price far under everything settled in its section, whether or not the tracker called it a price cut.
     // A repriced seat gets a new row, so a row younger than the hold is a price that has not yet proven itself.
@@ -340,8 +366,8 @@ async function buildDropQuarantineFilter(mappingIds: string[]): Promise<Exclusio
     if (UNDERCUT_PCT > 0) {
       const young = await ConsecutiveGroup.find(
         { mapping_id: { $in: mappingIds }, createdAt: { $gte: new Date(now - holdMs) } },
-        { mapping_id: 1, section: 1, row: 1, seats: 1, 'inventory.listPrice': 1, _id: 0 }
-      ).lean() as unknown as Array<{ mapping_id?: string; section?: string; row?: string; seats?: unknown[]; inventory?: { listPrice?: number } }>;
+        { mapping_id: 1, section: 1, row: 1, seats: 1, 'inventory.listPrice': 1, createdAt: 1, _id: 0 }
+      ).lean() as unknown as Array<{ mapping_id?: string; section?: string; row?: string; seats?: unknown[]; inventory?: { listPrice?: number }; createdAt?: Date }>;
       if (young.length > 0) {
         const settled = await ConsecutiveGroup.aggregate([
           { $match: { mapping_id: { $in: [...new Set(young.map((y) => y.mapping_id))] }, createdAt: { $lt: new Date(now - holdMs) } } },
@@ -352,10 +378,8 @@ async function buildDropQuarantineFilter(mappingIds: string[]): Promise<Exclusio
           const mid = String(y.mapping_id ?? '');
           if (!isUndercut(y.inventory?.listPrice, settledMin.get(`${mid}|${y.section}`))) continue;
           undercut++;
-          const k = key(mid, y.section ?? '', y.row ?? '');
-          let set = quarantined.get(k);
-          if (!set) { set = new Set(); quarantined.set(k, set); }
-          for (const seat of y.seats ?? []) set.add(String((seat as { number?: unknown })?.number ?? seat).trim());
+          hold(key(mid, y.section ?? '', y.row ?? ''), (y.seats ?? []).map((seat) => (seat as { number?: unknown })?.number ?? seat),
+            { reason: 'undercut', cutPct: cutPct(y.inventory?.listPrice, settledMin.get(`${mid}|${y.section}`)), detectedAt: y.createdAt ? new Date(y.createdAt).getTime() : null });
         }
       }
     }
@@ -366,9 +390,9 @@ async function buildDropQuarantineFilter(mappingIds: string[]): Promise<Exclusio
       `${returned.length} block(s) that went gone in the last ${RETURN_HOLD_CAP_MIN} min, ${undercut} new listing(s) ${UNDERCUT_PCT}%+ under their section`
     );
 
-    return (record) => {
-      const set = quarantined.get(key(record.event_id, record.section, record.row));
-      if (!set) return true;
+    const holdOf = (record: CsvRow): DropHold | null => {
+      const q = quarantined.get(key(record.event_id, record.section, record.row));
+      if (!q) return null;
 
       // GA / lawn rows carry no seat numbers, so seat-level matching is
       // impossible — withhold the whole section/row while it is quarantined.
@@ -376,10 +400,12 @@ async function buildDropQuarantineFilter(mappingIds: string[]): Promise<Exclusio
         .split(',')
         .map((x) => x.trim())
         .filter(Boolean);
-      if (seats.length === 0) return false;
+      if (seats.length === 0) return q.hold;
 
-      return !seats.some((seat) => set.has(seat));
+      for (const seat of seats) { const h = q.seats.get(seat); if (h) return h; }
+      return null;
     };
+    return Object.assign((record: CsvRow) => !holdOf(record), { holdOf });
   } catch (error) {
     // Never let a quarantine failure block an export — log and export normally.
     console.error('[CSV] Drop quarantine filter failed, exporting without it:', error);
@@ -424,24 +450,30 @@ async function buildExclusionFilter(mappingIds: string[]): Promise<ExclusionFilt
   if (mappingIds.length === 0) return ALLOW_ALL;
 
   try {
-    const events = await Event.find(
-      { mapping_id: { $in: mappingIds } },
-      { _id: 1, mapping_id: 1 }
-    ).lean();
+    const [events, venueRules] = await Promise.all([
+      Event.find(
+        { mapping_id: { $in: mappingIds } },
+        { _id: 1, mapping_id: 1, Venue: 1, eventType: 1, Event_Name: 1 }
+      ).lean(),
+      VenueExclusion.find({ isActive: true }).lean() as unknown as Promise<VenueExclusionRule[]>,
+    ]);
     if (events.length === 0) return ALLOW_ALL;
 
     const objectIdToMappingId = new Map<string, string>();
     const eventIds: string[] = [];
+    // Venue-wide rules (lib/venueExclusionRules) resolved to each event once, keyed by mapping_id
+    const venueByMappingId = new Map<string, VenueExclusionRule[]>();
     for (const e of events) {
       const oid = String(e._id);
       objectIdToMappingId.set(oid, e.mapping_id);
       eventIds.push(oid);
+      const applies = venueRules.length ? rulesForEvent(e as EventForRules, venueRules) : [];
+      if (applies.length) venueByMappingId.set(e.mapping_id, applies);
     }
 
     const rules = await ExclusionRules.find(
       { eventId: { $in: eventIds }, isActive: true }
     ).lean();
-    if (rules.length === 0) return ALLOW_ALL;
 
     // Key by mapping_id so per-record lookup is one Map.get against the value
     // already stored in CsvRow.event_id.
@@ -453,9 +485,11 @@ async function buildExclusionFilter(mappingIds: string[]): Promise<ExclusionFilt
         rulesByMappingId.set(mid, sectionRules);
       }
     }
-    if (rulesByMappingId.size === 0) return ALLOW_ALL;
+    if (rulesByMappingId.size === 0 && venueByMappingId.size === 0) return ALLOW_ALL;
 
     return (record) => {
+      const venueRulesHere = venueByMappingId.get(record.event_id);
+      if (venueRulesHere && isVenueExcluded(record.section, record.row, venueRulesHere)) return false;
       const sectionRules = rulesByMappingId.get(record.event_id);
       if (!sectionRules) return true;
       for (const exclusion of sectionRules) {
@@ -693,6 +727,7 @@ const CSV_PROJECTION = {
   'inventory.zone': 1,
   'inventory.shown_quantity': 1,
   'inventory.passthrough': 1,
+  'createdAt': 1,
 } as const;
 
 /**
@@ -878,6 +913,7 @@ export async function generateInventoryCsv(eventUpdateFilterMinutes: number = 0)
       ]);
       let dominatedEvents = startDominated; // read again by the pre-upload re-check
       let quarantinedCount = 0;
+      const held: HeldRow[] = []; // withheld by the drop hold, for the drop-join log
       const minSeatFilter: number = schedulerSettings?.minSeatFilter ?? 0;
       const minSeatFilterMode: 'section' | 'row' = schedulerSettings?.minSeatFilterMode ?? 'section';
       const noteRules = await withEventNotes(buildCsvNoteRules(schedulerSettings), schedulerSettings);
@@ -921,7 +957,7 @@ export async function generateInventoryCsv(eventUpdateFilterMinutes: number = 0)
             if (isBlockedVenueState(r)) { excludedCount++; continue; }
             if (!exclusionFilter(r)) { excludedCount++; continue; }
             // Unproven drops are withheld until they have been on sale long enough
-            if (!dropQuarantineFilter(r)) { excludedCount++; quarantinedCount++; continue; }
+            if (!dropQuarantineFilter(r)) { excludedCount++; quarantinedCount++; held.push(heldRow(r, dropQuarantineFilter)); continue; }
             if (rowModeMinSeat && !rowModeMinSeat(r)) { excludedCount++; continue; }
             filteredRecords.push(r);
           }
@@ -991,7 +1027,8 @@ export async function generateInventoryCsv(eventUpdateFilterMinutes: number = 0)
           const live = changed.size > 0 ? await readLiveDocIds([...changed]) : new Set<string>();
           const stale = dropStaleRows(filteredRecords, changed, live);
           const afterStale = stale.kept.length;
-          filteredRecords = stale.kept.filter(lateHold);
+          filteredRecords = [];
+          for (const r of stale.kept) { if (lateHold(r)) filteredRecords.push(r); else held.push(heldRow(r, lateHold)); }
           const lateHeld = afterStale - filteredRecords.length;
           const afterHold = filteredRecords.length;
           filteredRecords = filteredRecords.filter(lateExclusion);
@@ -1040,6 +1077,8 @@ export async function generateInventoryCsv(eventUpdateFilterMinutes: number = 0)
 
       // What each event sent, after every filter: the -gotick preview on the Export CSV page reads it
       await saveExportCounts(filteredRecords);
+      await recordDropJoins(held, filteredRecords);
+      recordListingVersions(filteredRecords);
 
       // Optimized CSV generation using streaming approach
       const csvString = await generateCsvString(filteredRecords);
@@ -1080,6 +1119,7 @@ export async function generateInventoryCsv(eventUpdateFilterMinutes: number = 0)
 // Interface for the document structure from MongoDB aggregation
 interface ConsecutiveGroupDocument {
   _id?: string;
+  createdAt?: Date | string;
   inventory?: {
     inventoryId?: number;
     quantity?: number;
@@ -1290,6 +1330,7 @@ async function processBatch(batch: ConsecutiveGroupDocument[], noteRules: CsvNot
       passthrough: inventory?.passthrough || "",
       rowRank: typeof inventory?.rowRank === 'number' ? inventory.rowRank : null,
       doc_id: doc._id ? String(doc._id) : undefined,
+      listed_at: doc.createdAt ? new Date(doc.createdAt).getTime() : null,
     } as CsvRow;
   });
 }

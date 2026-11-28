@@ -9,6 +9,7 @@ interface PageProps {
     status?: string;       // comma-separated: "invoiced,pending"
     search?: string;
     marketplace?: string;
+    origin?: string;
     perPage?: string;
     sortBy?: string;
     sortOrder?: string;

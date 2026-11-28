@@ -46,3 +46,19 @@ test('drops search: every word narrows; a number is a section or row, exactly', 
   assert.deepEqual(dropSearchClauses('GA')[0].$or.map((x) => Object.keys(x)[0]), ['section', 'row'], 'a short code is a section or row');
   assert.equal(dropSearchClauses('a.b(c')[0].$or[0].joinedName.$regex, 'a\\.b\\(c', 'typed punctuation is not a pattern');
 });
+
+test('a cut is measured against the price it came from', async () => {
+  const { cutPct } = await import('../lib/dropHold.ts');
+  assert.equal(cutPct(60, 100), 40);
+  assert.equal(cutPct(100, 100), 0);
+  assert.equal(cutPct(null, 100), null);
+  assert.equal(cutPct(50, 0), null);
+});
+
+test('an NLA on a joined drop outranks a sale; no orders is none', async () => {
+  const { joinOutcome } = await import('../lib/dropHold.ts');
+  assert.equal(joinOutcome([{ status: 'delivered' }, { status: 'rejected' }]), 'nla');
+  assert.equal(joinOutcome([{ status: 'delivered' }]), 'sold');
+  assert.equal(joinOutcome([{ status: 'invoiced' }]), 'open');
+  assert.equal(joinOutcome([]), 'none');
+});
