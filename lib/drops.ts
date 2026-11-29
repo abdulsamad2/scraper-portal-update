@@ -363,8 +363,8 @@ export async function fetchDrops(filters: DropFilters = {}) {
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
   const dropSettings = await DropSettings.findOne(
     { key: 'singleton' },
-    { priceDropPct: 1, priceDropAlertPct: 1, discordWebhookUrl: 1 },
-  ).lean() as { priceDropPct?: number; priceDropAlertPct?: number; discordWebhookUrl?: string } | null;
+    { priceDropPct: 1, priceDropAlertPct: 1, discordWebhookUrl: 1, cutKeepPct: 1 },
+  ).lean() as { priceDropPct?: number; priceDropAlertPct?: number; discordWebhookUrl?: string; cutKeepPct?: number } | null;
 
   return {
     stats,
@@ -383,6 +383,7 @@ export async function fetchDrops(filters: DropFilters = {}) {
     priceDropAlertPct: dropSettings?.priceDropAlertPct ?? 50,
     /** Discord webhook price cuts are announced on; empty = no alerts. */
     discordWebhookUrl: dropSettings?.discordWebhookUrl ?? '',
+    cutKeepPct: dropSettings?.cutKeepPct ?? 0,
     drops: JSON.parse(JSON.stringify(enriched)) as DropRecord[],
   };
 }

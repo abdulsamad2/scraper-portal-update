@@ -17,6 +17,8 @@ export async function register() {
   startSyncChecks();
   const { startDropArchive } = await import('./lib/dropHistory');
   startDropArchive();
+  const { startDropWatch } = await import('./lib/dropWatch');
+  startDropWatch();
   const { startAnalysisWarmup } = await import('./lib/analysisWarmup');
   startAnalysisWarmup();
 }

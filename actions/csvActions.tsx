@@ -61,7 +61,7 @@ import {
 import { calculateSplitConfiguration } from '@/lib/csvSplits';
 import { loadGoFacts, saveExportCounts, loadExportCounts, GO_BACKTEST_DAYS } from '@/lib/scorecardData';
 import { RETURN_HOLD_MIN, RETURN_HOLD_CAP_MIN, UNDERCUT_PCT, heldAfterGone, isUndercut, cutPct } from '@/lib/dropHold';
-import { recordDropJoins, type HeldRow } from '@/lib/dropJoins';
+import { recordDropJoins, loadCutKeep, applyCutKeep, type HeldRow } from '@/lib/dropJoins';
 import { recordListingVersions } from '@/lib/orderOrigin';
 import { normalizeGoRule, matchGoRule, goHolds, goReleased, backtestGoRule, type GoGroup } from '@/lib/goRule';
 import { buildCsvNoteRules, eventInternalNotes, normalizeNoteLists, includesNote, hasGoNote, GO_NOTE, type CsvNoteRules } from '@/lib/csvNotes';
@@ -912,6 +912,8 @@ export async function generateInventoryCsv(eventUpdateFilterMinutes: number = 0)
         readInventoryVersions(eventMappingIds),
       ]);
       let dominatedEvents = startDominated; // read again by the pre-upload re-check
+      // Extra margin on recent price-cut and undercut drops; empty unless the setting is on (lib/cutKeep)
+      const cutKeep = await loadCutKeep();
       let quarantinedCount = 0;
       const held: HeldRow[] = []; // withheld by the drop hold, for the drop-join log
       const minSeatFilter: number = schedulerSettings?.minSeatFilter ?? 0;
@@ -952,6 +954,7 @@ export async function generateInventoryCsv(eventUpdateFilterMinutes: number = 0)
         }
         if (enrichedDocs.length > 0) {
           const processedBatch = await processBatch(enrichedDocs, noteRules);
+          applyCutKeep(processedBatch, cutKeep);
           producedCount += processedBatch.length;
           for (const r of processedBatch) {
             if (isBlockedVenueState(r)) { excludedCount++; continue; }
@@ -1510,6 +1513,7 @@ export async function* generateInventoryCsvStream(
     // export with N chunks that was 2N redundant DB round-trips.
     const exclusionFilter = await buildExclusionFilter(eventMappingIds);
     const dropQuarantineFilter = await buildDropQuarantineFilter(eventMappingIds);
+    const cutKeep = await loadCutKeep();
     const dominatedEvents = await loadDominatedListingsEvents(eventMappingIds);
     let quarantinedCount = 0;
 
@@ -1602,6 +1606,7 @@ export async function* generateInventoryCsvStream(
 
         if (enrichedDocs.length > 0) {
           const processedBatch = await processBatch(enrichedDocs, noteRules);
+          applyCutKeep(processedBatch, cutKeep);
           const beforeBatchFilters = processedBatch.length;
           // Single-pass filter: blocked states + exclusion rules + row-mode
           // min-seat. Section-mode min-seat and dominated listings

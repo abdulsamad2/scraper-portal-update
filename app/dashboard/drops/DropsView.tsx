@@ -8,6 +8,7 @@ import { fetchDrops } from '@/lib/drops';
 import type { DropDateRange, DropSort, DropRecord } from '@/lib/drops';
 import { acknowledgeDrop, acknowledgeAllDrops, setDropHoldMinutes, setPriceDropSettings } from '@/actions/dropActions';
 import DropsLive from './DropsLive';
+import { DropWatchAlert } from '@/models/dropWatchModel';
 
 /**
  * Server-rendered drops view. All filter state lives in the URL, so filtering
@@ -86,8 +87,11 @@ function duration(seconds?: number | null) {
 
 export default async function DropsView({
   searchParams,
+  afterRules,
 }: {
   searchParams: Promise<DropsSearchParams>;
+  /** Shown between the hold rules and the list: the watch areas */
+  afterRules?: React.ReactNode;
 }) {
   const sp = await searchParams;
 
@@ -98,9 +102,11 @@ export default async function DropsView({
   const date = sp.date;
   const page = Math.max(1, parseInt(sp.page ?? '1', 10) || 1);
 
-  const { stats, drops, resolvedDate, total, totalPages, pageSize, freshCount, holdMinutes, priceDropPct, priceDropAlertPct, discordWebhookUrl } = await fetchDrops({
+  const { stats, drops, resolvedDate, total, totalPages, pageSize, freshCount, holdMinutes, priceDropPct, priceDropAlertPct, discordWebhookUrl, cutKeepPct } = await fetchDrops({
     status, search, dateRange: range, sort, date, page, pageSize: 25,
   });
+  // Drops on this page that set off a watch-area alert
+  const watched = new Set((await DropWatchAlert.find({ _id: { $in: drops.map((d) => String(d._id)) } }, { _id: 1 }).lean()).map((a) => String(a._id)));
 
   /** Build a link that changes one filter and preserves the rest. */
   const hrefWith = (patch: Partial<DropsSearchParams>) => {
@@ -281,6 +287,20 @@ export default async function DropsView({
             </div>
           </div>
 
+          <div className="mt-4 rounded-lg bg-slate-50 p-3">
+            <label htmlFor="cutKeepPct" className="block text-xs font-medium text-slate-600 mb-1">Keep part of the cut as margin</label>
+            <div className="flex items-center gap-2">
+              <input id="cutKeepPct" type="number" name="cutKeepPct" defaultValue={cutKeepPct} min={0} max={75} className={FIELD + ' w-20'} />
+              <span className="text-sm text-slate-500">% of the cut</span>
+              <span className={`ml-auto text-[11px] font-semibold px-2 py-1 rounded-full ${cutKeepPct > 0 ? 'bg-green-100 text-green-700' : 'bg-slate-200 text-slate-600'}`}>{cutKeepPct > 0 ? 'On' : 'Off'}</span>
+            </div>
+            <p className="text-[11px] text-slate-500 mt-1.5 leading-relaxed">
+              A price-cut or undercut drop is normally listed at our markup over its new, lower cost, so the buyer gets the whole cut.
+              At 25, a listing that came in 40% cheaper is listed 30% cheaper instead, and the difference is extra profit.
+              It applies for 24 hours from the start of the hold, then the listing goes back to its plain price. 0 turns it off.
+            </p>
+          </div>
+
           <div className="mt-4">
             <label htmlFor="discordWebhookUrl" className="flex items-center gap-1.5 text-xs font-medium text-slate-600 mb-1">
               {discordWebhookUrl
@@ -305,6 +325,8 @@ export default async function DropsView({
           </div>
         </form>
       </section>
+
+      {afterRules}
 
       {/* Filters — links, resolved on the server */}
       <div className="flex flex-wrap items-center gap-3">
@@ -458,7 +480,7 @@ export default async function DropsView({
               </div>
 
               <div className="divide-y divide-slate-100">
-                {eventDrops.map((d) => <DropRow key={d._id} drop={d} holdMinutes={holdMinutes} />)}
+                {eventDrops.map((d) => <DropRow key={d._id} drop={d} holdMinutes={holdMinutes} watched={watched.has(String(d._id))} />)}
               </div>
             </div>
           ))}
@@ -600,7 +622,7 @@ function maturityProgress(drop: DropRecord, holdMs: number) {
   return { percent, label: `${seen}~${minutesLeft} min until it joins the CSV` };
 }
 
-function DropRow({ drop, holdMinutes }: { drop: DropRecord; holdMinutes: number }) {
+function DropRow({ drop, holdMinutes, watched }: { drop: DropRecord; holdMinutes: number; watched?: boolean }) {
   const gone = drop.status === 'gone';
   const maturity = maturityProgress(drop, holdMinutes * 60_000);
   const priceCut = drop.kind === 'price_cut';
@@ -642,6 +664,11 @@ function DropRow({ drop, holdMinutes }: { drop: DropRecord; holdMinutes: number 
         )}
         {!drop.seen && (
           <span className="block mt-1.5 text-[10px] font-semibold text-red-600 uppercase tracking-wide">New</span>
+        )}
+        {watched && (
+          <span className="mt-1.5 inline-flex items-center gap-1 rounded-full bg-purple-100 px-2 py-0.5 text-[10px] font-semibold text-purple-800" title="This drop landed in one of your watch areas and was alerted">
+            <BellRing className="w-3 h-3" aria-hidden /> Watched
+          </span>
         )}
       </div>
 

@@ -1,6 +1,7 @@
 'use client';
 
 import Link from 'next/link';
+import WatchAlerts from './WatchAlerts';
 import { usePathname, useRouter } from 'next/navigation';
 import { canAccess, type Role } from '@/lib/access';
 import { useState, useEffect } from 'react';
@@ -359,6 +360,7 @@ const DashboardShell = ({ children, initialMe, initialFlags }: { children: React
           {children}
         </div>
       </main>
+      <WatchAlerts />
     </div>
   );
 };

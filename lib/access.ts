@@ -17,7 +17,7 @@ export const SECTIONS: Array<{ key: string; label: string; description: string; 
   { key: 'orders', label: 'Orders and purchase accounts', description: 'Handle orders, deliveries and buying accounts', pages: ['/dashboard/orders'], apis: ['/api/orders', '/api/accounts'] },
   { key: 'export', label: 'Export and auto-stop', description: 'What is sent to Automatiq and when; can change what is on sale', pages: ['/dashboard/export-csv'], apis: ['/api/export-csv', '/api/generate-csv', '/api/download-csv', '/api/csv-status', '/api/csv-scheduler', '/api/auto-delete', '/api/danger-upload-csv'] },
   { key: 'scorecard', label: 'Scorecard', description: 'Sales, revenue and marketplace results', pages: ['/dashboard/scorecard'], apis: [] },
-  { key: 'drops', label: 'Drops', description: 'New seats and price cuts as they appear', pages: ['/dashboard/drops'], apis: [] },
+  { key: 'drops', label: 'Drops', description: 'New seats and price cuts as they appear', pages: ['/dashboard/drops'], apis: ['/api/drops'] },
   { key: 'coverage', label: 'Coverage', description: 'How well events are being scraped', pages: ['/dashboard/coverage'], apis: ['/api/coverage'] },
   { key: 'proxies', label: 'Proxies', description: 'Scraper network settings', pages: ['/dashboard/proxies'], apis: [] },
 ];

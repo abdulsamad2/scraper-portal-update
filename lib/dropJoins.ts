@@ -6,6 +6,8 @@ import { blockKey } from '@/lib/orderOriginRules';
 import { queueSyncChecks, liveTimesFor } from '@/lib/syncSpeed';
 import { cached } from '@/lib/serverCache';
 import { keyTime } from '@/lib/eventIndex';
+import { DropSettings } from '@/models/dropSettingsModel';
+import { keepFactor } from '@/lib/cutKeep';
 
 /**
  * The drop-join log: which listings the drop hold kept out of the CSV, when each finally
@@ -173,4 +175,36 @@ async function readDropJoinsPage({ from, reason, outcome, page, pageSize }: { fr
   const live = await liveTimesFor(slice.map((j) => j.inventoryId));
   for (const j of slice) j.markets = live.get(j.inventoryId);
   return { rows: slice, total: filtered.length, pages, capped, totals: [...totals.values()].sort((a, b) => b.joined - a.joined) };
+}
+
+/** A lift lasts this long from the start of the hold; an unsold listing then goes back to its plain price. */
+const KEEP_HOURS = Number(process.env.CUT_KEEP_HOURS ?? 24);
+
+/**
+ * The price lift for this build: listing id to the factor its list price is multiplied by (lib/cutKeep). Only
+ * price-cut and undercut drops held in the last KEEP_HOURS, and only the exact listing that was held: a later
+ * reprice gets a new id and its own plain price. Empty when the setting is off. Never throws: a build must not
+ * fail over extra margin.
+ */
+export async function loadCutKeep(): Promise<Map<number, number>> {
+  const out = new Map<number, number>();
+  try {
+    const keep = (await DropSettings.findOne({ key: 'singleton' }, { cutKeepPct: 1 }).lean() as { cutKeepPct?: number } | null)?.cutKeepPct ?? 0;
+    if (!(keep > 0)) return out;
+    const joins = await DropJoin.find(
+      { reason: { $in: ['price_cut', 'undercut'] }, cutPct: { $gt: 0 }, heldAt: { $gte: new Date(Date.now() - KEEP_HOURS * 3_600_000) } },
+      { inventoryId: 1, cutPct: 1, _id: 0 },
+    ).lean() as unknown as Array<{ inventoryId: number; cutPct: number }>;
+    for (const j of joins) { const f = keepFactor(j.cutPct, keep); if (f > 1) out.set(j.inventoryId, f); }
+    if (out.size) console.log(`[CSV] Keep ${keep}% of the cut: ${out.size} recent price-cut and undercut drop(s) eligible`);
+  } catch (error) {
+    console.error('[CSV] Cut-keep lift not loaded, prices unchanged:', error);
+  }
+  return out;
+}
+
+/** Apply the lift to a batch of CSV rows in place. */
+export function applyCutKeep<T extends { inventory_id: number; list_price: number }>(rows: T[], lift: Map<number, number>): void {
+  if (lift.size === 0) return;
+  for (const r of rows) { const f = lift.get(r.inventory_id); if (f) r.list_price = Number((r.list_price * f).toFixed(2)); }
 }

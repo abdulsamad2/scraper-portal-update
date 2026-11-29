@@ -19,6 +19,9 @@ const dropSettingsSchema = new mongoose.Schema(
     priceDropAlertPct: { type: Number, default: 50, min: 0, max: 95 },
     // Discord webhook the scraper announces price cuts on. Empty = no alerts.
     discordWebhookUrl: { type: String, default: "" },
+    // Portal only: the share of a price-cut or undercut drop's cut kept as extra margin when it is listed
+    // (lib/cutKeep). 0 = off: the whole cut is passed on, as before.
+    cutKeepPct: { type: Number, default: 0, min: 0, max: 75 },
     updatedBy: { type: String },
   },
   { timestamps: true, collection: "drop_settings" }
