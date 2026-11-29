@@ -3,7 +3,7 @@
  * events of one category (and sub category) or whose name contains some text. Applied in the CSV build next to the per-event rules
  * (actions/csvActions buildExclusionFilter). Pure, so the matching is tested without a database.
  */
-import { categoryOf } from './eventCategories.ts';
+import { categoryOf, asCategory } from './eventCategories.ts';
 
 export interface VenueExclusion {
   venue: string;
@@ -39,7 +39,7 @@ export function rulesForEvent<T extends VenueExclusion>(event: EventForRules, ru
   return rules.filter((r) =>
     r.isActive !== false
     && venueKey(r.venue) === venue
-    && (!r.category || r.category === c.category)
+    && (!r.category || asCategory(r.category) === c.category)
     && (!norm(r.subCategory) || norm(r.subCategory) === norm(c.subCategory))
     && (!norm(r.nameContains) || name.includes(norm(r.nameContains))));
 }

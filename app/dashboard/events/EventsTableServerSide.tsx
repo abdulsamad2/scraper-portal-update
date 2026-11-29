@@ -1,3 +1,4 @@
+import { categoryOf, sourceOf, eventTypeFor } from '@/lib/eventCategories';
 import React from 'react';
 import Link from 'next/link';
 import { 
@@ -97,20 +98,26 @@ const EVENT_TYPE_BADGE: Record<string, { cls: string; dot: string }> = {
   Other: { cls: 'bg-violet-100 text-violet-800 border-violet-300/80', dot: 'bg-violet-500' },
 };
 
-function EventTypeBadge({ type }: { type?: string | null }) {
-  if (!type) {
+/**
+ * One badge for what an event is: its sub category when it has one (NFL, Rock), else its event type (Concerts).
+ * Read from what is stored on the event, the Ticketmaster data kept on it, or its older league type, in that order.
+ */
+function EventTypeBadge({ event }: { event: Parameters<typeof categoryOf>[0] }) {
+  const c = categoryOf(event);
+  if (!c.category) {
     return (
-      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold border border-dashed border-slate-300 text-slate-400 bg-white">
+      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold border border-dashed border-slate-300 text-slate-400 bg-white" title="No event type yet">
         <span className="w-1.5 h-1.5 rounded-full bg-slate-300" aria-hidden="true" />
-        Unset
+        No type
       </span>
     );
   }
-  const cfg = EVENT_TYPE_BADGE[type] || EVENT_TYPE_BADGE.Other;
+  const cfg = EVENT_TYPE_BADGE[eventTypeFor(c) ?? 'Other'] || EVENT_TYPE_BADGE.Other;
+  const from = { ticketmaster: 'from Ticketmaster', manual: 'set by hand', guess: 'a guess from the league type, not yet confirmed by Ticketmaster' }[sourceOf(event) ?? 'manual'];
   return (
-    <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold border shadow-[inset_0_0_0_1px_rgba(255,255,255,0.5)] ${cfg.cls}`}>
+    <span title={`${c.category}${c.subCategory ? ` › ${c.subCategory}` : ''} (${from})`} className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold border shadow-[inset_0_0_0_1px_rgba(255,255,255,0.5)] ${cfg.cls}`}>
       <span className={`w-1.5 h-1.5 rounded-full ${cfg.dot}`} aria-hidden="true" />
-      {type}
+      {c.subCategory ?? c.category}
     </span>
   );
 }
@@ -404,7 +411,7 @@ export default async function EventsTableServerSide({ searchParams }: PageProps)
                               <EventTitle event={event} />
                             </Link>
                             <SourceBadge event={event} />
-                            {!isEvenue && <EventTypeBadge type={event.eventType} />}
+                            {!isEvenue && <EventTypeBadge event={event} />}
                           </div>
                           <div className="flex items-center gap-2 text-xs text-gray-500 mt-0.5 min-w-0">
                             {event.Venue && (
@@ -414,11 +421,6 @@ export default async function EventsTableServerSide({ searchParams }: PageProps)
                               </div>
                             )}
                             <span className="font-mono shrink-0 text-gray-400">{event.mapping_id || '—'}</span>
-                            {event.category && (
-                              <span className="shrink-0 text-gray-500 truncate" title="Category">
-                                {event.category}{event.subCategory ? ` › ${event.subCategory}` : ''}
-                              </span>
-                            )}
                           </div>
                         </div>
                       </td>
@@ -574,12 +576,7 @@ export default async function EventsTableServerSide({ searchParams }: PageProps)
                         <div className="flex items-center gap-2 mt-1">
                           <StatusBadge isActive={isActive} />
                           <SourceBadge event={event} />
-                          {!isEvenue && <EventTypeBadge type={event.eventType} />}
-                          {event.category && (
-                            <span className="text-xs text-gray-500 truncate">
-                              {event.category}{event.subCategory ? ` › ${event.subCategory}` : ''}
-                            </span>
-                          )}
+                          {!isEvenue && <EventTypeBadge event={event} />}
                         </div>
                       </div>
                       <EventTableActions

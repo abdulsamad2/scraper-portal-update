@@ -1,6 +1,7 @@
 'use client';
 import React, { createContext, useContext, useState, ReactNode } from 'react';
-import { EVENT_TYPES, isValidEventType, type EventType } from '@/lib/venueToSport';
+import { EVENT_TYPES, type EventType } from '@/lib/venueToSport';
+import { asCategory, categoryOf } from '@/lib/eventCategories';
 import { isEvenueUrl, isTicketmasterUrl, isTicketsComUrl } from '@/lib/evenue';
 
 // Define explicit form states instead of multiple boolean flags
@@ -76,7 +77,7 @@ const validationRules: {
   resaleMarkupAdjustment: (value: number) => boolean;
   brokerMarkupAdjustment: (value: number) => boolean;
   eventType: (value: string) => boolean;
-  category: () => boolean;
+  category: (value: string) => boolean;
   subCategory: () => boolean;
 } = {
   URL: (value: string) => isTicketmasterUrl(value) || isEvenueUrl(value) || isTicketsComUrl(value),
@@ -94,9 +95,9 @@ const validationRules: {
   standardMarkupAdjustment: () => true,
   resaleMarkupAdjustment: () => true,
   brokerMarkupAdjustment: () => true,
-  eventType: (value: string) => isValidEventType(value),
-  // Optional: filled from Ticketmaster when the event is saved if left blank.
-  category: () => true,
+  // No longer picked by hand: the server works it out from the event type and sub category
+  eventType: () => true,
+  category: (value: string) => !!asCategory(value),
   subCategory: () => true,
 };
 
@@ -115,9 +116,10 @@ const EVENUE_RESOLVED_FIELDS = [
   'Venue',
   'mapping_id',
   'inHandDate',
-  // eventType drives Ticketmaster markup adjustments and CSV filtering. eVenue
+  // The event type drives Ticketmaster markup adjustments and CSV filtering. eVenue
   // is primary inventory at a single markup, with no resale/broker split.
   'eventType',
+  'category',
 ] as const;
 
 const errorMessages = {
@@ -137,7 +139,7 @@ const errorMessages = {
   resaleMarkupAdjustment: "",
   brokerMarkupAdjustment: "",
   eventType: "Pick NFL, MLB, NHL, NBA, WNBA, MLS, College Football, Tennis, WWE, Monster Jam, Disney, or Other",
-  category: "",
+  category: "Pick an event type",
   subCategory: "",
 };
 
@@ -157,6 +159,7 @@ export function EventFormProvider({ children, initialData }: {
       return date.toISOString().slice(0, 16);
     };
 
+    const known = initialData ? categoryOf(initialData) : { category: null, subCategory: null };
     return {
       URL: { value: initialData?.URL || "", status: 'untouched' },
       Event_ID: { value: initialData?.Event_ID || "", status: 'untouched' },
@@ -174,8 +177,9 @@ export function EventFormProvider({ children, initialData }: {
       resaleMarkupAdjustment: { value: initialData?.resaleMarkupAdjustment ?? 0, status: 'untouched' },
       brokerMarkupAdjustment: { value: initialData?.brokerMarkupAdjustment ?? 0, status: 'untouched' },
       eventType: { value: initialData?.eventType ?? "", status: 'untouched' },
-      category: { value: initialData?.category ?? "", status: 'untouched' },
-      subCategory: { value: initialData?.subCategory ?? "", status: 'untouched' },
+      // An event saved before these fields existed still has a type: read it from what is on the event
+      category: { value: known.category ?? "", status: 'untouched' },
+      subCategory: { value: known.subCategory ?? "", status: 'untouched' },
     };
   };
 
@@ -227,6 +231,7 @@ export function EventFormProvider({ children, initialData }: {
       case "Skip_Scraping":
         return validationRules[name](value as boolean);
       case "category":
+        return validationRules.category(value as string);
       case "subCategory":
         return true;
       default:

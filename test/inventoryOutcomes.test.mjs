@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { ticketType, lastChange, changeLine, soldAfter, cutDepth, changeGroups, inCsv, inPortal, inSync, countBy, TYPE_ORDER } from '../lib/inventoryOutcomes.ts';
 
 test('ticket type: POS first by source, then tags, the listing record, the arrival check', () => {
-  assert.equal(ticketType({ from_csv: false, inventory_tags: 'STANDARD' }), 'POS listing (not our CSV)');
+  assert.equal(ticketType({ from_csv: false, inventory_tags: 'STANDARD' }), 'Removed from our CSV before it sold');
   assert.equal(ticketType({ from_csv: true, inventory_tags: 'RESALE,FAN,INVENTORY' }), 'Resale (fan)');
   assert.equal(ticketType({ from_csv: true, inventory_tags: 'Broker' }), 'Resale (broker)');
   assert.equal(ticketType({ from_csv: true, origin: { ticketType: 'Standard' } }), 'Standard');
@@ -55,14 +55,14 @@ test('the last thing the listing did before it sold, as a group and as a sentenc
 });
 
 test('where the NLA inventory was', () => {
-  assert.equal(inCsv({ from_csv: false }), 'No, POS listing');
+  assert.equal(inCsv({ from_csv: false }), 'No, already removed');
   assert.equal(inCsv({ from_csv: true, origin: { found: true, pulledMin: 12 } }), 'Pulled 12m before the sale');
   assert.equal(inCsv({ from_csv: true }), 'Yes');
   assert.equal(inPortal({ check: { portal: 'gone' } }), 'No, seats gone');
   assert.equal(inPortal({}), 'Not recorded');
   assert.equal(inSync({ check: { sync: 'had' } }), 'Yes');
   assert.equal(inSync({ reason: 'inventory_unknown' }), 'No (per NLA reason)');
-  assert.equal(inSync({ from_csv: false, reason: 'inventory_unknown' }), 'POS listing, not ours');
+  assert.equal(inSync({ from_csv: false, reason: 'inventory_unknown' }), 'Most likely still live there');
   assert.equal(inSync({ reason: 'custom_inventory' }), 'Not recorded');
 });
 
@@ -75,8 +75,42 @@ test('orders and NLAs counted per answer, in the given order', () => {
   ];
   assert.deepEqual(countBy(orders, ticketType, TYPE_ORDER), [
     { key: 'Standard', label: 'Standard', orders: 2, nla: 1, revenue: 150 },
-    { key: 'POS listing (not our CSV)', label: 'POS listing (not our CSV)', orders: 1, nla: 1, revenue: 10 },
+    { key: 'Removed from our CSV before it sold', label: 'Removed from our CSV before it sold', orders: 1, nla: 1, revenue: 10 },
     { key: 'Not recorded', label: 'Not recorded', orders: 1, nla: 0, revenue: 5 },
   ]);
   assert.equal(countBy(orders, lastChange).length, 0, 'orders with no answer are left out');
+});
+
+test('the short answer says where orders come from, how fast drops sell, and where NLAs come from', async () => {
+  const { orderFindings } = await import('../lib/inventoryOutcomes.ts');
+  const many = (n, o) => Array.from({ length: n }, () => ({ from_csv: true, total: 100, order_date: '2026-11-29T12:00:00Z', ...o }));
+  const drop = (source, mins) => ({ origin: { found: true, source, minutesListed: mins, drop: { reason: 'x', cutPct: 40, heldAt: '', joinedAt: new Date(Date.parse('2026-11-29T12:00:00Z') - mins * 60000).toISOString(), heldMin: 15 } } });
+  const orders = [
+    ...many(16, { ...drop('drop_new_seats', 210), inventory_tags: 'RESALE,FAN' }), ...many(16, { ...drop('drop_price_cut', 110), inventory_tags: 'RESALE,FAN' }), ...many(7, { ...drop('drop_undercut', 58), inventory_tags: 'RESALE,FAN' }),
+    ...many(58, { origin: { found: true, source: 'unchanged', minutesListed: 1200 }, inventory_tags: 'RESALE,FAN' }),
+    ...many(3, { origin: { found: true, source: 'price_cut', minutesListed: 400, changePct: -29 }, inventory_tags: 'STANDARD' }),
+    ...many(26, { from_csv: false }), ...many(10, { from_csv: false, status: 'rejected' }),
+    ...many(1030, {}), ...many(13, { status: 'rejected' }),
+  ];
+  const f = orderFindings(orders).map((x) => x.text);
+  assert.ok(f.some((t) => t === 'Most orders come from listings that sat unchanged: 58 of 100 linked orders (58%).'), f.join('\n'));
+  assert.ok(f.some((t) => t.startsWith('Drops bring 39% of orders (39 of 100) and sell fast: half of them within 1.8 hours of going on sale, against 20.0 hours for listings that sat unchanged.')), f.join('\n'));
+  assert.ok(f.some((t) => t.startsWith('Resale (fan) tickets bring the most orders where the type is known: 97 of 100')), f.join('\n'));
+  assert.ok(f.some((t) => t.startsWith('The clearest source of NLA: listings we had already removed from our CSV. 10 of 36 of those orders could not be filled (27.8%), against 2.0% for all orders.')), f.join('\n'));
+  assert.ok(f.some((t) => t.startsWith('None of the 100 orders linked to a listing ended as NLA.')));
+  assert.deepEqual(orderFindings(many(5, {})), [], 'a handful of orders says nothing');
+});
+
+test('an NLA order says what most likely went wrong, from its own facts', async () => {
+  const { nlaCause } = await import('../lib/inventoryOutcomes.ts');
+  assert.equal(nlaCause({ from_csv: false, check: { portal: 'gone' } }).cause, 'Already removed from our CSV', 'removed from the CSV comes first');
+  const pulled = nlaCause({ from_csv: true, origin: { found: true, pulledMin: 12 }, check: { portal: 'gone' } });
+  assert.equal(pulled.cause, 'Pulled from the CSV just before it sold');
+  assert.equal(pulled.text, 'We pulled this listing from the CSV 12m before it sold. The marketplace had not taken it down yet.');
+  assert.equal(nlaCause({ from_csv: true, origin: { found: true }, check: { portal: 'gone' } }).cause, 'Seats gone from Ticketmaster');
+  assert.equal(nlaCause({ from_csv: true, check: { portal: 'no_event' } }).cause, 'Event no longer in the portal');
+  assert.equal(nlaCause({ from_csv: true, check: { portal: 'listed' } }).cause, 'Seats still listed, but could not be bought');
+  assert.equal(nlaCause({ from_csv: true, origin: { found: true } }).cause, 'In our CSV; seats not checked');
+  assert.equal(nlaCause({ from_csv: true }).cause, 'No listing data', 'an order from before recording began does not guess');
+  assert.equal(nlaCause({ from_csv: true, origin: { found: false } }).cause, 'No listing data');
 });

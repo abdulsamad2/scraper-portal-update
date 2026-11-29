@@ -50,6 +50,10 @@ const eventSchema = new mongoose.Schema(
     // Main category and sub category (lib/eventCategories), filled from the Ticketmaster Discovery API.
     category: { type: String, default: null },
     subCategory: { type: String, default: null, trim: true },
+    // Where the two above came from: 'ticketmaster', 'manual' (a person picked) or 'guess' (from the league type)
+    categorySource: { type: String, default: null },
+    // When Ticketmaster was last asked and did not know the event, so it is not asked again every time
+    categoryAskedAt: { type: Date, default: null },
     inHandDate: {
       type: Date,
       default: Date.now,

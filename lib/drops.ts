@@ -93,6 +93,9 @@ export interface DropFilters {
   /** Operator's calendar day, YYYY-MM-DD. Defaults to the server's own day. */
   date?: string;
   sort?: DropSort;
+  /** Ticket type, from the drop's tags */
+  type?: 'standard' | 'fan' | 'broker';
+  kind?: 'new_seats' | 'price_cut';
   page?: number;
   pageSize?: number;
 }
@@ -222,6 +225,12 @@ export async function fetchDrops(filters: DropFilters = {}) {
     $or: [{ status: 'gone' }, immatureMatch(holdMs)],
   };
   if (status === 'active' || status === 'gone') baseMatch.status = status;
+  // Tags read "standard", "resale fan inventory", "resale broker" or plain "resale" (lib/dropWatchRules shows them the same way)
+  if (filters.type === 'standard') baseMatch.tags = { $not: /resale/i };
+  else if (filters.type === 'broker') baseMatch.tags = /broker/i;
+  else if (filters.type === 'fan') baseMatch.tags = { $regex: /resale/i, $not: /broker/i };
+  if (filters.kind === 'price_cut') baseMatch.kind = 'price_cut';
+  else if (filters.kind === 'new_seats') baseMatch.kind = { $ne: 'price_cut' };
 
   const eventsCollection = Event.collection.name;
 

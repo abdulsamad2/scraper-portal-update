@@ -36,12 +36,16 @@ function DropsSkeleton() {
 
 export default async function DropsPage({ searchParams }: { searchParams: Promise<DropsSearchParams> }) {
   return (
-    <div className="p-6 max-w-7xl mx-auto space-y-6">
+    <div className="w-full space-y-6">
       <Suspense fallback={<DropsSkeleton />}>
-        <DropsView searchParams={searchParams} afterRules={<WatchAreas />} />
-      </Suspense>
-      <Suspense fallback={<div className="h-40 bg-slate-100 rounded-xl border border-slate-200 animate-pulse" />}>
-        <JoinedDrops />
+        <DropsView searchParams={searchParams} top={
+          <>
+            <Suspense fallback={<div className="h-56 bg-slate-100 rounded-xl border border-slate-200 animate-pulse" />}>
+              <JoinedDrops />
+            </Suspense>
+            <WatchAreas />
+          </>
+        } />
       </Suspense>
     </div>
   );

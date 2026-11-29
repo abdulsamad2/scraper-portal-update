@@ -28,6 +28,19 @@ async function readOrders(from: number, to: number, market?: string): Promise<Nl
   ).lean().exec() as unknown as Promise<NlaOrder[]>;
 }
 
+/**
+ * When orders began to be linked to the listing they sold from: the date of the earliest order that has a link.
+ * Orders before it have no listing data and never will, so every view that counts linked orders says so. Null
+ * when no order is linked yet.
+ */
+export function linkingSince(): Promise<Date | null> {
+  return cached('linking-since', 10 * 60_000, async () => {
+    await dbConnect();
+    const first = await Order.findOne({ 'origin.found': true }, { order_date: 1, _id: 0 }).sort({ order_date: 1 }).lean() as { order_date?: Date } | null;
+    return first?.order_date ? new Date(first.order_date) : null;
+  });
+}
+
 export const MARKET_NAMES: Record<string, string> = {
   viagogo: 'StubHub / Viagogo', seatgeek: 'SeatGeek', gametime: 'Gametime', vividseats: 'Vivid Seats',
   go_tickets: 'GoTickets', tickpick: 'TickPick', automatiq_b2b: 'Automatiq B2B', ticket_network_spec: 'TicketNetwork', ticket_evo: 'Ticket Evolution',

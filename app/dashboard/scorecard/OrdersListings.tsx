@@ -1,5 +1,5 @@
 import Link from 'next/link';
-import { loadNlaOrders } from '@/lib/nlaData';
+import { loadNlaOrders, linkingSince } from '@/lib/nlaData';
 import { lastChange } from '@/lib/inventoryOutcomes';
 import { Patterns, money, num, pct } from './orders/parts';
 
@@ -9,7 +9,7 @@ import { Patterns, money, num, pct } from './orders/parts';
  * details page.
  */
 export default async function OrdersListings({ from, to, market, periodKey }: { from: number; to: number; market?: string; periodKey: string }) {
-  const orders = await loadNlaOrders({ from, to, market });
+  const [orders, since] = await Promise.all([loadNlaOrders({ from, to, market }), linkingSince()]);
   const linked = orders.filter((o) => lastChange(o));
   const nla = orders.filter((o) => o.status === 'rejected');
   const lost = nla.reduce((a, o) => a + (Number(o.total) || 0), 0);
@@ -41,13 +41,8 @@ export default async function OrdersListings({ from, to, market, periodKey }: { 
         </div>
       </div>
 
-      <div className="p-4 sm:p-5"><Patterns orders={orders} /></div>
+      <div className="p-4 sm:p-5"><Patterns orders={orders} since={since} /></div>
 
-      {linked.length < orders.length && (
-        <p className="border-t border-slate-100 px-4 sm:px-5 py-3 text-xs text-slate-500">
-          {num(orders.length - linked.length)} of {num(orders.length)} orders are not linked to a listing: they arrived before listings were recorded, or sold from a listing that was not in our CSV.
-        </p>
-      )}
     </section>
   );
 }

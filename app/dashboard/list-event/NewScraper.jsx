@@ -1,11 +1,10 @@
 "use client";
 import React from "react";
-import { createEvent, updateEvent } from "@/actions/eventActions";
+import { createEvent, updateEvent, lookupEventCategory } from "@/actions/eventActions";
 import { EventFormProvider, useEventForm } from "@/components/providers/EventFormProvider";
 import { EventFormFields } from "@/components/ui/FormFields";
 import { EventFormMode, FormStatusMessages } from "@/components/ui/FormModes";
 import { useNotifications } from "@/components/providers/NotificationProvider";
-import { detectSportFromVenue } from "@/lib/venueToSport";
 import { isEvenueUrl } from "@/lib/evenue";
 
 
@@ -186,6 +185,42 @@ const EventFormContent = ({ mode, onCancel, onSuccess, initialData }) => {
     }
   };
 
+  // Event type lookup, while the form is open. A person's own pick always wins; an event being edited that
+  // already has a type is left alone.
+  const pickedByHand = React.useRef(mode === 'edit' && !!form.data.category.value);
+  const [typeNote, setTypeNote] = React.useState(null);
+  // Saved with the event: 'ticketmaster', 'guess' or 'manual'. An event being edited keeps what it had.
+  const typeSource = React.useRef(initialData?.categorySource || 'manual');
+  const lookupKey = [form.data.Event_ID.value, form.data.Event_Name.value, form.data.Venue.value, form.data.Event_DateTime.value].join('|');
+  React.useEffect(() => {
+    const [Event_ID, Event_Name, Venue, Event_DateTime] = [form.data.Event_ID.value, form.data.Event_Name.value, form.data.Venue.value, form.data.Event_DateTime.value];
+    if (pickedByHand.current || isEvenueUrl(form.data.URL.value) || (!Event_ID && !(Event_Name && Venue))) return;
+    let stale = false;
+    // Wait for the typing to stop: the URL fills several fields at once
+    const timer = setTimeout(async () => {
+      setTypeNote({ tone: 'busy', text: 'Looking this event up…' });
+      try {
+        const found = await lookupEventCategory({ Event_ID, Event_Name, Venue, Event_DateTime });
+        if (stale || pickedByHand.current) return;
+        const why = found.hasKey ? 'Ticketmaster does not list this event' : 'The portal has no Ticketmaster key, so Ticketmaster could not be asked';
+        if (found.category) {
+          form.actions.updateField('category', found.category);
+          form.actions.updateField('subCategory', found.subCategory || '');
+          typeSource.current = found.source;
+          setTypeNote(found.source === 'ticketmaster'
+            ? { tone: 'good', text: `From Ticketmaster: ${found.category}${found.subCategory ? ` › ${found.subCategory}` : ''}. Change it only if it is wrong.` }
+            : { tone: 'info', text: `${why}. This is a guess from the venue: check it.` });
+        } else {
+          setTypeNote({ tone: 'info', text: `${why}. Pick the event type yourself.` });
+        }
+      } catch {
+        if (!stale) setTypeNote({ tone: 'info', text: 'The lookup did not answer. Pick the event type yourself.' });
+      }
+    }, 700);
+    return () => { stale = true; clearTimeout(timer); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- runs on the event's identity, not on every form render
+  }, [lookupKey]);
+
   // Form field change handlers using new composition patterns
   const handleInputChange = (e) => {
     const { name, value } = e.target;
@@ -209,10 +244,6 @@ const EventFormContent = ({ mode, onCancel, onSuccess, initialData }) => {
         if (extractedData.eventName) form.actions.updateField('Event_Name', extractedData.eventName);
         if (extractedData.venue) {
           form.actions.updateField('Venue', extractedData.venue);
-          if (!form.data.eventType.value) {
-            const guess = detectSportFromVenue(extractedData.venue);
-            if (guess) form.actions.updateField('eventType', guess);
-          }
         }
         if (extractedData.eventDate) form.actions.updateField('Event_DateTime', extractedData.eventDate);
         if (extractedData.inHandDate) form.actions.updateField('inHandDate', extractedData.inHandDate);
@@ -225,15 +256,16 @@ const EventFormContent = ({ mode, onCancel, onSuccess, initialData }) => {
         }
       }
     } else if (name === "category") {
-      // A new main category makes the old sub category meaningless
+      // A new event type makes the old sub category meaningless. Picking by hand stops the lookup overwriting it.
+      pickedByHand.current = true;
+      typeSource.current = 'manual';
+      setTypeNote(null);
       form.actions.updateField('category', value);
       form.actions.updateField('subCategory', '');
-    } else if (name === "Venue") {
-      form.actions.updateField('Venue', value);
-      if (!form.data.eventType.value) {
-        const guess = detectSportFromVenue(value);
-        if (guess) form.actions.updateField('eventType', guess);
-      }
+    } else if (name === "subCategory") {
+      pickedByHand.current = true;
+      typeSource.current = 'manual';
+      form.actions.updateField('subCategory', value);
     } else if (name === "mapping_id") {
       // Auto-extract production ID from pasted Vivid Seats URLs
       try {
@@ -290,7 +322,8 @@ const EventFormContent = ({ mode, onCancel, onSuccess, initialData }) => {
         standardMarkupAdjustment: form.data.standardMarkupAdjustment.value,
         resaleMarkupAdjustment: form.data.resaleMarkupAdjustment.value,
         brokerMarkupAdjustment: form.data.brokerMarkupAdjustment.value,
-        eventType: form.data.eventType.value || null,
+        // The scraper's eventType is worked out on the server from these two
+        categorySource: form.data.category.value ? typeSource.current : null,
         category: form.data.category.value || null,
         subCategory: form.data.subCategory.value || null,
       };
@@ -433,29 +466,16 @@ const EventFormContent = ({ mode, onCancel, onSuccess, initialData }) => {
               disabled={form.meta.isSubmitting}
             />
 
-            {/* Event Type Field */}
-            {(() => {
-              const detected = detectSportFromVenue(form.data.Venue.value);
-              return (
-                <EventFormFields.EventType
-                  name="eventType"
-                  value={form.data.eventType.value}
-                  status={form.data.eventType.status}
-                  error={form.data.eventType.error}
-                  onChange={handleInputChange}
-                  onBlur={handleBlur}
-                  disabled={form.meta.isSubmitting}
-                  autoDetected={!!detected && form.data.eventType.value === detected}
-                />
-              );
-            })()}
-
-            {/* Category: main + sub, filled from Ticketmaster on save when blank */}
+            {/* Event type and sub category: looked up while the form is open, changeable by hand */}
             {!isEvenueUrl(form.data.URL.value) && (
               <EventFormFields.Category
                 category={form.data.category.value}
                 subCategory={form.data.subCategory.value}
+                status={form.data.category.status}
+                error={form.data.category.error}
+                note={typeNote}
                 onChange={handleInputChange}
+                onBlur={handleBlur}
                 disabled={form.meta.isSubmitting}
               />
             )}

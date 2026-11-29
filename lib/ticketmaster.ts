@@ -9,6 +9,9 @@
 
 const TM_BASE = 'https://app.ticketmaster.com/discovery/v2';
 
+/** The Discovery API key. Some installs name it Discover_API in their settings; either works. */
+export const ticketmasterKey = () => (process.env.TICKETMASTER_API_KEY || process.env.Discover_API || '').trim();
+
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
 export interface TMPresale {
@@ -85,9 +88,9 @@ export interface TMSearchResult {
  * Search events using the Ticketmaster Discovery API.
  */
 export async function searchEvents(params: TMSearchParams): Promise<TMSearchResult> {
-  const apiKey = process.env.TICKETMASTER_API_KEY;
+  const apiKey = ticketmasterKey();
   if (!apiKey) {
-    throw new Error('TICKETMASTER_API_KEY is not configured');
+    throw new Error('The Ticketmaster Discovery API key is not set (TICKETMASTER_API_KEY or Discover_API)');
   }
 
   const qs = new URLSearchParams();
@@ -219,8 +222,8 @@ export async function searchEvents(params: TMSearchParams): Promise<TMSearchResu
  * Get a single event by Ticketmaster ID.
  */
 export async function getEventById(tmEventId: string): Promise<TMEvent | null> {
-  const apiKey = process.env.TICKETMASTER_API_KEY;
-  if (!apiKey) throw new Error('TICKETMASTER_API_KEY is not configured');
+  const apiKey = ticketmasterKey();
+  if (!apiKey) throw new Error('The Ticketmaster Discovery API key is not set (TICKETMASTER_API_KEY or Discover_API)');
 
   const url = `${TM_BASE}/events/${encodeURIComponent(tmEventId)}.json?apikey=${apiKey}&locale=*`;
 
@@ -301,27 +304,48 @@ export async function getEventById(tmEventId: string): Promise<TMEvent | null> {
   };
 }
 
+/** Words of a name worth comparing: lower case, no punctuation, no filler. */
+const words = (s: string) => new Set(s.toLowerCase().replace(/[^a-z0-9 ]+/g, ' ').split(/\s+/).filter((w) => w.length > 2 && !['the', 'and', 'vs.', 'vs', 'at'].includes(w)));
+const overlap = (a: string, b: string) => { const A = words(a), B = words(b); let n = 0; for (const w of A) if (B.has(w)) n++; return n; };
+
 /**
- * Find an event's Ticketmaster classification for categorising it.
+ * Find an event's Ticketmaster classification.
  *
- * The id we store is the hex id from the event URL, which the Discovery API usually does not know, so when the
- * direct lookup misses this searches that day's events by name and takes the one at the same venue.
- * Returns null on no API key, no match, or any API error: categorising must never block adding an event.
+ * The id we store is the hex id from the event link, which the Discovery API does not know (it answers 404), so
+ * this searches the event's day: first by its name, then, if that finds nothing, by its venue. Of what comes back
+ * it takes the event at the same venue whose name shares the most words with ours.
+ * Returns null on no API key, no match, or any API error: finding the type must never block adding an event.
  */
 export async function findClassification(ev: { Event_ID?: string; Event_Name?: string; Event_DateTime?: Date | string; Venue?: string }) {
-  if (!process.env.TICKETMASTER_API_KEY) return null;
+  if (!ticketmasterKey()) return null;
   try {
-    if (ev.Event_ID) {
+    // A Discovery id (not the 16-character hex one) can be asked for directly
+    if (ev.Event_ID && !/^[0-9A-Fa-f]{16}$/.test(ev.Event_ID)) {
       const byId = await getEventById(ev.Event_ID).catch(() => null);
       if (byId?.segment) return byId;
     }
-    const day = ev.Event_DateTime ? new Date(ev.Event_DateTime).toISOString().slice(0, 10) : '';
-    if (!ev.Event_Name || !day) return null;
-    const { events } = await searchEvents({ keyword: ev.Event_Name, localStartDateTime: day, localEndDateTime: day, size: 20 });
-    const venue = (ev.Venue ?? '').split(',')[0].trim().toLowerCase();
-    const sameVenue = events.filter((e) => venue && e.venue.toLowerCase().includes(venue.slice(0, 12)));
-    const hit = sameVenue.find((e) => ev.Event_ID && e.url.includes(ev.Event_ID)) ?? sameVenue[0] ?? (events.length === 1 ? events[0] : null);
-    return hit?.segment ? hit : null;
+    const t = ev.Event_DateTime ? new Date(ev.Event_DateTime) : null;
+    const day = t && !isNaN(t.getTime()) ? t.toISOString().slice(0, 10) : '';
+    const name = (ev.Event_Name ?? '').trim(), venue = (ev.Venue ?? '').split(',')[0].trim();
+    if (!day || !name) return null;
+    const pick = (events: TMEvent[]) => {
+      const here = venue ? events.filter((e) => overlap(e.venue, venue) > 0) : events;
+      const ranked = (here.length ? here : events).map((e) => ({ e, n: overlap(e.name, name) })).sort((a, b) => b.n - a.n);
+      // The names must agree: one shared word at the same venue on the same day, two anywhere else. A lone event
+      // at the venue is not taken on that alone: an arena has a concert on a night the team is away.
+      const best = ranked[0];
+      return best && best.e.segment && best.n >= (here.length ? 1 : 2) ? best.e : null;
+    };
+    if (name) {
+      const { events } = await searchEvents({ keyword: name, localStartDateTime: day, localEndDateTime: day, size: 20 });
+      const hit = pick(events);
+      if (hit) return hit;
+    }
+    if (venue) {
+      const { events } = await searchEvents({ keyword: venue, localStartDateTime: day, localEndDateTime: day, size: 20 });
+      return pick(events.filter((e) => overlap(e.venue, venue) > 0));
+    }
+    return null;
   } catch (err) {
     console.warn('Ticketmaster classification lookup failed:', (err as Error).message);
     return null;

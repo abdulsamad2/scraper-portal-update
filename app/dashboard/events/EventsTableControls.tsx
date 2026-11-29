@@ -2,7 +2,6 @@
 import React, { useState, useTransition, useEffect, useRef, useCallback } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Search, Filter, Calendar, MapPin, Users, RefreshCw, ChevronDown, Trophy } from 'lucide-react';
-import { EVENT_TYPES } from '@/lib/venueToSport';
 import { CATEGORIES, SUB_CATEGORIES, isCategory } from '@/lib/eventCategories';
 import { fillMissingCategories } from '@/actions/eventActions';
 
@@ -128,14 +127,18 @@ export default function EventsTableControls({
   const [filling, setFilling] = useState(false);
   const fillCategories = async () => {
     setFilling(true);
-    let done = 0;
+    let fromTm = 0, other = 0;
     try {
-      for (let i = 0; i < 50; i++) {
+      // Each pass asks Ticketmaster about a batch; keep going while there are events left to ask about
+      for (let i = 0; i < 60; i++) {
         const r = await fillMissingCategories();
-        if ('error' in r) { setFillNote(r.error ?? 'Failed'); return; }
-        done += r.checked;
-        setFillNote(r.left ? `Filled ${done}, ${r.left} to go…` : `Filled ${done}. Every upcoming event has a category.`);
-        if (!r.left || !r.checked) break;
+        fromTm += r.fromTicketmaster; other += r.filled - r.fromTicketmaster;
+        const parts = [`${fromTm} from Ticketmaster`, other ? `${other} from data already on the event` : ''].filter(Boolean).join(', ');
+        const rest = !r.hasKey ? ' The portal has no Ticketmaster key, so Ticketmaster was not asked.'
+          : r.toAsk ? ` ${r.toAsk} still to ask…`
+          : r.untyped ? ` Ticketmaster does not know ${r.untyped} upcoming ${r.untyped === 1 ? 'event' : 'events'}; set those on the event.` : ' Every upcoming event has one.';
+        setFillNote(`Event types filled: ${parts}.${rest}`);
+        if (!r.hasKey || !r.toAsk || !r.asked) break;
       }
       router.refresh();
     } catch (err) {
@@ -298,29 +301,11 @@ export default function EventsTableControls({
               </select>
             </div>
 
-            {/* Event Type */}
-            <div className="space-y-2">
-              <label className="block text-xs font-semibold text-gray-600 uppercase tracking-wide">
-                <Trophy className="inline h-3.5 w-3.5 mr-1" aria-hidden="true" />
-                Event Type
-              </label>
-              <select
-                className="w-full px-2.5 py-1.5 text-sm border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 bg-white"
-                value={localFilters.eventType || ''}
-                onChange={(e) => handleFilterChange('eventType', e.target.value)}
-              >
-                <option value="">All Types</option>
-                {EVENT_TYPES.map(t => (
-                  <option key={t} value={t}>{t}</option>
-                ))}
-                <option value="unset">— Not set</option>
-              </select>
-            </div>
-
-            {/* Category */}
+            {/* Event type and sub category */}
             <div className="space-y-2">
               <label htmlFor="filter-category" className="block text-xs font-semibold text-gray-600 uppercase tracking-wide">
-                Category
+                <Trophy className="inline h-3.5 w-3.5 mr-1" aria-hidden="true" />
+                Event Type
               </label>
               <div className="flex gap-1.5">
                 <select
@@ -332,7 +317,7 @@ export default function EventsTableControls({
                     applyFilters({ category: e.target.value, subCategory: '' });
                   }}
                 >
-                  <option value="">All</option>
+                  <option value="">All types</option>
                   {CATEGORIES.map(c => <option key={c} value={c}>{c}</option>)}
                   <option value="unset">— Not set</option>
                 </select>
@@ -353,7 +338,7 @@ export default function EventsTableControls({
                 disabled={filling}
                 className="text-xs text-blue-600 hover:text-blue-800 hover:underline disabled:text-gray-400"
               >
-                {filling ? 'Asking Ticketmaster…' : 'Fill missing categories from Ticketmaster'}
+                {filling ? 'Asking Ticketmaster…' : 'Get event types from Ticketmaster'}
               </button>
               {fillNote && <p className="text-xs text-gray-500" role="status">{fillNote}</p>}
             </div>

@@ -1,7 +1,6 @@
 'use client';
 import React from 'react';
 import { AlertCircle, CheckCircle, Hash, Tag, Calendar, Clock, MapPin, Ticket, Minus, Plus, Globe } from 'lucide-react';
-import { EVENT_TYPES } from '@/lib/venueToSport';
 import { CATEGORIES, SUB_CATEGORIES, isCategory } from '@/lib/eventCategories';
 
 // Explicit validation status variants instead of boolean props
@@ -561,84 +560,55 @@ export const EventFormFields = {
     </div>
   ),
 
-  Category: ({ category, subCategory, onChange, disabled }: {
+  /**
+   * Event type and sub category, side by side. The event type is the main kind (Sports, Concerts …); the sub
+   * category is the league or genre under it. Both are filled in from Ticketmaster while the form is open; `note`
+   * says where the values came from or that the person needs to pick.
+   */
+  Category: ({ category, subCategory, status, error, note, onChange, onBlur, disabled }: {
     category: string;
     subCategory: string;
+    status: 'untouched' | 'valid' | 'invalid';
+    error?: string;
+    note?: { tone: 'good' | 'info' | 'busy'; text: string } | null;
     onChange: (e: React.ChangeEvent<HTMLSelectElement | HTMLInputElement>) => void;
+    onBlur?: (e: React.FocusEvent<HTMLSelectElement>) => void;
     disabled?: boolean;
   }) => {
     const subs = isCategory(category) ? SUB_CATEGORIES[category] : [];
-    const cls = 'w-full px-4 py-2 text-sm border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none transition-colors bg-white disabled:bg-gray-50 disabled:text-gray-500';
+    const base = 'w-full px-4 py-2 text-sm border rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none transition-colors bg-white disabled:bg-gray-50 disabled:text-gray-500';
     return (
       <FormField.Root>
-        <FormField.Label htmlFor="category">Category</FormField.Label>
-        <div className="grid grid-cols-2 gap-2">
-          <select id="category" name="category" value={category} onChange={onChange} disabled={disabled} className={cls}>
-            <option value="">Fill from Ticketmaster</option>
-            {CATEGORIES.map(c => <option key={c} value={c}>{c}</option>)}
-          </select>
-          <input
-            name="subCategory"
-            aria-label="Sub category"
-            list="sub-category-options"
-            placeholder={category ? 'Sub category' : 'Pick a category first'}
-            value={subCategory}
-            onChange={onChange}
-            disabled={disabled || !category}
-            maxLength={60}
-            className={cls}
-          />
-          <datalist id="sub-category-options">
-            {subs.map(s => <option key={s} value={s} />)}
-          </datalist>
+        <div className="grid grid-cols-2 gap-3">
+          <div>
+            <FormField.Label htmlFor="category" required>Event type</FormField.Label>
+            <select id="category" name="category" value={category} onChange={onChange} onBlur={onBlur} disabled={disabled}
+              aria-invalid={status === 'invalid'} className={`${base} ${status === 'invalid' ? 'border-red-500 bg-red-50' : 'border-gray-300'}`}>
+              <option value="">Select an event type…</option>
+              {CATEGORIES.map(c => <option key={c} value={c}>{c}</option>)}
+            </select>
+          </div>
+          <div>
+            <FormField.Label htmlFor="subCategory">Sub category</FormField.Label>
+            <input id="subCategory" name="subCategory" list="sub-category-options" value={subCategory} onChange={onChange}
+              placeholder={category ? (subs.length ? `e.g. ${subs[0]}` : 'Optional') : 'Pick an event type first'}
+              disabled={disabled || !category} maxLength={60} className={`${base} border-gray-300`} />
+            <datalist id="sub-category-options">
+              {subs.map(s => <option key={s} value={s} />)}
+            </datalist>
+          </div>
         </div>
-        <FormField.Help>Left blank, it is filled from Ticketmaster when the event is saved.</FormField.Help>
-      </FormField.Root>
-    );
-  },
-
-  EventType: ({ name, value, status, error, onChange, onBlur, disabled, autoDetected }: {
-    name: string;
-    value: string;
-    status: 'untouched' | 'valid' | 'invalid';
-    error?: string;
-    onChange: (e: React.ChangeEvent<HTMLSelectElement>) => void;
-    onBlur: (e: React.FocusEvent<HTMLSelectElement>) => void;
-    disabled?: boolean;
-    autoDetected?: boolean;
-  }) => {
-    const borderClass = status === 'invalid'
-      ? 'border-red-500 bg-red-50'
-      : 'border-gray-300';
-    const helpText = autoDetected && value
-      ? 'Auto-detected from venue — change if wrong'
-      : 'Required before scraping can start';
-    return (
-      <FormField.Root>
-        <FormField.Label htmlFor={name} required>Event Type</FormField.Label>
-        <select
-          id={name}
-          name={name}
-          value={value}
-          onChange={onChange}
-          onBlur={onBlur}
-          disabled={disabled}
-          className={`w-full px-4 py-2 text-sm border rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none transition-colors bg-white ${borderClass} disabled:bg-gray-50 disabled:text-gray-500`}
-        >
-          <option value="">Select a type…</option>
-          {EVENT_TYPES.map(t => (
-            <option key={t} value={t}>{t}</option>
-          ))}
-        </select>
         {status === 'invalid' && error ? (
-          <p className="mt-1 text-sm text-red-600 flex items-center gap-1">
+          <p className="mt-1 text-sm text-red-600 flex items-center gap-1" role="alert">
             <AlertCircle className="h-3 w-3" aria-hidden="true" />
             {error}
           </p>
+        ) : note ? (
+          <p className={`mt-1 text-xs ${note.tone === 'good' ? 'text-emerald-700' : 'text-gray-500'}`} role="status">{note.text}</p>
         ) : (
-          <FormField.Help>{helpText}</FormField.Help>
+          <FormField.Help>Needed before scraping can start. The league or genre goes in the sub category.</FormField.Help>
         )}
       </FormField.Root>
     );
-  }
+  },
 };

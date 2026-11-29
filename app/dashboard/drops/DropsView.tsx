@@ -23,6 +23,10 @@ export interface DropsSearchParams {
   q?: string;
   date?: string;
   page?: string;
+  /** Ticket type: standard, fan or broker */
+  type?: string;
+  /** new_seats or price_cut */
+  kind?: string;
 }
 
 const DATE_RANGES: { value: DropDateRange; label: string }[] = [
@@ -43,6 +47,18 @@ const SORT_OPTIONS: { value: DropSort; label: string }[] = [
   { value: 'seats', label: 'Most seats' },
   { value: 'price', label: 'Highest price' },
 ];
+
+const TYPES = [
+  { value: '', label: 'All types' },
+  { value: 'standard', label: 'Standard' },
+  { value: 'fan', label: 'Resale fan' },
+  { value: 'broker', label: 'Resale broker' },
+] as const;
+const KINDS = [
+  { value: '', label: 'Drops and cuts' },
+  { value: 'new_seats', label: 'New seats' },
+  { value: 'price_cut', label: 'Price cuts' },
+] as const;
 
 const HOLD_PRESETS: number[] = [15, 30, 45, 60, 120, 240];
 
@@ -87,11 +103,11 @@ function duration(seconds?: number | null) {
 
 export default async function DropsView({
   searchParams,
-  afterRules,
+  top,
 }: {
   searchParams: Promise<DropsSearchParams>;
-  /** Shown between the hold rules and the list: the watch areas */
-  afterRules?: React.ReactNode;
+  /** Shown under the counters, above the settings and the list: what drops earned and the watch areas */
+  top?: React.ReactNode;
 }) {
   const sp = await searchParams;
 
@@ -100,10 +116,12 @@ export default async function DropsView({
   const status = (STATUSES.find((s) => s.value === sp.status)?.value ?? 'all');
   const search = sp.q ?? '';
   const date = sp.date;
+  const type = (TYPES.find((t) => t.value === sp.type)?.value ?? '') as '' | 'standard' | 'fan' | 'broker';
+  const kind = (KINDS.find((k) => k.value === sp.kind)?.value ?? '') as '' | 'new_seats' | 'price_cut';
   const page = Math.max(1, parseInt(sp.page ?? '1', 10) || 1);
 
   const { stats, drops, resolvedDate, total, totalPages, pageSize, freshCount, holdMinutes, priceDropPct, priceDropAlertPct, discordWebhookUrl, cutKeepPct } = await fetchDrops({
-    status, search, dateRange: range, sort, date, page, pageSize: 25,
+    status, search, dateRange: range, sort, date, page, pageSize: 25, type: type || undefined, kind: kind || undefined,
   });
   // Drops on this page that set off a watch-area alert
   const watched = new Set((await DropWatchAlert.find({ _id: { $in: drops.map((d) => String(d._id)) } }, { _id: 1 }).lean()).map((a) => String(a._id)));
@@ -112,12 +130,14 @@ export default async function DropsView({
   const hrefWith = (patch: Partial<DropsSearchParams>) => {
     const next = new URLSearchParams();
     // Changing any filter resets to page 1 unless the patch sets a page itself
-    const merged = { status, range, sort, q: search, date, page: undefined, ...patch };
+    const merged = { status, range, sort, q: search, date, type, kind, page: undefined, ...patch };
     if (merged.status && merged.status !== 'all') next.set('status', merged.status);
     if (merged.range && merged.range !== 'last2') next.set('range', merged.range);
     if (merged.sort && merged.sort !== 'onSale') next.set('sort', merged.sort);
     if (merged.q) next.set('q', merged.q);
     if (merged.date) next.set('date', merged.date);
+    if (merged.type) next.set('type', merged.type);
+    if (merged.kind) next.set('kind', merged.kind);
     if (merged.page && merged.page !== '1') next.set('page', String(merged.page));
     const qs = next.toString();
     return qs ? `/dashboard/drops?${qs}` : '/dashboard/drops';
@@ -151,7 +171,7 @@ export default async function DropsView({
               arrival, and without a remount the top row simply changing would
               ring the alarm. */}
           <DropsLive
-            key={`${range}|${status}|${sort}|${search}|${page}`}
+            key={`${range}|${status}|${sort}|${search}|${page}|${type}|${kind}`}
             newestDropId={drops[0]?._id ?? null}
             newestIsFresh={drops[0]?.isFresh ?? false}
             freshCount={freshCount}
@@ -193,7 +213,19 @@ export default async function DropsView({
       {/* What is held out of the CSV, and for how long. Stored in the database
           and read by the scraper too, so each control moves both halves of the
           rule: what the scraper records, and what the CSV withholds. */}
-      <section aria-label="Hold rules" className="bg-white rounded-xl border border-slate-200 overflow-hidden grid lg:grid-cols-2 divide-y lg:divide-y-0 lg:divide-x divide-slate-200">
+      {top}
+
+      <details className="group bg-white rounded-xl border border-slate-200 overflow-hidden">
+        <summary className="flex cursor-pointer list-none flex-wrap items-center gap-x-6 gap-y-1 px-5 py-3.5 [&::-webkit-details-marker]:hidden hover:bg-slate-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-purple-300">
+          <span className="flex items-center gap-2 text-sm font-semibold text-slate-800"><Timer className="w-4 h-4 text-purple-600" aria-hidden />Hold and price-cut settings</span>
+          <span className="text-sm text-slate-600">Hold <b className="font-semibold text-slate-900">{holdMinutes} min</b></span>
+          <span className="text-sm text-slate-600">Price cuts from <b className="font-semibold text-slate-900">{priceDropPct > 0 ? `${priceDropPct}%` : 'off'}</b></span>
+          <span className="text-sm text-slate-600">Keep <b className={`font-semibold ${cutKeepPct > 0 ? 'text-emerald-700' : 'text-slate-900'}`}>{cutKeepPct > 0 ? `${cutKeepPct}% of the cut` : 'none of the cut'}</b></span>
+          <span className="text-sm text-slate-600">Discord <b className={`font-semibold ${discordWebhookUrl ? 'text-emerald-700' : 'text-slate-900'}`}>{discordWebhookUrl ? 'on' : 'off'}</b></span>
+          <span className="ml-auto text-xs font-medium text-purple-700 group-open:hidden">Change</span>
+          <span className="ml-auto hidden text-xs font-medium text-slate-500 group-open:inline">Close</span>
+        </summary>
+      <section aria-label="Hold rules" className="border-t border-slate-200 overflow-hidden grid lg:grid-cols-2 divide-y lg:divide-y-0 lg:divide-x divide-slate-200">
         {/* How long */}
         <div className="p-5">
           <div className="flex items-start gap-3">
@@ -325,8 +357,7 @@ export default async function DropsView({
           </div>
         </form>
       </section>
-
-      {afterRules}
+      </details>
 
       {/* Filters — links, resolved on the server */}
       <div className="flex flex-wrap items-center gap-3">
@@ -359,12 +390,28 @@ export default async function DropsView({
           ))}
         </div>
 
+        <div className="flex rounded-lg overflow-hidden border border-slate-200" role="group" aria-label="Ticket type">
+          {TYPES.map(({ value, label }) => (
+            <Link key={value} href={hrefWith({ type: value || undefined })} aria-current={type === value ? 'true' : undefined}
+              className={`px-3 py-2 text-sm ${type === value ? 'bg-slate-800 text-white' : 'bg-white text-slate-600 hover:bg-slate-50'}`}>{label}</Link>
+          ))}
+        </div>
+
+        <div className="flex rounded-lg overflow-hidden border border-slate-200" role="group" aria-label="Kind of drop">
+          {KINDS.map(({ value, label }) => (
+            <Link key={value} href={hrefWith({ kind: value || undefined })} aria-current={kind === value ? 'true' : undefined}
+              className={`px-3 py-2 text-sm ${kind === value ? 'bg-slate-800 text-white' : 'bg-white text-slate-600 hover:bg-slate-50'}`}>{label}</Link>
+          ))}
+        </div>
+
         {/* GET form — works without JavaScript */}
         <form method="GET" action="/dashboard/drops" className="relative flex-1 min-w-[220px] max-w-md">
           {status !== 'all' && <input type="hidden" name="status" value={status} />}
           {range !== 'last2' && <input type="hidden" name="range" value={range} />}
           {sort !== 'onSale' && <input type="hidden" name="sort" value={sort} />}
           {date && <input type="hidden" name="date" value={date} />}
+          {type && <input type="hidden" name="type" value={type} />}
+          {kind && <input type="hidden" name="kind" value={kind} />}
           <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
           <input
             name="q"
@@ -677,25 +724,29 @@ function DropRow({ drop, holdMinutes, watched }: { drop: DropRecord; holdMinutes
           <span className={`font-semibold ${gone ? 'text-slate-500' : 'text-slate-800'}`}>
             Section {drop.section} · Row {drop.row}
           </span>
-          {drop.tags && (
-            <span className={`text-[10px] font-semibold px-1.5 py-0.5 rounded uppercase ${
-              /broker/i.test(drop.tags) ? 'bg-red-100 text-red-700'
-                : /resale/i.test(drop.tags) ? 'bg-amber-100 text-amber-800'
-                : 'bg-blue-100 text-blue-700'
-            }`}>
-              {/resale/i.test(drop.tags)
-                ? `Resale${/broker/i.test(drop.tags) ? ' · Broker' : /fan/i.test(drop.tags) ? ' · Fan' : ''}`
-                : 'Standard'}
-            </span>
-          )}
-          {priceCut && (
-            <span className="inline-flex items-center gap-1 text-[10px] font-semibold px-1.5 py-0.5 rounded bg-orange-100 text-orange-800 uppercase">
+          {/* What kind of ticket, then what happened to it: readable at a glance down the list */}
+          <span className={`text-xs font-semibold px-2 py-0.5 rounded-md ring-1 ring-inset ${
+            !drop.tags ? 'bg-slate-100 text-slate-600 ring-slate-200'
+              : /broker/i.test(drop.tags) ? 'bg-red-50 text-red-700 ring-red-200'
+              : /resale/i.test(drop.tags) ? 'bg-amber-50 text-amber-800 ring-amber-200'
+              : 'bg-blue-50 text-blue-700 ring-blue-200'
+          }`}>
+            {!drop.tags ? 'Type not recorded'
+              : /broker/i.test(drop.tags) ? 'Resale broker'
+              : /fan/i.test(drop.tags) ? 'Resale fan'
+              : /resale/i.test(drop.tags) ? 'Resale'
+              : 'Standard'}
+          </span>
+          {priceCut ? (
+            <span className="inline-flex items-center gap-1 text-xs font-semibold px-2 py-0.5 rounded-md bg-orange-50 text-orange-800 ring-1 ring-inset ring-orange-200">
               <TrendingDown className="w-3 h-3" aria-hidden />
-              Price cut{cutPct != null ? ` −${cutPct}%` : ''}
+              Price cut{cutPct != null ? ` ${cutPct}%` : ''}
             </span>
+          ) : (
+            <span className="text-xs font-semibold px-2 py-0.5 rounded-md bg-green-50 text-green-800 ring-1 ring-inset ring-green-200">New seats</span>
           )}
           {drop.isNewListing && (
-            <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-purple-100 text-purple-700 uppercase">
+            <span className="text-xs font-semibold px-2 py-0.5 rounded-md bg-purple-50 text-purple-700 ring-1 ring-inset ring-purple-200">
               New listing
             </span>
           )}

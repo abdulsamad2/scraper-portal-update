@@ -271,16 +271,16 @@ export default function VenueRulesClient({ rules, venues, events, venueSections 
                 {some && (
                   <div className="grid gap-3 sm:grid-cols-2">
                     <label className="block">
-                      <span className="mb-1 block text-xs font-medium text-slate-600">Category</span>
+                      <span className="mb-1 block text-xs font-medium text-slate-600">Event type</span>
                       <select value={form.category ?? ''} className={input} onChange={(e) => set({ category: e.target.value, subCategory: '' })}>
-                        <option value="">Any category</option>
+                        <option value="">Any event type</option>
                         {CATEGORIES.map((c) => <option key={c}>{c}</option>)}
                       </select>
                     </label>
                     <label className="block">
                       <span className="mb-1 block text-xs font-medium text-slate-600">Sub category</span>
                       <select value={form.subCategory ?? ''} className={input} disabled={!form.category} onChange={(e) => set({ subCategory: e.target.value })}>
-                        <option value="">{form.category ? 'Any sub category' : 'Pick a category first'}</option>
+                        <option value="">{form.category ? 'Any sub category' : 'Pick an event type first'}</option>
                         {subOptions.map((s) => <option key={s}>{s}</option>)}
                       </select>
                     </label>

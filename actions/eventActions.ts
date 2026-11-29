@@ -22,9 +22,10 @@ import { TcEvent } from '@/models/tcEventModel';
 import { ConsecutiveGroup } from '@/models/seatModel';
 import { EvenueEvent } from '@/models/evenueEventModel';
 import { deleteConsecutiveGroupsByEventId, deleteConsecutiveGroupsByEventIds } from './seatActions';
-import { isValidEventType, EVENT_TYPES } from '@/lib/venueToSport';
-import { isCategory, fromTicketmaster, fromEventType, eventTypeFor, type EventCategory } from '@/lib/eventCategories';
-import { findClassification } from '@/lib/ticketmaster';
+import { isValidEventType, EVENT_TYPES, detectSportFromVenue } from '@/lib/venueToSport';
+import { asCategory, fromTicketmaster, fromEventType, eventTypeFor, SOURCES, type EventCategory, type CategorySource } from '@/lib/eventCategories';
+import { findClassification, ticketmasterKey } from '@/lib/ticketmaster';
+import { fillCategoriesFromStored, fillCategoriesFromTicketmaster } from '@/lib/categoryFill';
 import { logEventActivity, archiveEvents } from '@/lib/eventHistory';
 import { EVENUE_EVENTS_COLLECTION, EVENUE_GROUPS_COLLECTION, EVENUE_SOURCE, isEvenueUrl } from '@/lib/evenue';
 
@@ -91,19 +92,25 @@ async function findEventAnywhere(eventId: string) {
  */
 const cleanSub = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, 60) : null);
 
-type CategoryInput = { Event_ID?: string; Event_Name?: string; Event_DateTime?: Date | string; Venue?: string; eventType?: string | null; category?: unknown; subCategory?: unknown };
+type CategoryInput = { Event_ID?: string; Event_Name?: string; Event_DateTime?: Date | string; Venue?: string; eventType?: string | null; category?: unknown; subCategory?: unknown; categorySource?: unknown };
 
+/**
+ * The event type, sub category and where they came from, for an event being added: what the caller sent (the form
+ * and the import page send Ticketmaster's answer), else a Ticketmaster lookup here, else a guess from eventType.
+ * Also the scraper's eventType, when the event had none.
+ */
 async function categoriseNewEvent(e: CategoryInput): Promise<Record<string, string>> {
-  let c: EventCategory = isCategory(e.category) ? { category: e.category, subCategory: cleanSub(e.subCategory) } : { category: null, subCategory: null };
+  let c: EventCategory = { category: asCategory(e.category), subCategory: cleanSub(e.subCategory) };
+  let source: CategorySource | null = c.category ? ((SOURCES as readonly unknown[]).includes(e.categorySource) ? (e.categorySource as CategorySource) : 'manual') : null;
   if (!c.category) {
     const tm = await findClassification(e);
-    if (tm) c = fromTicketmaster({ ...tm, name: tm.name || e.Event_Name });
+    if (tm) { c = fromTicketmaster(tm); if (c.category) source = 'ticketmaster'; }
   }
-  if (!c.category) c = fromEventType(e.eventType);
+  if (!c.category) { c = fromEventType(e.eventType); if (c.category) source = 'guess'; }
   const out: Record<string, string> = {};
-  if (c.category) out.category = c.category;
-  if (c.subCategory) out.subCategory = c.subCategory;
-  const type = e.eventType ? null : eventTypeFor(c);
+  if (c.category) { out.category = c.category; if (source) out.categorySource = source; }
+  if (c.category && c.subCategory) out.subCategory = c.subCategory;
+  const type = e.eventType ? null : eventTypeFor(c, e.Event_Name);
   if (type && isValidEventType(type)) out.eventType = type;
   return out;
 }
@@ -138,11 +145,11 @@ export async function createEvent(eventData: Partial<Event>) {
   if (incomingType != null && !isValidEventType(incomingType)) {
     return { error: `Invalid eventType. Must be one of: ${EVENT_TYPES.join(', ')}.` };
   }
-  if ((eventData as any).Skip_Scraping === false && !isValidEventType(incomingType)) {
-    return { error: 'Select an event type (NFL, MLB, NHL, NBA, or Other) before starting scraping.' };
-  }
-
+  // The scraper's eventType comes from the event type and sub category picked on the form (or found on Ticketmaster)
   const categories = await categoriseNewEvent(eventData as CategoryInput);
+  if ((eventData as any).Skip_Scraping === false && !isValidEventType(incomingType ?? categories.eventType)) {
+    return { error: 'Pick an event type before starting scraping.' };
+  }
 
   await dbConnect();
   try {
@@ -380,7 +387,7 @@ export async function getPaginatedEventsAdvanced(page: number = 1, limit: number
       }
     }
 
-    if (isCategory(filters.category)) filterConditions.push({ category: filters.category });
+    if (asCategory(filters.category)) filterConditions.push({ category: asCategory(filters.category) });
     else if (filters.category === 'unset') filterConditions.push({ category: null });
     if (filters.subCategory) filterConditions.push({ subCategory: filters.subCategory });
 
@@ -615,11 +622,20 @@ export async function updateEvent(eventId: string, updateData: Partial<Event> & 
       return { error: `Invalid eventType. Must be one of: ${EVENT_TYPES.join(', ')}.` };
     }
     const u = updateData as Record<string, unknown>;
-    if (u.category !== undefined && u.category !== null && u.category !== '' && !isCategory(u.category)) {
-      return { error: 'Pick a main category from the list.' };
+    if (u.category !== undefined && u.category !== null && u.category !== '' && !asCategory(u.category)) {
+      return { error: 'Pick an event type from the list.' };
     }
-    if (u.category === '') u.category = null;
+    if (u.category !== undefined) u.category = asCategory(u.category);
     if (u.subCategory !== undefined) u.subCategory = cleanSub(u.subCategory);
+    if (u.category) u.categorySource = (SOURCES as readonly unknown[]).includes(u.categorySource) ? u.categorySource : 'manual';
+    else delete u.categorySource;
+    // The form sends event type and sub category only; the scraper's eventType follows them. A type this portal
+    // does not know (set by another tool) is somebody's deliberate choice and is left as it is.
+    const ownType = currentEvent.eventType == null || isValidEventType(currentEvent.eventType);
+    if (u.category && incomingType == null && ownType) {
+      u.eventType = eventTypeFor({ category: u.category as EventCategory['category'], subCategory: (u.subCategory as string | null | undefined) ?? currentEvent.subCategory ?? null }, (u.Event_Name as string | undefined) ?? currentEvent.Event_Name);
+    }
+    const effectiveIncoming = (u.eventType as string | null | undefined) ?? incomingType;
 
     // Gate: starting scraping (Skip_Scraping true→false) requires a valid eventType
     // on the stored doc OR one being set in this same update. Existing events whose
@@ -629,9 +645,9 @@ export async function updateEvent(eventId: string, updateData: Partial<Event> & 
     const startingScraping = updateData.Skip_Scraping === false && currentEvent.Skip_Scraping !== false;
     const isTicketsComEvent = currentEvent.source === 'ticketscom';
     if (startingScraping && !isTicketsComEvent) {
-      const effectiveType = incomingType !== undefined ? incomingType : currentEvent.eventType;
+      const effectiveType = effectiveIncoming != null ? effectiveIncoming : currentEvent.eventType;
       if (!isValidEventType(effectiveType)) {
-        return { error: 'Select an event type (NFL, MLB, NHL, NBA, or Other) before starting scraping.' };
+        return { error: 'Pick an event type before starting scraping.' };
       }
     }
 
@@ -992,26 +1008,37 @@ export async function updateAllEvents(status: boolean){
   }
 }
 /**
- * Fill the category of upcoming Ticketmaster events that have none, from the Discovery API (or eventType when
- * Ticketmaster does not know the event). Does a batch at a time; the page calls it again for the rest.
+ * Give events an event type: from what is stored on them, then from Ticketmaster for a batch of upcoming ones that
+ * have none or only a guess (lib/categoryFill, which also runs on a timer). The page calls it again while
+ * Ticketmaster still has events to be asked about.
  */
-export async function fillMissingCategories(limit = 60) {
+export async function fillMissingCategories() {
   await guardAction(['events']);
-  if (!process.env.TICKETMASTER_API_KEY) return { error: 'TICKETMASTER_API_KEY is not set, so Ticketmaster cannot be asked.' };
   await dbConnect();
-  const events = await Event.find({ category: null, Event_DateTime: { $gte: new Date() } })
-    .select({ Event_ID: 1, Event_Name: 1, Event_DateTime: 1, Venue: 1, eventType: 1 }).limit(Math.min(limit, 100)).lean();
-  let fromTm = 0, guessed = 0, unknown = 0;
-  for (const e of events as Array<CategoryInput & { _id: unknown }>) {
-    const tm = await findClassification(e);
-    let c = tm ? fromTicketmaster({ ...tm, name: tm.name || e.Event_Name }) : { category: null, subCategory: null } as EventCategory;
-    if (c.category) fromTm++;
-    else { c = fromEventType(e.eventType); if (c.category) guessed++; }
-    // "Other" marks it checked so the next batch moves on; it can be changed on the event.
-    if (!c.category) { unknown++; c = { category: 'Other', subCategory: null }; }
-    await Event.updateOne({ _id: e._id }, { $set: { category: c.category, subCategory: c.subCategory } });
-    await new Promise((r) => setTimeout(r, 400)); // Discovery allows 5 calls a second
+  const stored = await fillCategoriesFromStored();
+  const tm = await fillCategoriesFromTicketmaster();
+  const untyped = await Event.countDocuments({ category: null, Event_DateTime: { $gte: new Date() } });
+  return { filled: stored.filled + tm.filled, fromTicketmaster: tm.filled, asked: tm.asked, toAsk: tm.toAsk, untyped, hasKey: !!ticketmasterKey() };
+}
+
+/**
+ * The event type and sub category for an event being typed into the form, looked up while the form is open:
+ * what Ticketmaster says, else (only when Ticketmaster cannot be asked or does not know the event) a guess from
+ * the venue. `source` says which, so the form can tell the person. Never throws.
+ */
+export async function lookupEventCategory(input: { Event_ID?: string; Event_Name?: string; Event_DateTime?: string; Venue?: string }): Promise<{ category: string | null; subCategory: string | null; source: 'ticketmaster' | 'guess' | null; hasKey: boolean }> {
+  await guardAction(['events']);
+  const hasKey = !!ticketmasterKey();
+  try {
+    const tm = await findClassification(input);
+    if (tm) {
+      const c = fromTicketmaster(tm);
+      if (c.category) return { ...c, source: 'ticketmaster', hasKey };
+    }
+    const guess = fromEventType(detectSportFromVenue(input.Venue));
+    if (guess.category) return { ...guess, source: 'guess', hasKey };
+  } catch (error) {
+    console.error('Event type lookup failed:', error);
   }
-  const left = await Event.countDocuments({ category: null, Event_DateTime: { $gte: new Date() } });
-  return { checked: events.length, fromTm, guessed, unknown, left };
+  return { category: null, subCategory: null, source: null, hasKey };
 }

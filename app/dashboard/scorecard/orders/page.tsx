@@ -1,8 +1,8 @@
 import Link from 'next/link';
 import { ArrowLeft, ChevronRight } from 'lucide-react';
 import { periodOf, monthKey, eastern } from '@/lib/scorecard';
-import { loadNlaOrders, marketLabel, type NlaOrder } from '@/lib/nlaData';
-import { CHANGES, TYPE_ORDER, lastChange, ticketType, inCsv, inPortal, inSync } from '@/lib/inventoryOutcomes';
+import { loadNlaOrders, linkingSince, marketLabel, type NlaOrder } from '@/lib/nlaData';
+import { CHANGES, TYPE_ORDER, NLA_CAUSE_WHAT, countBy, lastChange, ticketType, nlaCause } from '@/lib/inventoryOutcomes';
 import { nlaReasonText } from '../../orders/OriginChip';
 import { Chip, LastChange, Patterns, money, num, pct } from './parts';
 
@@ -31,10 +31,11 @@ export default async function OrdersAndListingsPage({ searchParams }: { searchPa
     return `/dashboard/scorecard/orders?${q}`;
   };
 
-  const orders = await loadNlaOrders({ from: period.from, to: period.to, market: market || undefined });
+  const [orders, since] = await Promise.all([loadNlaOrders({ from: period.from, to: period.to, market: market || undefined }), linkingSince()]);
   const nlaCount = orders.filter((o) => o.status === 'rejected').length;
   const linked = orders.filter((o) => lastChange(o));
   const dropKeys = new Set<string>(CHANGES.filter((c) => c.drop).map((c) => c.key));
+  const nlaView = sp.result === 'nla';
 
   const shown = orders
     .filter((o) => (sp.result === 'nla' ? o.status === 'rejected' : sp.result === 'filled' ? o.status !== 'rejected' : true))
@@ -55,26 +56,33 @@ export default async function OrdersAndListingsPage({ searchParams }: { searchPa
           <ArrowLeft className="w-4 h-4" aria-hidden /> Scorecard
         </Link>
         <div>
-          <h1 className="text-xl font-semibold tracking-tight text-slate-900">Orders and the listings behind them</h1>
+          <h1 className="text-xl font-semibold tracking-tight text-slate-900">{nlaView ? 'NLA orders: what went wrong' : 'Orders and the listings behind them'}</h1>
           <p className="text-sm text-slate-500">
             {period.label}{market && `, ${marketLabel(market)}`}: {num(orders.length)} orders, {num(linked.length)} linked to their listing, <span className={nlaCount ? 'font-medium text-rose-600' : ''}>{num(nlaCount)} NLA</span> ({pct(nlaCount, orders.length, 2)}).
           </p>
         </div>
-        <nav aria-label="Period" className="inline-flex gap-0.5 rounded-xl bg-slate-100/80 p-0.5 overflow-x-auto max-w-full">
-          {periods.map(([k, l]) => <Link key={k} href={href({ period: k, page: undefined })} aria-current={period.key === k ? 'page' : undefined} className={pill(period.key === k)}>{l}</Link>)}
-        </nav>
+        <div className="flex flex-wrap items-center gap-3">
+          <nav aria-label="View" className="inline-flex gap-0.5 rounded-xl bg-slate-900 p-0.5">
+            {([['', 'All orders'], ['nla', `NLA orders (${num(nlaCount)})`]] as const).map(([k, l]) => {
+              const on = (nlaView ? 'nla' : '') === k;
+              return <Link key={k} href={href({ result: k || undefined, change: undefined, type: undefined, page: undefined })} aria-current={on ? 'page' : undefined} className={`px-3.5 py-1.5 text-[13px] rounded-[10px] whitespace-nowrap ${focus} ${on ? 'bg-white text-slate-900 font-semibold' : 'text-slate-300 hover:text-white'}`}>{l}</Link>;
+            })}
+          </nav>
+          <nav aria-label="Period" className="inline-flex gap-0.5 rounded-xl bg-slate-100/80 p-0.5 overflow-x-auto max-w-full">
+            {periods.map(([k, l]) => <Link key={k} href={href({ period: k, page: undefined })} aria-current={period.key === k ? 'page' : undefined} className={pill(period.key === k)}>{l}</Link>)}
+          </nav>
+        </div>
       </header>
 
-      <section aria-label="Patterns" className="bg-white rounded-2xl ring-1 ring-slate-200 shadow-sm p-4 sm:p-5">
-        <Patterns orders={orders} />
-      </section>
+      {nlaView ? <NlaSummary all={orders.length} nla={orders.filter((o) => o.status === 'rejected')} since={since} /> : (
+        <section aria-label="Patterns" className="bg-white rounded-2xl ring-1 ring-slate-200 shadow-sm p-4 sm:p-5">
+          <Patterns orders={orders} since={since} />
+        </section>
+      )}
 
       <section aria-label="Orders" className="bg-white rounded-2xl ring-1 ring-slate-200 shadow-sm overflow-hidden">
         <div className="flex flex-wrap items-center gap-x-5 gap-y-2 border-b border-slate-100 px-4 sm:px-5 py-3">
-          <h2 className="text-sm font-semibold text-slate-900">{num(shown.length)} {shown.length === 1 ? 'order' : 'orders'}</h2>
-          <nav aria-label="Result" className="inline-flex gap-0.5 rounded-xl bg-slate-100/80 p-0.5">
-            {([['', 'All'], ['nla', 'NLA'], ['filled', 'Filled']] as const).map(([k, l]) => <Link key={k} href={href({ result: k || undefined, page: undefined })} aria-current={(sp.result ?? '') === k ? 'page' : undefined} className={pill((sp.result ?? '') === k)}>{l}</Link>)}
-          </nav>
+          <h2 className="text-sm font-semibold text-slate-900">{nlaView ? `Every NLA order (${num(shown.length)}), newest first` : `${num(shown.length)} ${shown.length === 1 ? 'order' : 'orders'}, newest first`}</h2>
           <Filter label="Last change" value={sp.change ?? ''} options={[['', 'Any'], ['drops', 'Any drop'], ...CHANGES.map((c) => [c.key, c.label] as [string, string]), ['none', 'Not linked']]} href={(v) => href({ change: v || undefined, page: undefined })} />
           <Filter label="Ticket type" value={sp.type ?? ''} options={[['', 'Any'], ...TYPE_ORDER.map((t) => [t, t] as [string, string])]} href={(v) => href({ type: v || undefined, page: undefined })} />
         </div>
@@ -121,9 +129,7 @@ function OrderRow({ o }: { o: NlaOrder }) {
   const nla = o.status === 'rejected';
   const id = o.origin?.inventoryId ?? (Number(o.custom_inventory_id) || null);
   const type = ticketType(o);
-  const fact = (label: string, v: string) => (
-    <span><span className="text-slate-500">{label}:</span> <span className={v.startsWith('Yes') ? 'text-emerald-700' : v === 'Not recorded' ? 'text-slate-400' : 'text-rose-700'}>{v}</span></span>
-  );
+  const why = nla ? nlaCause(o) : null;
   return (
     <li className={nla ? 'bg-rose-50/40' : ''}>
       <div className="grid gap-x-6 gap-y-3 px-4 sm:px-5 py-3.5 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)_minmax(0,1.3fr)_auto] lg:items-start">
@@ -151,14 +157,75 @@ function OrderRow({ o }: { o: NlaOrder }) {
           <Link href={`/dashboard/scorecard/orders/${encodeURIComponent(o.order_id)}`} className={`inline-flex items-center text-xs font-medium text-slate-500 hover:text-slate-900 rounded ${focus}`}>Full history<ChevronRight className="w-3.5 h-3.5" aria-hidden /></Link>
         </div>
       </div>
-      {nla && (
-        <div className="flex flex-wrap gap-x-6 gap-y-1 border-t border-rose-100/70 px-4 sm:px-5 py-2 text-xs">
-          <span className="font-medium text-rose-700">{nlaReasonText(o.reason)}</span>
-          {fact('In our CSV', inCsv(o))}
-          {fact('In our portal', inPortal(o))}
-          {fact('In SeatScouts', inSync(o))}
+      {why && (
+        <div className="border-t border-rose-100/70 px-4 sm:px-5 py-2.5 text-sm">
+          <p className="text-slate-800"><span className="font-semibold text-rose-700">What went wrong: {why.cause}.</span> {why.text}</p>
+          <p className="mt-0.5 text-xs text-slate-500">Reason SeatScouts gave: {nlaReasonText(o.reason)}</p>
         </div>
       )}
     </li>
+  );
+}
+
+/**
+ * The NLA view's own summary: how many orders could not be filled and what they cost, then what most likely went
+ * wrong, counted from what was recorded on each order, with each cause said in a sentence.
+ */
+function NlaSummary({ all, nla, since }: { all: number; nla: NlaOrder[]; since: Date | null }) {
+  const lost = nla.reduce((a, o) => a + (Number(o.total) || 0), 0);
+  // Known causes first, most common on top; orders with no listing data go last so they do not bury the rest
+  const causes = countBy(nla, (o) => nlaCause(o).cause).sort((a, b) => Number(a.key === 'No listing data') - Number(b.key === 'No listing data') || b.orders - a.orders);
+  const reasons = countBy(nla, (o) => nlaReasonText(o.reason));
+  const unknown = causes.find((c) => c.key === 'No listing data')?.orders ?? 0;
+  const day = since ? new Date(since).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'America/New_York' }) : null;
+  const max = Math.max(1, ...causes.filter((c) => c.key !== 'No listing data').map((c) => c.orders));
+  if (nla.length === 0) return <section aria-label="NLA summary" className="bg-white rounded-2xl ring-1 ring-slate-200 shadow-sm p-8 text-center text-sm text-slate-600">No order in this period ended as NLA.</section>;
+  return (
+    <section aria-label="NLA summary" className="bg-white rounded-2xl ring-1 ring-slate-200 shadow-sm overflow-hidden">
+      <dl className="grid grid-cols-3 divide-x divide-slate-100 border-b border-slate-100">
+        {[['Orders we could not fill', num(nla.length), 'NLA means no longer available'], ['Sales lost', money(lost), 'before any marketplace penalty'], ['Share of all orders', pct(nla.length, all, 2), `${num(nla.length)} of ${num(all)} orders`]].map(([l, v, n]) => (
+          <div key={l} className="px-4 sm:px-5 py-4">
+            <dt className="text-xs text-slate-500">{l}</dt>
+            <dd className="mt-1 text-2xl font-semibold tracking-tight text-slate-900 tabular-nums">{v}</dd>
+            <dd className="mt-0.5 text-xs text-slate-500">{n}</dd>
+          </div>
+        ))}
+      </dl>
+
+      {unknown > 0 && (
+        <p className="border-b border-amber-200 bg-amber-50 px-4 sm:px-5 py-3 text-sm leading-relaxed text-amber-900">
+          <span className="font-semibold">{num(unknown)} of these {num(nla.length)} orders have no listing data.</span>{' '}
+          {day ? `Listing data starts on ${day}; orders before that cannot be traced back to their listing.` : 'Listing data is not being recorded yet.'} Their cause is shown as &ldquo;No listing data&rdquo;, with only the reason SeatScouts gave.
+        </p>
+      )}
+
+      <div className="grid xl:grid-cols-3 xl:divide-x divide-slate-100">
+        <div className="xl:col-span-2 px-4 sm:px-5 py-4">
+          <h2 className="text-[15px] font-semibold text-slate-900">What most likely went wrong</h2>
+          <p className="mt-0.5 text-xs text-slate-500">Worked out for each order from where its listing was when the order arrived.</p>
+          <ul className="mt-3 space-y-4">
+            {causes.map((c) => (
+              <li key={c.key}>
+                <div className="flex items-center gap-3">
+                  <span className="w-64 shrink-0 text-sm font-medium text-slate-900">{c.label}</span>
+                  <div className="h-2.5 flex-1 rounded-full bg-slate-100"><div className={`h-full rounded-full ${c.key === 'No listing data' ? 'bg-slate-300' : 'bg-rose-500'}`} style={{ width: `${Math.min(100, (c.orders / max) * 100)}%`, minWidth: 4 }} /></div>
+                  <span className="w-28 shrink-0 text-right text-sm tabular-nums"><span className="font-semibold text-slate-900">{num(c.orders)}</span> <span className="text-slate-500">{c.orders === 1 ? 'order' : 'orders'}</span> <span className="text-xs text-slate-400">{pct(c.orders, nla.length, 0)}</span></span>
+                </div>
+                <p className="mt-1 text-xs leading-relaxed text-slate-600">{NLA_CAUSE_WHAT[c.key]}</p>
+              </li>
+            ))}
+          </ul>
+        </div>
+        <div className="border-t border-slate-100 px-4 sm:px-5 py-4 xl:border-t-0">
+          <h2 className="text-[15px] font-semibold text-slate-900">Reason SeatScouts gave</h2>
+          <p className="mt-0.5 text-xs text-slate-500">The code on the rejected order. SeatScouts does not document these, so they are described as they read.</p>
+          <ul className="mt-3 space-y-1.5 text-sm">
+            {reasons.map((r) => (
+              <li key={r.key} className="flex justify-between gap-4"><span className="min-w-0 text-slate-700">{r.label}</span><span className="shrink-0 tabular-nums text-slate-500">{num(r.orders)} <span className="text-xs text-slate-400">{pct(r.orders, nla.length, 0)}</span></span></li>
+            ))}
+          </ul>
+        </div>
+      </div>
+    </section>
   );
 }

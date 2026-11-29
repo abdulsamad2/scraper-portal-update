@@ -8,13 +8,14 @@ const rule = (o) => ({ venue: 'Madison Square Garden', section: '101', excludeEn
 test('a rule applies by venue, then narrows by category, sub category and name', () => {
   const ev = { Venue: '  madison square  garden ', eventType: 'NHL', Event_Name: 'New York Rangers vs. Bruins' };
   assert.equal(rulesForEvent(ev, [rule({})]).length, 1, 'venue matched ignoring case and spaces');
-  assert.equal(rulesForEvent(ev, [rule({ category: 'Concerts' })]).length, 0);
+  assert.equal(rulesForEvent(ev, [rule({ category: 'Music' })]).length, 0);
   assert.equal(rulesForEvent(ev, [rule({ category: 'Sports' })]).length, 1, 'no stored category: taken from eventType');
   assert.equal(rulesForEvent(ev, [rule({ category: 'Sports', subCategory: 'nba' })]).length, 0);
   assert.equal(rulesForEvent(ev, [rule({ category: 'Sports', subCategory: 'nhl' })]).length, 1);
-  const show = { Venue: 'Madison Square Garden', category: 'Concerts', subCategory: 'Rock', Event_Name: 'Billy Joel' };
-  assert.equal(rulesForEvent(show, [rule({ category: 'Concerts', subCategory: 'Rock' })]).length, 1);
-  assert.equal(rulesForEvent(show, [rule({ category: 'Concerts', subCategory: 'Pop' })]).length, 0);
+  const show = { Venue: 'Madison Square Garden', category: 'Music', subCategory: 'Rock', Event_Name: 'Billy Joel' };
+  assert.equal(rulesForEvent(show, [rule({ category: 'Music', subCategory: 'Rock' })]).length, 1);
+  assert.equal(rulesForEvent(show, [rule({ category: 'Music', subCategory: 'Pop' })]).length, 0);
+  assert.equal(rulesForEvent(show, [rule({ category: 'Concerts' })]).length, 1, 'a rule saved under the old name still applies');
   assert.equal(rulesForEvent(ev, [rule({ nameContains: 'rangers' })]).length, 1);
   assert.equal(rulesForEvent(ev, [rule({ nameContains: 'Knicks' })]).length, 0);
   assert.equal(rulesForEvent(ev, [rule({ isActive: false })]).length, 0, 'paused rules do nothing');

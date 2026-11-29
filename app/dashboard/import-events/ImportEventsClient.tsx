@@ -567,7 +567,8 @@ export default function ImportEventsClient({
         standardMarkupAdjustment: 0, resaleMarkupAdjustment: 0,
         brokerMarkupAdjustment: imports[event.id]?.brokerAdj ?? 0,
         // Ticketmaster already told us what this event is; saves createEvent a lookup.
-        ...fromTicketmaster({ segment: event.segment, genre: event.genre, subGenre: event.subGenre, name: event.name }),
+        ...fromTicketmaster({ segment: event.segment, genre: event.genre, subGenre: event.subGenre }),
+        categorySource: 'ticketmaster',
       };
       const result = await createEvent(eventData as Parameters<typeof createEvent>[0]);
       if (result.error) throw new Error(result.error);

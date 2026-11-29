@@ -23,4 +23,5 @@ const NLA_REASONS: Record<string, string> = {
   quantity_unequal: 'Quantity did not match',
 };
 /** The rejection reason in plain words, keeping the raw code for searching. */
-export const nlaReasonText = (r?: string | null) => (r ? `${NLA_REASONS[r] ?? r} (${r})` : 'No reason given');
+// A code with no description here is shown as it reads, underscores as spaces, without repeating itself
+export const nlaReasonText = (r?: string | null) => (!r ? 'No reason given' : NLA_REASONS[r] ? `${NLA_REASONS[r]} (${r})` : r.replace(/_/g, ' '));
