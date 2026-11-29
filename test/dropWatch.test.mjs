@@ -28,3 +28,9 @@ test('the watch and the alert read in plain words', () => {
   assert.equal(alertText(drop({ tags: 'standard' }), 'Knicks vs. Hawks'), 'New seats in a watched area: Knicks vs. Hawks, section 101, row 5, seats 7, 8 at $120.00, standard');
   assert.equal(alertText(drop({ kind: 'price_cut', oldPrice: 200, event_name: 'Fallback name' })), 'Price cut 40% in a watched area: Fallback name, section 101, row 5, seats 7, 8 at $120.00 (was $200.00)');
 });
+
+test('several alerts go to WhatsApp as one message', async () => {
+  const { bundleText } = await import('../lib/dropWatchRules.ts');
+  assert.equal(bundleText(['a']), '• a');
+  assert.equal(bundleText(['a', 'b', 'c'], 2), '• a\n• b\n…and 1 more. Open Seat Drops in the portal.');
+});

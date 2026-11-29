@@ -22,6 +22,8 @@ const dropSettingsSchema = new mongoose.Schema(
     // Portal only: the share of a price-cut or undercut drop's cut kept as extra margin when it is listed
     // (lib/cutKeep). 0 = off: the whole cut is passed on, as before.
     cutKeepPct: { type: Number, default: 0, min: 0, max: 75 },
+    // Portal only: also send watch-area alerts to the WhatsApp numbers set up on the Coverage page.
+    watchWhatsApp: { type: Boolean, default: false },
     updatedBy: { type: String },
   },
   { timestamps: true, collection: "drop_settings" }

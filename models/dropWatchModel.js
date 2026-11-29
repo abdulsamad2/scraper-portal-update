@@ -30,6 +30,8 @@ const dropWatchAlertSchema = new mongoose.Schema(
     eventId: { type: String },
     text: { type: String },
     sent: { type: Boolean, default: false },
+    // Set when the alert went out in a WhatsApp message; alerts close together share one message and one waAt
+    waAt: { type: Date, default: null },
     at: { type: Date, default: Date.now, expires: 30 * 86400 },
   },
   { collection: "drop_watch_alerts" }

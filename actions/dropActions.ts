@@ -164,3 +164,11 @@ export async function watchEventSections(eventId: string): Promise<Array<{ secti
     .map((r: { _id: string; rows: string[] }) => ({ section: String(r._id), rows: r.rows.map(String).sort(natural) }))
     .sort((a, b) => natural(a.section, b.section));
 }
+
+/** Switch WhatsApp for watch-area alerts on or off. The numbers and the linked session are set on the Coverage page. */
+export async function setWatchWhatsApp(formData: FormData) {
+  await guardAction(['drops']);
+  await dbConnect();
+  await DropSettings.updateOne({ key: 'singleton' }, { $set: { watchWhatsApp: formData.get('on') === '1' } }, { upsert: true });
+  revalidatePath(PAGE);
+}

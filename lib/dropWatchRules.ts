@@ -53,3 +53,10 @@ export function alertText(drop: DropForWatch, eventName?: string | null): string
   const price = drop.listPrice != null ? ` at ${usd(drop.listPrice)}${cut && drop.oldPrice ? ` (was ${usd(drop.oldPrice)})` : ''}` : '';
   return `${what} in a watched area: ${eventName || drop.event_name || drop.eventId}, section ${drop.section}, row ${drop.row}${seats}${price}${drop.tags ? `, ${drop.tags}` : ''}`;
 }
+
+/** Several alerts as one WhatsApp message: the first few in full, the rest as a count. */
+export function bundleText(texts: string[], max = 5): string {
+  const shown = texts.slice(0, max).map((t) => `• ${t}`);
+  if (texts.length > max) shown.push(`…and ${texts.length - max} more. Open Seat Drops in the portal.`);
+  return shown.join('\n');
+}

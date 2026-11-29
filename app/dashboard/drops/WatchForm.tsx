@@ -4,6 +4,7 @@ import { useRouter } from 'next/navigation';
 import { Plus } from 'lucide-react';
 import { saveDropWatch, watchEventSections } from '@/actions/dropActions';
 import Combobox, { type ComboOption } from '../exclusions/venues/Combobox';
+import { watchText } from '@/lib/dropWatchRules';
 
 /** Add a watch area: pick the event, then narrow it to a section, a row, a top price or a kind of drop. */
 export default function WatchForm({ events }: { events: ComboOption[] }) {
@@ -77,6 +78,12 @@ export default function WatchForm({ events }: { events: ComboOption[] }) {
         className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-purple-600 px-4 py-2 text-sm font-medium text-white hover:bg-purple-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-purple-300 disabled:opacity-50">
         <Plus className="h-4 w-4" aria-hidden />{saving ? 'Saving…' : 'Watch'}
       </button>
+      {/* What will be watched, in words, before it is saved */}
+      <p className="text-xs text-slate-500 sm:col-span-2 lg:col-span-6" aria-live="polite">
+        {eventId
+          ? <>You will be alerted about <span className="font-medium text-slate-800">{events.find((e) => e.value === eventId)?.label}</span>: {watchText({ eventId, section, row, maxPrice: Number(maxPrice) || null, kind: kind as 'any' | 'new_seats' | 'price_cut' }).replace(/^Any section$/, 'any section, any row, any price')}.</>
+          : 'Choose an event, then narrow it down if you only care about one section, row or price. Leave the rest on "Any" to watch the whole event.'}
+      </p>
       {error && <p role="alert" className="text-sm text-rose-700 sm:col-span-2 lg:col-span-6">{error}</p>}
     </form>
   );
