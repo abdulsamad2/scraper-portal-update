@@ -80,11 +80,11 @@ export default async function OrdersAndListingsPage({ searchParams }: { searchPa
         </section>
       )}
 
-      <section aria-label="Orders" className="bg-white rounded-2xl ring-1 ring-slate-200 shadow-sm overflow-hidden">
+      <section id="orders-list" aria-label="Orders" className="scroll-mt-4 bg-white rounded-2xl ring-1 ring-slate-200 shadow-sm overflow-hidden">
         <div className="flex flex-wrap items-center gap-x-5 gap-y-2 border-b border-slate-100 px-4 sm:px-5 py-3">
           <h2 className="text-sm font-semibold text-slate-900">{nlaView ? `Every NLA order (${num(shown.length)}), newest first` : `${num(shown.length)} ${shown.length === 1 ? 'order' : 'orders'}, newest first`}</h2>
-          <Filter label="Last change" value={sp.change ?? ''} options={[['', 'Any'], ['drops', 'Any drop'], ...CHANGES.map((c) => [c.key, c.label] as [string, string]), ['none', 'Not linked']]} href={(v) => href({ change: v || undefined, page: undefined })} />
-          <Filter label="Ticket type" value={sp.type ?? ''} options={[['', 'Any'], ...TYPE_ORDER.map((t) => [t, t] as [string, string])]} href={(v) => href({ type: v || undefined, page: undefined })} />
+          <Filter label="Last change" value={sp.change ?? ''} options={[['', 'Any'], ['drops', 'Any drop'], ...CHANGES.map((c) => [c.key, c.label] as [string, string]), ['none', 'Not linked']]} href={(v) => `${href({ change: v || undefined, page: undefined })}#orders-list`} />
+          <Filter label="Ticket type" value={sp.type ?? ''} options={[['', 'Any'], ...TYPE_ORDER.map((t) => [t, t] as [string, string])]} href={(v) => `${href({ type: v || undefined, page: undefined })}#orders-list`} />
         </div>
 
         {rows.length === 0 ? <p className="px-5 py-12 text-center text-sm text-slate-500">No orders match. Clear a filter or pick a longer period.</p> : (
@@ -94,11 +94,16 @@ export default async function OrdersAndListingsPage({ searchParams }: { searchPa
         )}
 
         {pages > 1 && (
-          <div className="flex items-center justify-between border-t border-slate-100 px-4 sm:px-5 py-3 text-sm">
-            <span className="text-slate-500">Page {page} of {pages}</span>
-            <span className="flex gap-2">
-              {page > 1 && <Link href={href({ page: String(page - 1) })} className={`px-3 py-1.5 rounded-lg ring-1 ring-slate-200 text-slate-700 hover:bg-slate-50 ${focus}`}>Newer</Link>}
-              {page < pages && <Link href={href({ page: String(page + 1) })} className={`px-3 py-1.5 rounded-lg ring-1 ring-slate-200 text-slate-700 hover:bg-slate-50 ${focus}`}>Older</Link>}
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 px-4 sm:px-5 py-3 text-sm">
+            <span className="text-slate-500">Showing <span className="font-medium text-slate-700">{num((page - 1) * PER_PAGE + 1)}</span>–<span className="font-medium text-slate-700">{num(Math.min(page * PER_PAGE, shown.length))}</span> of <span className="font-medium text-slate-700">{num(shown.length)}</span></span>
+            <span className="flex items-center gap-2">
+              {page > 1
+                ? <Link href={`${href({ page: String(page - 1) })}#orders-list`} className={`px-3 py-1.5 rounded-lg ring-1 ring-slate-200 text-slate-700 hover:bg-slate-50 ${focus}`}>Previous</Link>
+                : <span className="px-3 py-1.5 rounded-lg ring-1 ring-slate-100 text-slate-300">Previous</span>}
+              <span className="text-slate-600">Page {num(page)} of {num(pages)}</span>
+              {page < pages
+                ? <Link href={`${href({ page: String(page + 1) })}#orders-list`} className={`px-3 py-1.5 rounded-lg ring-1 ring-slate-200 text-slate-700 hover:bg-slate-50 ${focus}`}>Next</Link>
+                : <span className="px-3 py-1.5 rounded-lg ring-1 ring-slate-100 text-slate-300">Next</span>}
             </span>
           </div>
         )}

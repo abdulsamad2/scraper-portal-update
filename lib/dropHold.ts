@@ -38,6 +38,19 @@ export function cutPct(price: number | null | undefined, ref: number | null | un
   return Math.round((1 - Number(price) / Number(ref)) * 100);
 }
 
+/**
+ * The undercut hold that covers a drop, if any: same section and row, and at least one seat in common (a drop
+ * lists the seats that appeared; the held listing may be the wider block they sit in). `holds` are the undercut
+ * holds already narrowed to the drop's event.
+ */
+export function undercutFor<T extends { section?: string | null; row?: string | null; seats?: string | null }>(
+  drop: { section: string; row: string; newSeats: string[] }, holds: T[],
+): T | null {
+  const t = (v: unknown) => String(v ?? '').trim().toUpperCase();
+  const mine = new Set(drop.newSeats.map(t));
+  return holds.find((h) => t(h.section) === t(drop.section) && t(h.row) === t(drop.row) && String(h.seats ?? '').split(',').some((x) => mine.has(t(x)))) ?? null;
+}
+
 /** What became of a listing after a hold let it into the CSV, from the orders placed on it. A rejection is the NLA we are after, so it wins. */
 export function joinOutcome(orders: Array<{ status?: string | null }>): 'nla' | 'sold' | 'open' | 'none' {
   if (orders.some((o) => o.status === 'rejected')) return 'nla';

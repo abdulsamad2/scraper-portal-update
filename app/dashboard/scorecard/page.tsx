@@ -39,7 +39,7 @@ const SIZES_PER_PAGE = [25, 50, 100];
 /** A rejection rate above 1% is shown in red (owner's rule, 2026-11-27). Judged on the figure as printed. */
 const tooManyRejected = (rate: number) => Math.round(rate * 10) / 10 > 1;
 /** The page's groups, in order: the jump bar and the group titles share these ids. */
-const JUMPS = [['results', 'Results'], ['earn', 'More to earn'], ['orders', 'Orders & listings'], ['marketplaces', 'Marketplaces'], ['trend', 'Trend'], ['sells', 'What sells'], ['events', 'Events']] as const;
+const JUMPS = [['results', 'Results'], ['trend', 'Trend'], ['earn', 'Act on'], ['marketplaces', 'Marketplaces'], ['sells', 'What sells'], ['orders', 'Listings & NLA'], ['events', 'Events']] as const;
 /** What each sort is for, shown in the sort menu. */
 const SORT_HINT: Record<ScoreSort, string> = {
   sales: 'Events that bring the most orders',
@@ -320,7 +320,7 @@ async function Scorecard({ params }: { params: Params }) {
         </div>
 
 
-        <GroupTitle id="results" title="Results" hint="What the period brought in" />
+        <GroupTitle id="results" title="How did we do?" hint="What the period brought in" />
         {/* What the period brought in */}
         <section aria-label="Results" className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
           <Kpi icon={<DollarSign className="w-4 h-4" />} tone="text-emerald-600 bg-emerald-50" label="Revenue" value={moneyShort(revenue)} exact={money(revenue)} spark={sparks.revenue}
@@ -337,8 +337,54 @@ async function Scorecard({ params }: { params: Params }) {
             note={`${num(total.failed)} rejected of ${num(total.orders)}, worth ${money(rejectedValue)}${troubled ? ` · ${num(troubled)} delivery problems` : ''}`} red={tooManyRejected(total.failRate)} href="#marketplaces" />
         </section>
 
+        <GroupTitle id="trend" title="Is it getting better?" hint={lastMonthDone ? `On pace for ${num(thisMonthPace)} orders this month, against ${num(lastMonthDone)} last month · ${num(s.sellingNow)} of ${num(s.events)} active events selling now` : 'Month by month, and how the events we list today are doing'} />
+        <div className="grid lg:grid-cols-5 2xl:grid-cols-3 gap-4">
+          <Card className="lg:col-span-3 2xl:col-span-2" title="Orders by month" icon={<TrendingUp className="w-4 h-4" />} subtitle="Every order placed in each month. Click a month to see only that month.">
+            <MonthChart months={[...months].reverse()} picked={period.key} now={now} href={(k) => href({ period: k === thisMonth ? undefined : k, page: undefined })} />
+          </Card>
+        {/* Portfolio health */}
+        <Card className="lg:col-span-2 2xl:col-span-1" title="How are our active events doing?" icon={<Activity className="w-4 h-4" />} subtitle="Each event we list today falls in one group: selling now, sold earlier but quiet now, no order yet, not selling for 14+ days, or too new to judge.">
+          <div className="flex h-3 rounded-full overflow-hidden bg-slate-100 gap-0.5" role="img"
+            aria-label={health.map((h) => `${STATUS[h.key].label} ${h.n}`).join(', ')}>
+            {health.filter((h) => h.n).map((h) => (
+              <span key={h.key} className={STATUS[h.key].bar} style={{ width: `${(h.n / Math.max(1, s.events)) * 100}%` }} />
+            ))}
+          </div>
+          <dl className="grid grid-cols-2 md:grid-cols-4 xl:grid-cols-2 2xl:grid-cols-4 gap-3 mt-4">
+            {health.map((h) => {
+              const inner = (
+                <>
+                  <dt className="flex items-center gap-1.5 text-xs text-slate-500">
+                    <span className={`w-2 h-2 rounded-full ${STATUS[h.key].dot}`} aria-hidden />{STATUS[h.key].label}
+                  </dt>
+                  <dd className="mt-1 flex items-baseline gap-1.5">
+                    <span className="text-lg font-semibold text-slate-900 tabular-nums">{num(h.n)}</span>
+                    <span className="text-xs text-slate-400 tabular-nums">{pct((h.n / Math.max(1, s.events)) * 100)}</span>
+                  </dd>
+                </>
+              );
+              const link = STATUS[h.key].link;
+              return link
+                ? <Link key={h.key} href={href({ ...link, page: undefined })} className="rounded-lg p-2 -m-2 hover:bg-slate-50 transition">{inner}</Link>
+                : <div key={h.key} className="p-2 -m-2">{inner}</div>;
+            })}
+          </dl>
+          {all.some((r) => r.isNew) && (
+            <p className="mt-4 flex items-start gap-2 text-xs text-sky-800 bg-sky-50 ring-1 ring-sky-100 rounded-lg px-3 py-2">
+              <Sparkles className="w-3.5 h-3.5 mt-px shrink-0" aria-hidden />
+              <span>
+                {num(all.filter((r) => r.isNew).length)} activated in the last {NEW_EVENT_DAYS} days:{' '}
+                {newSelling.length > 0 && <Link href={href({ age: 'new', view: 'sold', page: undefined })} className="font-semibold text-emerald-700 hover:underline">{num(newSelling.length)} already selling</Link>}
+                {newSelling.length > 0 && s.fresh > 0 && ', '}
+                {s.fresh > 0 && <>{num(s.fresh)} too early to judge</>}
+              </span>
+            </p>
+          )}
+        </Card>
+        </div>
+
         {/* Where more could be earned: each card is one thing to act on, and opens its list */}
-        <GroupTitle id="earn" title="Where there is more to earn" hint="Four things to act on. Each card opens its list." />
+        <GroupTitle id="earn" title="What should we act on?" hint="Four places there is more to earn. Each card opens its list." />
         <section aria-label="Where there is more to earn">
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
             {!category && (
@@ -366,13 +412,7 @@ async function Scorecard({ params }: { params: Params }) {
           </div>
         </section>
 
-        {/* Orders read through the listing each one sold from; every order is on its own page */}
-        <GroupTitle id="orders" title="Orders and the listings behind them" hint="What each order sold from, and which kind of listing ends as NLA" />
-        <Suspense fallback={<div className="h-64 rounded-2xl ring-1 ring-slate-200 bg-slate-50 animate-pulse" />}>
-          <OrdersListings from={period.from} to={period.to} market={market || undefined} periodKey={period.key} />
-        </Suspense>
-
-        <GroupTitle id="marketplaces" title="Marketplaces" hint={topMarket ? `${marketName(topMarket.key)} brings ${pct(topMarket.share)} of orders · ${redMarkets ? `${redMarkets} with rejections above 1%` : 'none with rejections above 1%'}` : 'Orders and rejections on each one'} />
+        <GroupTitle id="marketplaces" title="Where do orders come from?" hint={topMarket ? `${marketName(topMarket.key)} brings ${pct(topMarket.share)} of orders · ${redMarkets ? `${redMarkets} with rejections above 1%` : 'none with rejections above 1%'}` : 'Orders and rejections on each one'} />
         {/* Markets side by side: what each one buys */}
         <section aria-label="Markets compared" className="bg-white rounded-2xl ring-1 ring-slate-200 shadow-sm overflow-hidden">
           <div className="px-4 sm:px-5 pt-4 pb-3 flex flex-wrap items-baseline justify-between gap-2">
@@ -505,53 +545,7 @@ async function Scorecard({ params }: { params: Params }) {
           <p className="px-4 sm:px-5 py-3 text-xs text-slate-500 border-t border-slate-100">A listing that is not live on a market cannot sell there. Excluded: kept off on purpose (a note such as -gotick, or a market setting). Not synced: Automatiq has not put it up.</p>
         </section>
 
-        <GroupTitle id="trend" title="Trend" hint={lastMonthDone ? `On pace for ${num(thisMonthPace)} orders this month, against ${num(lastMonthDone)} last month · ${num(s.sellingNow)} of ${num(s.events)} active events selling now` : 'Month by month, and how the events we list today are doing'} />
-        <div className="grid lg:grid-cols-5 2xl:grid-cols-3 gap-4">
-          <Card className="lg:col-span-3 2xl:col-span-2" title="Orders by month" icon={<TrendingUp className="w-4 h-4" />} subtitle="Every order placed in each month. Click a month to see only that month.">
-            <MonthChart months={[...months].reverse()} picked={period.key} now={now} href={(k) => href({ period: k === thisMonth ? undefined : k, page: undefined })} />
-          </Card>
-        {/* Portfolio health */}
-        <Card className="lg:col-span-2 2xl:col-span-1" title="How are our active events doing?" icon={<Activity className="w-4 h-4" />} subtitle="Each event we list today falls in one group: selling now, sold earlier but quiet now, no order yet, not selling for 14+ days, or too new to judge.">
-          <div className="flex h-3 rounded-full overflow-hidden bg-slate-100 gap-0.5" role="img"
-            aria-label={health.map((h) => `${STATUS[h.key].label} ${h.n}`).join(', ')}>
-            {health.filter((h) => h.n).map((h) => (
-              <span key={h.key} className={STATUS[h.key].bar} style={{ width: `${(h.n / Math.max(1, s.events)) * 100}%` }} />
-            ))}
-          </div>
-          <dl className="grid grid-cols-2 md:grid-cols-4 xl:grid-cols-2 2xl:grid-cols-4 gap-3 mt-4">
-            {health.map((h) => {
-              const inner = (
-                <>
-                  <dt className="flex items-center gap-1.5 text-xs text-slate-500">
-                    <span className={`w-2 h-2 rounded-full ${STATUS[h.key].dot}`} aria-hidden />{STATUS[h.key].label}
-                  </dt>
-                  <dd className="mt-1 flex items-baseline gap-1.5">
-                    <span className="text-lg font-semibold text-slate-900 tabular-nums">{num(h.n)}</span>
-                    <span className="text-xs text-slate-400 tabular-nums">{pct((h.n / Math.max(1, s.events)) * 100)}</span>
-                  </dd>
-                </>
-              );
-              const link = STATUS[h.key].link;
-              return link
-                ? <Link key={h.key} href={href({ ...link, page: undefined })} className="rounded-lg p-2 -m-2 hover:bg-slate-50 transition">{inner}</Link>
-                : <div key={h.key} className="p-2 -m-2">{inner}</div>;
-            })}
-          </dl>
-          {all.some((r) => r.isNew) && (
-            <p className="mt-4 flex items-start gap-2 text-xs text-sky-800 bg-sky-50 ring-1 ring-sky-100 rounded-lg px-3 py-2">
-              <Sparkles className="w-3.5 h-3.5 mt-px shrink-0" aria-hidden />
-              <span>
-                {num(all.filter((r) => r.isNew).length)} activated in the last {NEW_EVENT_DAYS} days:{' '}
-                {newSelling.length > 0 && <Link href={href({ age: 'new', view: 'sold', page: undefined })} className="font-semibold text-emerald-700 hover:underline">{num(newSelling.length)} already selling</Link>}
-                {newSelling.length > 0 && s.fresh > 0 && ', '}
-                {s.fresh > 0 && <>{num(s.fresh)} too early to judge</>}
-              </span>
-            </p>
-          )}
-        </Card>
-        </div>
-
-        <Fold id="sells" title="What sells" hint="By kind of event, by how close to the event, by order size and by ticket type">
+        <Fold id="sells" title="What sells?" hint="By kind of event, by how close to the event, by order size and by ticket type">
         {/* By category */}
         <section id="kinds" aria-label="By category" className="bg-white rounded-2xl ring-1 ring-slate-200 shadow-sm overflow-hidden">
           <div className="px-4 sm:px-5 pt-4 pb-3 flex flex-wrap items-baseline justify-between gap-2">
@@ -720,7 +714,13 @@ async function Scorecard({ params }: { params: Params }) {
         </div>
         </Fold>
 
-        <GroupTitle id="events" title="Events" hint={`${num(s.sellingNow)} selling now · ${num(s.dead)} not selling for ${EXCLUDE_DAYS}+ days · the full lists below`} />
+        {/* Orders read through the listing each one sold from; every order is on its own page */}
+        <GroupTitle id="orders" title="Which listings bring orders, and which fail?" hint="Each order traced back to the listing it sold from" />
+        <Suspense fallback={<div className="h-64 rounded-2xl ring-1 ring-slate-200 bg-slate-50 animate-pulse" />}>
+          <OrdersListings from={period.from} to={period.to} market={market || undefined} periodKey={period.key} />
+        </Suspense>
+
+        <GroupTitle id="events" title="Which events?" hint={`${num(s.sellingNow)} selling now · ${num(s.dead)} not selling for ${EXCLUDE_DAYS}+ days · the full lists below`} />
         {/* Leaderboards */}
         <div className="grid lg:grid-cols-3 gap-4">
           <Board title="Best-selling events" subtitle={market ? `Each event's share of orders on ${marketName(market)}` : 'Each event\'s share of all our orders'} more={href({ view: 'sold', sort: undefined, page: undefined })}

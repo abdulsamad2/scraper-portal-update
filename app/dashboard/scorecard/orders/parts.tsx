@@ -83,7 +83,7 @@ function Row({ label, what, orders, total, max, bar, extra, nla, bad }: {
  * numbers cover, the short answer in sentences, then which inventory brings orders, by how it came to be on sale
  * and by ticket type, and where the NLAs come from.
  */
-export function Patterns({ orders, since }: { orders: InvOrder[]; since?: Date | null }) {
+export function Patterns({ orders, since, compact }: { orders: InvOrder[]; since?: Date | null; compact?: boolean }) {
   const nlaAll = orders.filter((o) => o.status === 'rejected').length;
   const rate = orders.length ? nlaAll / orders.length : 0;
   const linked = orders.filter((o) => lastChange(o));
@@ -97,6 +97,28 @@ export function Patterns({ orders, since }: { orders: InvOrder[]; since?: Date |
     maxType = Math.max(1, ...types.filter((g) => g.key !== 'Not recorded').map((g) => g.orders));
   // Where the NLAs are: every group that has any, most first
   const sources = [...types, ...groups].filter((g) => g.nla > 0).sort((a, b) => b.nla - a.nla);
+
+  // The Scorecard shows only the short answer; the breakdown has its own page
+  if (compact) {
+    return (
+      <div className="space-y-4">
+        {findings.length > 0 ? (
+          <ul className="space-y-2.5">
+            {findings.map((f) => (
+              <li key={f.text} className="flex gap-3 text-[15px] leading-relaxed text-slate-800">
+                <span className={`mt-2 h-2 w-2 shrink-0 rounded-full ${FINDING[f.tone]}`} aria-hidden />{f.text}
+              </li>
+            ))}
+          </ul>
+        ) : <p className="text-sm text-slate-500">Not enough orders in this period to say which listings bring orders.</p>}
+        <p className="rounded-lg bg-amber-50 px-3 py-2 text-xs leading-relaxed text-amber-900 ring-1 ring-amber-200">
+          {day
+            ? <>Listing data starts on <span className="font-semibold">{day}</span>: {num(linked.length)} of {num(orders.length)} orders in this period are linked to the listing they sold from. Older orders have no listing data.</>
+            : <>No order is linked to a listing yet. Linking starts with the first order that arrives after the recorder is live.</>}
+        </p>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-5">

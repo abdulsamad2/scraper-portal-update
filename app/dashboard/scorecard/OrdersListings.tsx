@@ -41,7 +41,10 @@ export default async function OrdersListings({ from, to, market, periodKey }: { 
         </div>
       </div>
 
-      <div className="p-4 sm:p-5"><Patterns orders={orders} since={since} /></div>
+      <div className="p-4 sm:p-5"><Patterns orders={orders} since={since} compact /></div>
+      <p className="border-t border-slate-100 px-4 sm:px-5 py-2.5 text-xs text-slate-500">
+        The full breakdown, by how each listing came to be on sale and by ticket type, with every order, is one click away: <Link href={details()} className="font-medium text-indigo-700 hover:underline">open every order</Link>.
+      </p>
 
     </section>
   );

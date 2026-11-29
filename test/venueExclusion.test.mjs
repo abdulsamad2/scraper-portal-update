@@ -37,3 +37,12 @@ test('rows typed as a list with number ranges', () => {
   assert.deepEqual(parseRows('5-3, 4'), ['3', '4', '5']);
   assert.equal(parseRows('1-1000').length, 200);
 });
+
+test('an undercut hold covers a drop on the same row that shares a seat', async () => {
+  const { undercutFor } = await import('../lib/dropHold.ts');
+  const holds = [{ section: '212', row: '13', seats: '9,10,11,12', cutPct: 28 }, { section: '212', row: '14', seats: '1,2', cutPct: 40 }];
+  assert.equal(undercutFor({ section: '212', row: '13', newSeats: ['11', '12'] }, holds)?.cutPct, 28, 'the drop is part of the held block');
+  assert.equal(undercutFor({ section: ' 212 ', row: '13', newSeats: ['20'] }, holds), null, 'same row, different seats');
+  assert.equal(undercutFor({ section: '212', row: '15', newSeats: ['1'] }, holds), null);
+  assert.equal(undercutFor({ section: '212', row: '14', newSeats: ['2'] }, []), null);
+});

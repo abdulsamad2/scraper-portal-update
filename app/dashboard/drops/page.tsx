@@ -2,6 +2,7 @@ import { Suspense } from 'react';
 import DropsView from './DropsView';
 import JoinedDrops from './JoinedDrops';
 import WatchAreas from './WatchAreas';
+import UndercutHolds from './UndercutHolds';
 import type { DropsSearchParams } from './DropsView';
 
 /**
@@ -34,7 +35,14 @@ function DropsSkeleton() {
   );
 }
 
-export default async function DropsPage({ searchParams }: { searchParams: Promise<DropsSearchParams> }) {
+export default async function DropsPage({ searchParams }: { searchParams: Promise<DropsSearchParams & { upage?: string; ustatus?: string }> }) {
+  const sp = await searchParams;
+  // The undercut list pages on its own, keeping whatever the drop list above is filtered to
+  const undercutHref = (patch: { upage?: string; ustatus?: string }) => {
+    const q = new URLSearchParams();
+    for (const [k, v] of Object.entries({ ...sp, ...patch })) if (v) q.set(k, String(v));
+    return `/dashboard/drops${q.size ? `?${q}` : ''}`;
+  };
   return (
     <div className="w-full space-y-6">
       <Suspense fallback={<DropsSkeleton />}>
@@ -46,6 +54,9 @@ export default async function DropsPage({ searchParams }: { searchParams: Promis
             <WatchAreas />
           </>
         } />
+      </Suspense>
+      <Suspense fallback={<div className="h-56 bg-slate-100 rounded-xl border border-slate-200 animate-pulse" />}>
+        <UndercutHolds page={Math.max(1, Number(sp.upage) || 1)} status={['held', 'sale', 'gone'].includes(sp.ustatus ?? '') ? sp.ustatus! : ''} href={undercutHref} />
       </Suspense>
     </div>
   );

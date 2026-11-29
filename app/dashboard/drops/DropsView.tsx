@@ -9,6 +9,9 @@ import type { DropDateRange, DropSort, DropRecord } from '@/lib/drops';
 import { acknowledgeDrop, acknowledgeAllDrops, setDropHoldMinutes, setPriceDropSettings } from '@/actions/dropActions';
 import DropsLive from './DropsLive';
 import { DropWatchAlert } from '@/models/dropWatchModel';
+import { DropJoin } from '@/models/dropJoinModel';
+import { Event } from '@/models/eventModel';
+import { undercutFor } from '@/lib/dropHold';
 
 /**
  * Server-rendered drops view. All filter state lives in the URL, so filtering
@@ -123,6 +126,14 @@ export default async function DropsView({
   const { stats, drops, resolvedDate, total, totalPages, pageSize, freshCount, holdMinutes, priceDropPct, priceDropAlertPct, discordWebhookUrl, cutKeepPct } = await fetchDrops({
     status, search, dateRange: range, sort, date, page, pageSize: 25, type: type || undefined, kind: kind || undefined,
   });
+  // Drops on this page whose listing the CSV build is also holding as an undercut: far cheaper than its section.
+  // That is decided by the portal, not the tracker, so it is read from the hold log and matched by seats.
+  const mappingOf = new Map((await Event.find({ Event_ID: { $in: [...new Set(drops.map((d) => d.eventId))] } }, { Event_ID: 1, mapping_id: 1, _id: 0 }).lean() as unknown as Array<{ Event_ID: string; mapping_id: string }>).map((e) => [e.Event_ID, String(e.mapping_id)]));
+  const undercutHolds = await DropJoin.find(
+    { reason: 'undercut', mapping_id: { $in: [...new Set(mappingOf.values())] }, heldAt: { $gte: new Date(Date.now() - 2 * 86_400_000) } },
+    { mapping_id: 1, section: 1, row: 1, seats: 1, cutPct: 1, _id: 0 },
+  ).lean() as unknown as Array<{ mapping_id: string; section: string; row: string; seats: string; cutPct?: number | null }>;
+  const undercutOf = (d: DropRecord) => undercutFor(d, undercutHolds.filter((h) => h.mapping_id === mappingOf.get(d.eventId)));
   // Drops on this page that set off a watch-area alert
   const watched = new Set((await DropWatchAlert.find({ _id: { $in: drops.map((d) => String(d._id)) } }, { _id: 1 }).lean()).map((a) => String(a._id)));
 
@@ -359,8 +370,8 @@ export default async function DropsView({
       </section>
       </details>
 
-      {/* Filters — links, resolved on the server */}
-      <div className="flex flex-wrap items-center gap-3">
+      {/* Filters — links, resolved on the server. Page links land here, so a new page opens at the list, not the top. */}
+      <div id="drop-list" className="scroll-mt-4 flex flex-wrap items-center gap-3">
         <div className="flex rounded-lg overflow-hidden border border-slate-200">
           {DATE_RANGES.map(({ value, label }) => (
             <Link
@@ -527,7 +538,7 @@ export default async function DropsView({
               </div>
 
               <div className="divide-y divide-slate-100">
-                {eventDrops.map((d) => <DropRow key={d._id} drop={d} holdMinutes={holdMinutes} watched={watched.has(String(d._id))} />)}
+                {eventDrops.map((d) => <DropRow key={d._id} drop={d} holdMinutes={holdMinutes} watched={watched.has(String(d._id))} undercut={undercutOf(d)} />)}
               </div>
             </div>
           ))}
@@ -542,7 +553,7 @@ export default async function DropsView({
               </p>
 
               <div className="flex items-center gap-1">
-                <PageLink href={hrefWith({ page: String(page - 1) })} disabled={page <= 1} label="Previous">
+                <PageLink href={`${hrefWith({ page: String(page - 1) })}#drop-list`} disabled={page <= 1} label="Previous">
                   <ChevronLeft className="w-4 h-4" />
                 </PageLink>
 
@@ -552,7 +563,8 @@ export default async function DropsView({
                   ) : (
                     <Link
                       key={p}
-                      href={hrefWith({ page: String(p) })}
+                      href={`${hrefWith({ page: String(p) })}#drop-list`}
+                      aria-current={p === page ? 'page' : undefined}
                       className={`min-w-[2.25rem] text-center px-3 py-2 text-sm rounded-lg border ${
                         p === page
                           ? 'bg-slate-800 text-white border-slate-800'
@@ -564,7 +576,7 @@ export default async function DropsView({
                   )
                 )}
 
-                <PageLink href={hrefWith({ page: String(page + 1) })} disabled={page >= totalPages} label="Next">
+                <PageLink href={`${hrefWith({ page: String(page + 1) })}#drop-list`} disabled={page >= totalPages} label="Next">
                   <ChevronRight className="w-4 h-4" />
                 </PageLink>
               </div>
@@ -669,7 +681,7 @@ function maturityProgress(drop: DropRecord, holdMs: number) {
   return { percent, label: `${seen}~${minutesLeft} min until it joins the CSV` };
 }
 
-function DropRow({ drop, holdMinutes, watched }: { drop: DropRecord; holdMinutes: number; watched?: boolean }) {
+function DropRow({ drop, holdMinutes, watched, undercut }: { drop: DropRecord; holdMinutes: number; watched?: boolean; undercut?: { cutPct?: number | null } | null }) {
   const gone = drop.status === 'gone';
   const maturity = maturityProgress(drop, holdMinutes * 60_000);
   const priceCut = drop.kind === 'price_cut';
@@ -744,6 +756,11 @@ function DropRow({ drop, holdMinutes, watched }: { drop: DropRecord; holdMinutes
             </span>
           ) : (
             <span className="text-xs font-semibold px-2 py-0.5 rounded-md bg-green-50 text-green-800 ring-1 ring-inset ring-green-200">New seats</span>
+          )}
+          {undercut && (
+            <span className="text-xs font-semibold px-2 py-0.5 rounded-md bg-rose-50 text-rose-700 ring-1 ring-inset ring-rose-200" title="Priced far under the cheapest settled listing in its section, so it is held like a drop">
+              Undercuts its section{undercut.cutPct ? ` by ${undercut.cutPct}%` : ''}
+            </span>
           )}
           {drop.isNewListing && (
             <span className="text-xs font-semibold px-2 py-0.5 rounded-md bg-purple-50 text-purple-700 ring-1 ring-inset ring-purple-200">
