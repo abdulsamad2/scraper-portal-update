@@ -15,9 +15,8 @@ import {
 import { flagOrderIssue, unflagOrderIssue } from '@/actions/orderActions';
 import { useOrderAlert } from './useOrderAlert';
 import EmptyState from './EmptyState';
-import OriginChip, { RiskBadge, nlaReasonText } from './OriginChip';
-import OrderTimeline from './OrderTimeline';
-import { ORIGIN_FILTERS, type OrderOrigin } from '@/lib/orderOriginRules';
+import { RiskBadge, nlaReasonText } from './OriginChip';
+import type { OrderOrigin } from '@/lib/orderOriginRules';
 
 
 interface OrderData {
@@ -179,7 +178,7 @@ function getSyncRemaining() {
 /* ------------------------------------------------------------------ */
 export default function OrdersClient({
   orders, total, totalPages, unackCount: serverUnackCount, tabCounts,
-  currentPage, perPage, search, marketplace, origin, statusFilter, sortBy, sortOrder: _sortOrder,
+  currentPage, perPage, search, marketplace, statusFilter, sortBy, sortOrder: _sortOrder,
 }: OrdersClientProps) {
   void _sortOrder; // passed from server for URL round-trip
   const router = useRouter();
@@ -1032,17 +1031,6 @@ export default function OrdersClient({
                 </select>
               </div>
               <div className="space-y-1.5">
-                <label className="block text-xs font-semibold text-gray-600 uppercase tracking-wide" title="Where the order's listing came from. Only orders since listing tracking began have one.">Listing</label>
-                <select
-                  value={origin || 'all'}
-                  onChange={e => navigate({ origin: e.target.value === 'all' ? undefined : e.target.value, page: '1' })}
-                  className="w-full px-2.5 py-1.5 text-sm border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 bg-white"
-                >
-                  <option value="all">All listings</option>
-                  {Object.entries(ORIGIN_FILTERS).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}
-                </select>
-              </div>
-              <div className="space-y-1.5">
                 <label className="block text-xs font-semibold text-gray-600 uppercase tracking-wide">Sort By</label>
                 <select
                   value={sortBy}
@@ -1180,8 +1168,7 @@ export default function OrdersClient({
                             <div className="min-w-0 flex-1">
                               {/* Line 1: Order ID + Status + Delivery badges */}
                               <div className="flex items-center gap-2 flex-wrap">
-                                <a href={`/dashboard/orders/${encodeURIComponent(o.order_id)}`} onClick={(e) => e.stopPropagation()}
-                                  className="text-xs font-mono text-gray-500 hover:text-blue-600 hover:underline" title="Order and inventory history">{o.order_id}</a>
+                                <span className="text-xs font-mono text-gray-500">{o.order_id}</span>
                                 {o.ticketmasterUrl && (
                                   <button onClick={(e) => { e.stopPropagation(); openEvent(o.ticketmasterUrl!); }}
                                     className="text-gray-400 hover:text-blue-600 transition-colors" title="Open event">
@@ -1274,7 +1261,6 @@ export default function OrdersClient({
                               <div className="text-[9px] text-gray-400 uppercase font-medium tracking-wide">Seats</div>
                             </div>
                           </div>
-                          <OriginChip origin={o.origin} />
                         </td>
 
                         {/* DELIVERY — icon + label */}
@@ -1470,7 +1456,6 @@ export default function OrdersClient({
                     <span className={`${mp.bg} ${mp.text} text-[10px] font-bold px-2 py-0.5 rounded`}>{mp.abbr}</span>
                   ) : null; })()}
                   <span className="font-mono text-xs text-gray-500 truncate">{selectedOrder.order_id}</span>
-                  <a href={`/dashboard/orders/${encodeURIComponent(selectedOrder.order_id)}`} className="text-xs font-medium text-blue-700 hover:underline whitespace-nowrap">Full history →</a>
                 </div>
                 <button onClick={closeDrawer} className="p-1.5 rounded-lg hover:bg-gray-200 text-gray-400 hover:text-gray-600 transition-all">
                   <X className="w-5 h-5" />
@@ -1591,14 +1576,6 @@ export default function OrdersClient({
                         </div>
                       </div>
                     </div>
-                  </div>
-
-                  {/* Listing timeline: drop, hold, CSV, last change, sale */}
-                  <div className="bg-gray-50 rounded-xl border border-gray-200 p-4">
-                    <h4 className="text-xs font-bold text-gray-500 uppercase tracking-wider mb-3 flex items-center gap-1.5">
-                      <Clock className="w-3.5 h-3.5" /> Listing timeline
-                    </h4>
-                    <OrderTimeline order={selectedOrder} />
                   </div>
 
                   {/* Pricing Card */}

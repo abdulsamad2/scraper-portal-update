@@ -7,14 +7,14 @@ import { cached } from '@/lib/serverCache';
  * keeps the result for ten minutes. Server only.
  */
 
-export type EventInfo = { mapping_id: string; Event_ID?: string; eventType?: string; Event_DateTime?: Date };
+export type EventInfo = { mapping_id: string; Event_ID?: string; eventType?: string; Event_DateTime?: Date; category?: string; subCategory?: string };
 
 export function eventIndex(): Promise<Map<string, EventInfo>> {
   return cached('event-index', 10 * 60_000, async () => {
     const db = mongoose.connection.db!;
     const [live, archived] = await Promise.all([
-      db.collection('events').find({}, { projection: { _id: 0, mapping_id: 1, Event_ID: 1, eventType: 1, Event_DateTime: 1 } }).toArray(),
-      db.collection('event_archive').find({}, { projection: { _id: 0, mapping_id: 1, Event_ID: 1, eventType: 1, Event_DateTime: 1, 'event.mapping_id': 1, 'event.Event_ID': 1, 'event.eventType': 1, 'event.Event_DateTime': 1 } }).toArray(),
+      db.collection('events').find({}, { projection: { _id: 0, mapping_id: 1, Event_ID: 1, eventType: 1, Event_DateTime: 1, category: 1, subCategory: 1 } }).toArray(),
+      db.collection('event_archive').find({}, { projection: { _id: 0, mapping_id: 1, Event_ID: 1, eventType: 1, Event_DateTime: 1, 'event.mapping_id': 1, 'event.Event_ID': 1, 'event.eventType': 1, 'event.Event_DateTime': 1, category: 1, subCategory: 1, 'event.category': 1, 'event.subCategory': 1 } }).toArray(),
     ]);
     const out = new Map<string, EventInfo>();
     for (const a of archived) { const e = (a.event ?? a) as EventInfo; if (e.mapping_id) out.set(String(e.mapping_id), e); }

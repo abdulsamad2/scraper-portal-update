@@ -224,6 +224,10 @@ const EventFormContent = ({ mode, onCancel, onSuccess, initialData }) => {
           form.actions.updateField('Event_ID', extractedId);
         }
       }
+    } else if (name === "category") {
+      // A new main category makes the old sub category meaningless
+      form.actions.updateField('category', value);
+      form.actions.updateField('subCategory', '');
     } else if (name === "Venue") {
       form.actions.updateField('Venue', value);
       if (!form.data.eventType.value) {
@@ -287,6 +291,8 @@ const EventFormContent = ({ mode, onCancel, onSuccess, initialData }) => {
         resaleMarkupAdjustment: form.data.resaleMarkupAdjustment.value,
         brokerMarkupAdjustment: form.data.brokerMarkupAdjustment.value,
         eventType: form.data.eventType.value || null,
+        category: form.data.category.value || null,
+        subCategory: form.data.subCategory.value || null,
       };
 
       let result;
@@ -443,6 +449,16 @@ const EventFormContent = ({ mode, onCancel, onSuccess, initialData }) => {
                 />
               );
             })()}
+
+            {/* Category: main + sub, filled from Ticketmaster on save when blank */}
+            {!isEvenueUrl(form.data.URL.value) && (
+              <EventFormFields.Category
+                category={form.data.category.value}
+                subCategory={form.data.subCategory.value}
+                onChange={handleInputChange}
+                disabled={form.meta.isSubmitting}
+              />
+            )}
 
             {/* Zone Field */}
             <EventFormFields.Zone

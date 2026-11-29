@@ -23,6 +23,8 @@ import { ConsecutiveGroup } from '@/models/seatModel';
 import { EvenueEvent } from '@/models/evenueEventModel';
 import { deleteConsecutiveGroupsByEventId, deleteConsecutiveGroupsByEventIds } from './seatActions';
 import { isValidEventType, EVENT_TYPES } from '@/lib/venueToSport';
+import { isCategory, fromTicketmaster, fromEventType, eventTypeFor, type EventCategory } from '@/lib/eventCategories';
+import { findClassification } from '@/lib/ticketmaster';
 import { logEventActivity, archiveEvents } from '@/lib/eventHistory';
 import { EVENUE_EVENTS_COLLECTION, EVENUE_GROUPS_COLLECTION, EVENUE_SOURCE, isEvenueUrl } from '@/lib/evenue';
 
@@ -83,6 +85,30 @@ async function findEventAnywhere(eventId: string) {
 }
 
 /**
+ * The category and sub category for an event being added: what the caller sent (the import page already has
+ * Ticketmaster's classification), else a Discovery API lookup, else a guess from eventType. Also sets eventType
+ * when the event had none and the category implies one.
+ */
+const cleanSub = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, 60) : null);
+
+type CategoryInput = { Event_ID?: string; Event_Name?: string; Event_DateTime?: Date | string; Venue?: string; eventType?: string | null; category?: unknown; subCategory?: unknown };
+
+async function categoriseNewEvent(e: CategoryInput): Promise<Record<string, string>> {
+  let c: EventCategory = isCategory(e.category) ? { category: e.category, subCategory: cleanSub(e.subCategory) } : { category: null, subCategory: null };
+  if (!c.category) {
+    const tm = await findClassification(e);
+    if (tm) c = fromTicketmaster({ ...tm, name: tm.name || e.Event_Name });
+  }
+  if (!c.category) c = fromEventType(e.eventType);
+  const out: Record<string, string> = {};
+  if (c.category) out.category = c.category;
+  if (c.subCategory) out.subCategory = c.subCategory;
+  const type = e.eventType ? null : eventTypeFor(c);
+  if (type && isValidEventType(type)) out.eventType = type;
+  return out;
+}
+
+/**
  * Creates a new event.
  * @param {object} eventData - The data for the new event.
  * @returns {Promise<object>} The created event object or an error object.
@@ -116,10 +142,13 @@ export async function createEvent(eventData: Partial<Event>) {
     return { error: 'Select an event type (NFL, MLB, NHL, NBA, or Other) before starting scraping.' };
   }
 
+  const categories = await categoriseNewEvent(eventData as CategoryInput);
+
   await dbConnect();
   try {
     const newEvent = new Event({
       ...eventData,
+      ...categories,
       source: 'ticketmaster',
       ...((eventData as { Skip_Scraping?: boolean }).Skip_Scraping === false ? { scrapingStartedAt: new Date() } : {}),
     });
@@ -351,6 +380,10 @@ export async function getPaginatedEventsAdvanced(page: number = 1, limit: number
       }
     }
 
+    if (isCategory(filters.category)) filterConditions.push({ category: filters.category });
+    else if (filters.category === 'unset') filterConditions.push({ category: null });
+    if (filters.subCategory) filterConditions.push({ subCategory: filters.subCategory });
+
     // Available seats filter
     if (filters.hasAvailableSeats === 'yes') {
       filterConditions.push({ Available_Seats: { $gt: 0 } });
@@ -581,6 +614,12 @@ export async function updateEvent(eventId: string, updateData: Partial<Event> & 
     if (incomingType !== undefined && incomingType !== null && !isValidEventType(incomingType)) {
       return { error: `Invalid eventType. Must be one of: ${EVENT_TYPES.join(', ')}.` };
     }
+    const u = updateData as Record<string, unknown>;
+    if (u.category !== undefined && u.category !== null && u.category !== '' && !isCategory(u.category)) {
+      return { error: 'Pick a main category from the list.' };
+    }
+    if (u.category === '') u.category = null;
+    if (u.subCategory !== undefined) u.subCategory = cleanSub(u.subCategory);
 
     // Gate: starting scraping (Skip_Scraping true→false) requires a valid eventType
     // on the stored doc OR one being set in this same update. Existing events whose
@@ -951,4 +990,28 @@ export async function updateAllEvents(status: boolean){
       error: (error as Error).message || 'Failed to update events'
     }
   }
+}
+/**
+ * Fill the category of upcoming Ticketmaster events that have none, from the Discovery API (or eventType when
+ * Ticketmaster does not know the event). Does a batch at a time; the page calls it again for the rest.
+ */
+export async function fillMissingCategories(limit = 60) {
+  await guardAction(['events']);
+  if (!process.env.TICKETMASTER_API_KEY) return { error: 'TICKETMASTER_API_KEY is not set, so Ticketmaster cannot be asked.' };
+  await dbConnect();
+  const events = await Event.find({ category: null, Event_DateTime: { $gte: new Date() } })
+    .select({ Event_ID: 1, Event_Name: 1, Event_DateTime: 1, Venue: 1, eventType: 1 }).limit(Math.min(limit, 100)).lean();
+  let fromTm = 0, guessed = 0, unknown = 0;
+  for (const e of events as Array<CategoryInput & { _id: unknown }>) {
+    const tm = await findClassification(e);
+    let c = tm ? fromTicketmaster({ ...tm, name: tm.name || e.Event_Name }) : { category: null, subCategory: null } as EventCategory;
+    if (c.category) fromTm++;
+    else { c = fromEventType(e.eventType); if (c.category) guessed++; }
+    // "Other" marks it checked so the next batch moves on; it can be changed on the event.
+    if (!c.category) { unknown++; c = { category: 'Other', subCategory: null }; }
+    await Event.updateOne({ _id: e._id }, { $set: { category: c.category, subCategory: c.subCategory } });
+    await new Promise((r) => setTimeout(r, 400)); // Discovery allows 5 calls a second
+  }
+  const left = await Event.countDocuments({ category: null, Event_DateTime: { $gte: new Date() } });
+  return { checked: events.length, fromTm, guessed, unknown, left };
 }

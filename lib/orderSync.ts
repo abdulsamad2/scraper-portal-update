@@ -3,6 +3,7 @@ import mongoose from 'mongoose';
 import dbConnect from '@/lib/dbConnect';
 import { Order } from '@/models/orderModel';
 import { originsFor } from '@/lib/orderOrigin';
+import { recordOrderChecks } from '@/lib/orderCheck';
 
 /**
  * ── Order sync from Automatiq ────────────────────────────────────────────────
@@ -117,7 +118,9 @@ export async function upsertApiOrders(apiOrders: any[]): Promise<{ incomingOrder
 
   await Order.bulkWrite(ops, { ordered: false });
   const newOrderIds = incomingOrderIds.filter((id) => !existingMap.has(id));
-  await saveOrigins(apiOrders.filter((o) => !existingMap.has(o.order_id)));
+  const arrived = apiOrders.filter((o) => !existingMap.has(o.order_id));
+  await saveOrigins(arrived);
+  await recordOrderChecks(arrived);
   return { incomingOrderIds, newOrderIds };
 }
 

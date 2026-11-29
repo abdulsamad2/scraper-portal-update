@@ -47,6 +47,9 @@ const eventSchema = new mongoose.Schema(
       enum: ["NFL", "MLB", "NHL", "NBA", "WNBA", "MLS", "College Football", "Tennis", "WWE", "Monster Jam", "Disney", "Other", null],
       default: null,
     },
+    // Main category and sub category (lib/eventCategories), filled from the Ticketmaster Discovery API.
+    category: { type: String, default: null },
+    subCategory: { type: String, default: null, trim: true },
     inHandDate: {
       type: Date,
       default: Date.now,
@@ -112,5 +115,6 @@ const eventSchema = new mongoose.Schema(
 eventSchema.index({ URL: 1 }, { unique: true });
 eventSchema.index({ Last_Updated: 1 }); // Index for CSV generation filtering
 eventSchema.index({ eventType: 1 });
+eventSchema.index({ category: 1, subCategory: 1 });
 
 export const Event = mongoose.models.Event || mongoose.model("Event", eventSchema);

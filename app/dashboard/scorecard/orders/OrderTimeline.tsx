@@ -3,7 +3,7 @@ import { SOURCE_LABEL, minutesText, type OrderOrigin } from '@/lib/orderOriginRu
 /**
  * An order's listing, step by step: the drop seen, held, joined the CSV, its last change, pulled from the CSV,
  * sold, and what became of the order. Times are the browser's; gaps between steps are shown so the sequence
- * reads at a glance. No hooks: used both in the Orders drawer and on the NLA page.
+ * reads at a glance. No hooks: used on the Order analysis page.
  */
 
 type Step = { at: string; title: string; detail?: string; tone: 'slate' | 'amber' | 'rose' | 'emerald' | 'sky' };

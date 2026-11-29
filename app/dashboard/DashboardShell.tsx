@@ -21,7 +21,7 @@ import {
   Users,
   ChevronsLeft,
   ChevronsRight, Zap,
-  Gauge, Trophy, PieChart, UserRound
+  Gauge, Trophy, UserRound
 } from 'lucide-react';
 
 interface FeatureFlags {
@@ -189,11 +189,6 @@ const DashboardShell = ({ children, initialMe, initialFlags }: { children: React
       path: '/dashboard/scorecard',
       label: 'Scorecard',
       icon: <Trophy className="w-5 h-5" />,
-    },
-    {
-      path: '/dashboard/scorecard/orders',
-      label: 'Order Analysis',
-      icon: <PieChart className="w-5 h-5" />,
     },
     {
       path: '/dashboard/drops',

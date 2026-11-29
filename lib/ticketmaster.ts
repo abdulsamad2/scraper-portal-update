@@ -41,6 +41,8 @@ export interface TMEvent {
   imageUrl: string;
   classification: string;    // e.g. "Music > Rock"
   segment: string;           // e.g. "Sports", "Music"
+  genre: string;             // e.g. "Basketball", "Rock"
+  subGenre: string;          // e.g. "NBA", "Pop"
   priceMin: number | null;
   priceMax: number | null;
   status: string;            // onsale, offsale, canceled, postponed, rescheduled
@@ -180,6 +182,8 @@ export async function searchEvents(params: TMSearchParams): Promise<TMSearchResu
       imageUrl: image?.url || '',
       classification: classLabel || '',
       segment: classification?.segment?.name || '',
+      genre: classification?.genre?.name || '',
+      subGenre: classification?.subGenre?.name || '',
       priceMin: prices?.min ?? null,
       priceMax: prices?.max ?? null,
       status: ev.dates?.status?.code || '',
@@ -277,6 +281,8 @@ export async function getEventById(tmEventId: string): Promise<TMEvent | null> {
     imageUrl: image?.url || '',
     classification: classLabel || '',
     segment: classification?.segment?.name || '',
+    genre: classification?.genre?.name || '',
+    subGenre: classification?.subGenre?.name || '',
     priceMin: prices?.min ?? null,
     priceMax: prices?.max ?? null,
     status: ev.dates?.status?.code || '',
@@ -293,4 +299,31 @@ export async function getEventById(tmEventId: string): Promise<TMEvent | null> {
     venueCapacity: null,
     accessibility: ev.accessibility?.info || '',
   };
+}
+
+/**
+ * Find an event's Ticketmaster classification for categorising it.
+ *
+ * The id we store is the hex id from the event URL, which the Discovery API usually does not know, so when the
+ * direct lookup misses this searches that day's events by name and takes the one at the same venue.
+ * Returns null on no API key, no match, or any API error: categorising must never block adding an event.
+ */
+export async function findClassification(ev: { Event_ID?: string; Event_Name?: string; Event_DateTime?: Date | string; Venue?: string }) {
+  if (!process.env.TICKETMASTER_API_KEY) return null;
+  try {
+    if (ev.Event_ID) {
+      const byId = await getEventById(ev.Event_ID).catch(() => null);
+      if (byId?.segment) return byId;
+    }
+    const day = ev.Event_DateTime ? new Date(ev.Event_DateTime).toISOString().slice(0, 10) : '';
+    if (!ev.Event_Name || !day) return null;
+    const { events } = await searchEvents({ keyword: ev.Event_Name, localStartDateTime: day, localEndDateTime: day, size: 20 });
+    const venue = (ev.Venue ?? '').split(',')[0].trim().toLowerCase();
+    const sameVenue = events.filter((e) => venue && e.venue.toLowerCase().includes(venue.slice(0, 12)));
+    const hit = sameVenue.find((e) => ev.Event_ID && e.url.includes(ev.Event_ID)) ?? sameVenue[0] ?? (events.length === 1 ? events[0] : null);
+    return hit?.segment ? hit : null;
+  } catch (err) {
+    console.warn('Ticketmaster classification lookup failed:', (err as Error).message);
+    return null;
+  }
 }

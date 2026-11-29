@@ -9,7 +9,7 @@ export interface NlaOrder {
   order_id: string; status?: string; reason?: string; total?: number; quantity?: number;
   order_date?: Date; occurs_at?: Date; marketplace?: string; venue?: string;
   event_name?: string; section?: string; row?: string; origin?: OrderOrigin;
-  unit_price?: number; pos_event_id?: string;
+  unit_price?: number; pos_event_id?: string; custom_inventory_id?: string; inventory_tags?: string; from_csv?: boolean; check?: import('@/lib/inventoryOutcomes').OrderCheck;
 }
 
 /** Kept five minutes and shared by every view of the same window: the counts, the NLA model and the lists. */
@@ -24,7 +24,7 @@ async function readOrders(from: number, to: number, market?: string): Promise<Nl
   if (Number.isFinite(to)) when.$lt = new Date(to);
   return Order.find(
     { ...(Object.keys(when).length ? { order_date: when } : {}), ...(market ? { marketplace: market } : {}) },
-    { order_id: 1, status: 1, reason: 1, total: 1, quantity: 1, unit_price: 1, order_date: 1, occurs_at: 1, marketplace: 1, venue: 1, event_name: 1, section: 1, row: 1, pos_event_id: 1, origin: 1, _id: 0 }
+    { order_id: 1, status: 1, reason: 1, total: 1, quantity: 1, unit_price: 1, order_date: 1, occurs_at: 1, marketplace: 1, venue: 1, event_name: 1, section: 1, row: 1, pos_event_id: 1, custom_inventory_id: 1, inventory_tags: 1, from_csv: 1, origin: 1, check: 1, _id: 0 }
   ).lean().exec() as unknown as Promise<NlaOrder[]>;
 }
 

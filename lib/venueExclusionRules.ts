@@ -1,13 +1,16 @@
 /**
  * Venue-wide exclusions: a section, or some rows of it, kept off sale at every event at a venue, or only at the
- * events of one type or whose name contains some text. Applied in the CSV build next to the per-event rules
+ * events of one category (and sub category) or whose name contains some text. Applied in the CSV build next to the per-event rules
  * (actions/csvActions buildExclusionFilter). Pure, so the matching is tested without a database.
  */
+import { categoryOf } from './eventCategories.ts';
 
 export interface VenueExclusion {
   venue: string;
-  /** Only events of this type (Event.eventType); empty means every type. */
-  eventType?: string | null;
+  /** Only events in this main category (lib/eventCategories); empty means every category. */
+  category?: string | null;
+  /** Only events in this sub category, within the category; empty means all of them. */
+  subCategory?: string | null;
   /** Only events whose name contains this text, any case; empty means every name. */
   nameContains?: string | null;
   section: string;
@@ -16,7 +19,11 @@ export interface VenueExclusion {
   isActive?: boolean;
 }
 
-export interface EventForRules { Venue?: string | null; eventType?: string | null; Event_Name?: string | null }
+export interface EventForRules {
+  Venue?: string | null; Event_Name?: string | null;
+  category?: string | null; subCategory?: string | null; eventType?: string | null;
+  discovery?: { segment?: string | null; genre?: string | null; subGenre?: string | null } | null;
+}
 
 /** Names compared the way people type them: case, spacing and surrounding blanks ignored. */
 export const norm = (s: unknown) => String(s ?? '').trim().replace(/\s+/g, ' ').toUpperCase();
@@ -28,10 +35,12 @@ export function rulesForEvent<T extends VenueExclusion>(event: EventForRules, ru
   const venue = venueKey(event.Venue);
   if (!venue) return [];
   const name = norm(event.Event_Name);
+  const c = categoryOf(event);
   return rules.filter((r) =>
     r.isActive !== false
     && venueKey(r.venue) === venue
-    && (!r.eventType || r.eventType === event.eventType)
+    && (!r.category || r.category === c.category)
+    && (!norm(r.subCategory) || norm(r.subCategory) === norm(c.subCategory))
     && (!norm(r.nameContains) || name.includes(norm(r.nameContains))));
 }
 

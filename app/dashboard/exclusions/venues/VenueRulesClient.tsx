@@ -8,18 +8,19 @@ import {
   type VenueRule, type VenueRuleInput,
 } from '@/actions/venueExclusionActions';
 import { parseRows, rulesForEvent, venueKey, type EventForRules } from '@/lib/venueExclusionRules';
+import { CATEGORIES, SUB_CATEGORIES, categoryOf, isCategory } from '@/lib/eventCategories';
 import Combobox from './Combobox';
 
-const EVENT_TYPES = ['NFL', 'MLB', 'NHL', 'NBA', 'WNBA', 'MLS', 'College Football', 'Tennis', 'WWE', 'Monster Jam', 'Disney', 'Other'];
-const EMPTY: VenueRuleInput = { venue: '', eventType: '', nameContains: '', section: '', excludeEntireSection: true, excludedRows: [], note: '' };
+const EMPTY: VenueRuleInput = { venue: '', category: '', subCategory: '', nameContains: '', section: '', excludeEntireSection: true, excludedRows: [], note: '' };
 const input = 'w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-800 shadow-sm placeholder:text-slate-400 focus:border-purple-400 focus:outline-none focus:ring-2 focus:ring-purple-100';
 const upper = (s: string) => s.toUpperCase();
 
 type Sections = Array<{ section: string; rows: string[] }>;
 
-function scopeText(r: Pick<VenueRuleInput, 'eventType' | 'nameContains'>) {
-  if (!r.eventType && !r.nameContains) return 'All events';
-  return [r.eventType ? `${r.eventType} only` : '', r.nameContains ? `name contains "${r.nameContains}"` : ''].filter(Boolean).join(', ');
+function scopeText(r: Pick<VenueRuleInput, 'category' | 'subCategory' | 'nameContains'>) {
+  if (!r.category && !r.nameContains) return 'All events';
+  const cat = r.category ? `${r.category}${r.subCategory ? ` › ${r.subCategory}` : ''} only` : '';
+  return [cat, r.nameContains ? `name contains "${r.nameContains}"` : ''].filter(Boolean).join(', ');
 }
 
 /** On/off switch for a rule. */
@@ -97,8 +98,8 @@ export default function VenueRulesClient({ rules, venues, events, venueSections 
   };
   const open = (r?: VenueRule) => {
     setError(''); setExtraRows(''); setRowFilter('');
-    setForm(r ? { ...r, eventType: r.eventType ?? '', nameContains: r.nameContains ?? '', note: r.note ?? '' } : { ...EMPTY });
-    setSome(!!(r?.eventType || r?.nameContains));
+    setForm(r ? { ...r, category: r.category ?? '', subCategory: r.subCategory ?? '', nameContains: r.nameContains ?? '', note: r.note ?? '' } : { ...EMPTY });
+    setSome(!!(r?.category || r?.nameContains));
     setRows(r?.excludedRows ?? []);
     loadSections(r?.venue ?? '');
   };
@@ -116,9 +117,16 @@ export default function VenueRulesClient({ rules, venues, events, venueSections 
   };
 
   // ── Live figures for the form ──
-  const draft = form ? { ...form, eventType: some ? form.eventType : '', nameContains: some ? form.nameContains : '' } : null;
+  const draft = form ? { ...form, category: some ? form.category : '', subCategory: some && form.category ? form.subCategory : '', nameContains: some ? form.nameContains : '' } : null;
   const atVenue = useMemo(() => (form?.venue ? events.filter((e) => venueKey(e.Venue) === venueKey(form.venue)) : []), [events, form?.venue]);
   const covered = draft?.venue ? atVenue.filter((e) => rulesForEvent(e, [{ ...draft, excludedRows: [] }]).length).length : 0;
+  // Sub categories seen at this venue first, then the usual ones for the category
+  const subOptions = useMemo(() => {
+    const cat = form?.category;
+    if (!isCategory(cat)) return [];
+    const seen = atVenue.map((e) => categoryOf(e)).filter((c) => c.category === cat && c.subCategory).map((c) => c.subCategory as string);
+    return [...new Set([...seen, ...SUB_CATEGORIES[cat], ...(form?.subCategory ? [form.subCategory] : [])])];
+  }, [atVenue, form?.category, form?.subCategory]);
   const picked = sections.find((x) => x.section === form?.section);
   const seenRows = picked?.rows ?? [];
   const has = (r: string) => rows.some((x) => upper(x) === upper(r));
@@ -263,13 +271,20 @@ export default function VenueRulesClient({ rules, venues, events, venueSections 
                 {some && (
                   <div className="grid gap-3 sm:grid-cols-2">
                     <label className="block">
-                      <span className="mb-1 block text-xs font-medium text-slate-600">Event type</span>
-                      <select value={form.eventType ?? ''} className={input} onChange={(e) => set({ eventType: e.target.value })}>
-                        <option value="">Any type</option>
-                        {EVENT_TYPES.map((t) => <option key={t}>{t}</option>)}
+                      <span className="mb-1 block text-xs font-medium text-slate-600">Category</span>
+                      <select value={form.category ?? ''} className={input} onChange={(e) => set({ category: e.target.value, subCategory: '' })}>
+                        <option value="">Any category</option>
+                        {CATEGORIES.map((c) => <option key={c}>{c}</option>)}
                       </select>
                     </label>
                     <label className="block">
+                      <span className="mb-1 block text-xs font-medium text-slate-600">Sub category</span>
+                      <select value={form.subCategory ?? ''} className={input} disabled={!form.category} onChange={(e) => set({ subCategory: e.target.value })}>
+                        <option value="">{form.category ? 'Any sub category' : 'Pick a category first'}</option>
+                        {subOptions.map((s) => <option key={s}>{s}</option>)}
+                      </select>
+                    </label>
+                    <label className="block sm:col-span-2">
                       <span className="mb-1 block text-xs font-medium text-slate-600">Name contains</span>
                       <input value={form.nameContains ?? ''} className={input} placeholder="e.g. Rangers" onChange={(e) => set({ nameContains: e.target.value })} />
                     </label>
@@ -339,7 +354,7 @@ export default function VenueRulesClient({ rules, venues, events, venueSections 
                       {form.excludeEntireSection ? `All of section ${form.section}` : `Section ${form.section}, ${finalRows.length === 1 ? 'row' : 'rows'} ${finalRows.slice(0, 8).join(', ')}${finalRows.length > 8 ? ` and ${finalRows.length - 8} more` : ''}`}
                     </span>{' '}
                     will not be listed at {form.venue.split(',')[0]}
-                    {draft.eventType || draft.nameContains ? ` (${scopeText(draft)})` : ''}: {covered} upcoming {covered === 1 ? 'event' : 'events'} now.
+                    {draft.category || draft.nameContains ? ` (${scopeText(draft)})` : ''}: {covered} upcoming {covered === 1 ? 'event' : 'events'} now.
                   </>
                 ) : (
                   <span className="text-slate-400">Choose a venue and a section{form.section && !form.excludeEntireSection ? ', then at least one row' : ''}.</span>

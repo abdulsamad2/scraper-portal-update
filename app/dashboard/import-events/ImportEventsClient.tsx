@@ -3,6 +3,7 @@
 import React, { useState, useCallback, useTransition } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { createEvent } from '@/actions/eventActions';
+import { fromTicketmaster } from '@/lib/eventCategories';
 import Image from 'next/image';
 import {
   Search, Import, Calendar, MapPin, ChevronLeft, ChevronRight,
@@ -44,6 +45,8 @@ interface TMEvent {
   imageUrl: string;
   classification: string;
   segment: string;
+  genre?: string;
+  subGenre?: string;
   priceMin: number | null;
   priceMax: number | null;
   status: string;
@@ -563,6 +566,8 @@ export default function ImportEventsClient({
         mapping_id: mappingId, priceIncreasePercentage: imports[event.id]?.percentage ?? 30,
         standardMarkupAdjustment: 0, resaleMarkupAdjustment: 0,
         brokerMarkupAdjustment: imports[event.id]?.brokerAdj ?? 0,
+        // Ticketmaster already told us what this event is; saves createEvent a lookup.
+        ...fromTicketmaster({ segment: event.segment, genre: event.genre, subGenre: event.subGenre, name: event.name }),
       };
       const result = await createEvent(eventData as Parameters<typeof createEvent>[0]);
       if (result.error) throw new Error(result.error);

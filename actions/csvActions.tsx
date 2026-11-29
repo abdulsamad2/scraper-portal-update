@@ -453,7 +453,7 @@ async function buildExclusionFilter(mappingIds: string[]): Promise<ExclusionFilt
     const [events, venueRules] = await Promise.all([
       Event.find(
         { mapping_id: { $in: mappingIds } },
-        { _id: 1, mapping_id: 1, Venue: 1, eventType: 1, Event_Name: 1 }
+        { _id: 1, mapping_id: 1, Venue: 1, eventType: 1, category: 1, subCategory: 1, 'discovery.segment': 1, 'discovery.genre': 1, 'discovery.subGenre': 1, Event_Name: 1 }
       ).lean(),
       VenueExclusion.find({ isActive: true }).lean() as unknown as Promise<VenueExclusionRule[]>,
     ]);

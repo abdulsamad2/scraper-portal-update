@@ -14,7 +14,7 @@ const STATUS_CLS: Record<string, string> = { rejected: 'bg-rose-100 text-rose-80
 const TH = 'px-3 py-2 font-medium';
 const card = 'bg-white rounded-2xl ring-1 ring-slate-200 shadow-sm overflow-hidden';
 
-export default function ListingRecordView({ record, highlight, orderHref = (id: string) => `/dashboard/orders/${encodeURIComponent(id)}` }: {
+export default function ListingRecordView({ record, highlight, orderHref = (id: string) => `/dashboard/scorecard/orders/${encodeURIComponent(id)}` }: {
   record: ListingRecord; highlight?: number | null; orderHref?: (orderId: string) => string;
 }) {
   const ordersByVersion = new Map<string, typeof record.orders>();

@@ -6,7 +6,7 @@ import { loadListingRecord } from '@/lib/listingRecord';
 import { inventoryType, minutesText, type OrderOrigin } from '@/lib/orderOriginRules';
 import ListingRecordView from '@/components/ListingRecordView';
 import OrderTimeline from '../OrderTimeline';
-import OriginChip, { RiskBadge, nlaReasonText } from '../OriginChip';
+import { RiskBadge, nlaReasonText } from '../../../orders/OriginChip';
 
 /**
  * One order and the inventory it sold from, rendered on the server: the order, the listing's timeline (drop, hold,
@@ -40,7 +40,7 @@ export default async function OrderPage({ params }: { params: Promise<{ orderId:
   return (
     <div className="p-4 sm:p-6 max-w-6xl mx-auto space-y-4">
       <div>
-        <Link href="/dashboard/orders" className="text-xs text-slate-500 hover:text-slate-800">← Orders</Link>
+        <Link href="/dashboard/scorecard/orders" className="text-xs text-slate-500 hover:text-slate-800">← Order analysis</Link>
         <div className="mt-1 flex flex-wrap items-center gap-2">
           <h1 className="text-xl font-semibold text-slate-900">{o.event_name || 'Order'}</h1>
           <span className={`text-xs font-semibold px-2 py-0.5 rounded ${o.status === 'rejected' ? 'bg-rose-100 text-rose-800' : o.status === 'delivered' ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-100 text-slate-700'}`}>{o.status === 'rejected' ? 'NLA (rejected)' : o.status}</span>
@@ -64,10 +64,7 @@ export default async function OrderPage({ params }: { params: Promise<{ orderId:
       </section>
 
       <section aria-label="Listing timeline" className="bg-white rounded-2xl ring-1 ring-slate-200 shadow-sm p-4 sm:p-5">
-        <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
-          <h2 className="text-sm font-semibold text-slate-900">Listing timeline</h2>
-          <OriginChip origin={og} />
-        </div>
+        <h2 className="mb-3 text-sm font-semibold text-slate-900">Listing timeline</h2>
         <OrderTimeline order={o} />
       </section>
 

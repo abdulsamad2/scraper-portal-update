@@ -8,7 +8,7 @@ import {
 import { loadScorecardData } from '@/lib/scorecardData';
 import { marketListing } from '@/lib/listingStatus';
 import FilterMenu from './FilterMenu';
-import NlaCard from './NlaCard';
+import OrdersListings from './OrdersListings';
 import {
   scoreEvents, summarize, sortRows, byMarketplace, NEW_EVENT_DAYS, filterRows, inView, inAge, forMarket, byCategory, byQuantity, byTicketType, byLeadTime, compareMarkets, stockChange, EXCLUDE_DAYS, AGES, periodOf, monthKey, totalsIn, monthly, VIEWS, SORTS,
   type ScoreRow, type ScoreSort, type ScoreView, type ScoreStatus, easternMidnight,
@@ -39,7 +39,7 @@ const SIZES_PER_PAGE = [25, 50, 100];
 /** A rejection rate above 1% is shown in red (owner's rule, 2026-11-27). Judged on the figure as printed. */
 const tooManyRejected = (rate: number) => Math.round(rate * 10) / 10 > 1;
 /** The page's groups, in order: the jump bar and the group titles share these ids. */
-const JUMPS = [['results', 'Results'], ['earn', 'More to earn'], ['marketplaces', 'Marketplaces'], ['trend', 'Trend'], ['sells', 'What sells'], ['events', 'Events']] as const;
+const JUMPS = [['results', 'Results'], ['earn', 'More to earn'], ['orders', 'Orders & listings'], ['marketplaces', 'Marketplaces'], ['trend', 'Trend'], ['sells', 'What sells'], ['events', 'Events']] as const;
 /** What each sort is for, shown in the sort menu. */
 const SORT_HINT: Record<ScoreSort, string> = {
   sales: 'Events that bring the most orders',
@@ -366,6 +366,12 @@ async function Scorecard({ params }: { params: Params }) {
           </div>
         </section>
 
+        {/* Orders read through the listing each one sold from; every order is on its own page */}
+        <GroupTitle id="orders" title="Orders and the listings behind them" hint="What each order sold from, and which kind of listing ends as NLA" />
+        <Suspense fallback={<div className="h-64 rounded-2xl ring-1 ring-slate-200 bg-slate-50 animate-pulse" />}>
+          <OrdersListings from={period.from} to={period.to} market={market || undefined} periodKey={period.key} />
+        </Suspense>
+
         <GroupTitle id="marketplaces" title="Marketplaces" hint={topMarket ? `${marketName(topMarket.key)} brings ${pct(topMarket.share)} of orders · ${redMarkets ? `${redMarkets} with rejections above 1%` : 'none with rejections above 1%'}` : 'Orders and rejections on each one'} />
         {/* Markets side by side: what each one buys */}
         <section aria-label="Markets compared" className="bg-white rounded-2xl ring-1 ring-slate-200 shadow-sm overflow-hidden">
@@ -648,11 +654,6 @@ async function Scorecard({ params }: { params: Params }) {
           </div>
           <p className="px-4 sm:px-5 py-3 text-xs text-slate-500 border-t border-slate-100">Pull under 0.5× (red): inventory that mostly waits. Pick a market above to see its own buying window.</p>
         </section>
-
-        {/* NLA summary; the full analysis is its own page */}
-        <Suspense fallback={<div className="h-20 rounded-2xl ring-1 ring-slate-200 bg-slate-50 animate-pulse" />}>
-          <NlaCard from={period.from} to={period.to} market={market || undefined} label={period.label} periodKey={period.key} />
-        </Suspense>
 
         {/* What sells: seats per sale and ticket type */}
         <div className="grid lg:grid-cols-2 gap-4">

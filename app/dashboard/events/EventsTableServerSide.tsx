@@ -35,6 +35,8 @@ interface EventData {
   includeStandardSeats?: boolean;
   includeResaleSeats?: boolean;
   eventType?: 'NFL' | 'MLB' | 'NHL' | 'NBA' | 'WNBA' | 'MLS' | 'College Football' | 'Tennis' | 'WWE' | 'Monster Jam' | 'Disney' | 'Other' | null;
+  category?: string | null;
+  subCategory?: string | null;
   // Set on eVenue rows; absent on Ticketmaster ones, which predate it.
   Source?: string;
   URL?: string;
@@ -126,6 +128,8 @@ interface ResolvedSearchParams {
   seatMin?: string;
   seatMax?: string;
   eventType?: string;
+  category?: string;
+  subCategory?: string;
 }
 
 // Sortable column header (server-renderable link)
@@ -158,6 +162,8 @@ function SortableHeader({
   if (sp.seatMin) params.set('seatMin', sp.seatMin);
   if (sp.seatMax) params.set('seatMax', sp.seatMax);
   if (sp.eventType) params.set('eventType', sp.eventType);
+  if (sp.category) params.set('category', sp.category);
+  if (sp.subCategory) params.set('subCategory', sp.subCategory);
   params.set('sortBy', sortKey);
   params.set('sortOrder', nextOrder);
 
@@ -243,6 +249,8 @@ export default async function EventsTableServerSide({ searchParams }: PageProps)
     venue: sp.venue,
     scrapingStatus: sp.scrapingStatus || 'all',
     eventType: sp.eventType,
+    category: sp.category,
+    subCategory: sp.subCategory,
     sortBy,
     sortOrder,
     seatRange: {
@@ -406,6 +414,11 @@ export default async function EventsTableServerSide({ searchParams }: PageProps)
                               </div>
                             )}
                             <span className="font-mono shrink-0 text-gray-400">{event.mapping_id || '—'}</span>
+                            {event.category && (
+                              <span className="shrink-0 text-gray-500 truncate" title="Category">
+                                {event.category}{event.subCategory ? ` › ${event.subCategory}` : ''}
+                              </span>
+                            )}
                           </div>
                         </div>
                       </td>
@@ -562,6 +575,11 @@ export default async function EventsTableServerSide({ searchParams }: PageProps)
                           <StatusBadge isActive={isActive} />
                           <SourceBadge event={event} />
                           {!isEvenue && <EventTypeBadge type={event.eventType} />}
+                          {event.category && (
+                            <span className="text-xs text-gray-500 truncate">
+                              {event.category}{event.subCategory ? ` › ${event.subCategory}` : ''}
+                            </span>
+                          )}
                         </div>
                       </div>
                       <EventTableActions

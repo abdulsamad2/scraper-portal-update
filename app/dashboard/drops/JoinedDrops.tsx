@@ -1,4 +1,3 @@
-import Link from 'next/link';
 import { fetchDropJoinsPage } from '@/lib/dropJoins';
 
 /** A short summary of today's held drops that went on sale; the full, permanent list is in Order analysis. */
@@ -17,7 +16,6 @@ export default async function JoinedDrops() {
       </div>
       <p className="text-sm text-slate-700"><span className="text-2xl font-semibold text-slate-900 tabular-nums">{joined}</span> went on sale{nla > 0 && <> · <span className="text-rose-700 font-medium">{nla} NLA</span></>}</p>
       {totals.length > 0 && <p className="text-xs text-slate-500">{totals.map((t) => `${REASON[t.reason] ?? t.reason} ${t.joined}`).join(' · ')}</p>}
-      <Link href="/dashboard/scorecard/orders?tab=drops" className="ml-auto px-3 py-1.5 rounded-lg text-sm font-medium bg-purple-600 text-white hover:bg-purple-700">See the full list →</Link>
     </section>
   );
 }

@@ -2,6 +2,7 @@
 import React from 'react';
 import { AlertCircle, CheckCircle, Hash, Tag, Calendar, Clock, MapPin, Ticket, Minus, Plus, Globe } from 'lucide-react';
 import { EVENT_TYPES } from '@/lib/venueToSport';
+import { CATEGORIES, SUB_CATEGORIES, isCategory } from '@/lib/eventCategories';
 
 // Explicit validation status variants instead of boolean props
 const FieldStatus = {
@@ -559,6 +560,42 @@ export const EventFormFields = {
       </FormField.Label>
     </div>
   ),
+
+  Category: ({ category, subCategory, onChange, disabled }: {
+    category: string;
+    subCategory: string;
+    onChange: (e: React.ChangeEvent<HTMLSelectElement | HTMLInputElement>) => void;
+    disabled?: boolean;
+  }) => {
+    const subs = isCategory(category) ? SUB_CATEGORIES[category] : [];
+    const cls = 'w-full px-4 py-2 text-sm border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none transition-colors bg-white disabled:bg-gray-50 disabled:text-gray-500';
+    return (
+      <FormField.Root>
+        <FormField.Label htmlFor="category">Category</FormField.Label>
+        <div className="grid grid-cols-2 gap-2">
+          <select id="category" name="category" value={category} onChange={onChange} disabled={disabled} className={cls}>
+            <option value="">Fill from Ticketmaster</option>
+            {CATEGORIES.map(c => <option key={c} value={c}>{c}</option>)}
+          </select>
+          <input
+            name="subCategory"
+            aria-label="Sub category"
+            list="sub-category-options"
+            placeholder={category ? 'Sub category' : 'Pick a category first'}
+            value={subCategory}
+            onChange={onChange}
+            disabled={disabled || !category}
+            maxLength={60}
+            className={cls}
+          />
+          <datalist id="sub-category-options">
+            {subs.map(s => <option key={s} value={s} />)}
+          </datalist>
+        </div>
+        <FormField.Help>Left blank, it is filled from Ticketmaster when the event is saved.</FormField.Help>
+      </FormField.Root>
+    );
+  },
 
   EventType: ({ name, value, status, error, onChange, onBlur, disabled, autoDetected }: {
     name: string;

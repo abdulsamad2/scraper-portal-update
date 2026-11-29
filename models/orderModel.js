@@ -77,6 +77,8 @@ const orderSchema = new mongoose.Schema(
     // Where the listing came from and what it did before the sale (lib/orderOriginRules OrderOrigin).
     // Set once when the order is first seen; the listing row is gone soon after.
     origin: mongoose.Schema.Types.Mixed,
+    // In our portal / in SeatScouts sync when the order arrived (lib/orderCheck)
+    check: mongoose.Schema.Types.Mixed,
   },
   {
     timestamps: true,

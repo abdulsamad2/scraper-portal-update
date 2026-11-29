@@ -3,6 +3,8 @@ import React, { useState, useTransition, useEffect, useRef, useCallback } from '
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Search, Filter, Calendar, MapPin, Users, RefreshCw, ChevronDown, Trophy } from 'lucide-react';
 import { EVENT_TYPES } from '@/lib/venueToSport';
+import { CATEGORIES, SUB_CATEGORIES, isCategory } from '@/lib/eventCategories';
+import { fillMissingCategories } from '@/actions/eventActions';
 
 const AUTO_REFRESH_INTERVAL = 30; // seconds
 
@@ -26,6 +28,8 @@ interface EventsTableControlsProps {
     venue?: string;
     scrapingStatus?: string;
     eventType?: string;
+    category?: string;
+    subCategory?: string;
     sortBy?: string;
     seatRange?: {
       min?: string;
@@ -117,6 +121,28 @@ export default function EventsTableControls({
     const updatedFilters = { ...localFilters, [filterName]: value };
     setLocalFilters(updatedFilters);
     applyFilters({ [filterName]: value });
+  };
+
+  // Fill categories from Ticketmaster for upcoming events that have none, a batch at a time
+  const [fillNote, setFillNote] = useState('');
+  const [filling, setFilling] = useState(false);
+  const fillCategories = async () => {
+    setFilling(true);
+    let done = 0;
+    try {
+      for (let i = 0; i < 50; i++) {
+        const r = await fillMissingCategories();
+        if ('error' in r) { setFillNote(r.error ?? 'Failed'); return; }
+        done += r.checked;
+        setFillNote(r.left ? `Filled ${done}, ${r.left} to go…` : `Filled ${done}. Every upcoming event has a category.`);
+        if (!r.left || !r.checked) break;
+      }
+      router.refresh();
+    } catch (err) {
+      setFillNote((err as Error).message || 'Failed');
+    } finally {
+      setFilling(false);
+    }
   };
 
   // Handle seat range changes
@@ -289,6 +315,47 @@ export default function EventsTableControls({
                 ))}
                 <option value="unset">— Not set</option>
               </select>
+            </div>
+
+            {/* Category */}
+            <div className="space-y-2">
+              <label htmlFor="filter-category" className="block text-xs font-semibold text-gray-600 uppercase tracking-wide">
+                Category
+              </label>
+              <div className="flex gap-1.5">
+                <select
+                  id="filter-category"
+                  className="w-1/2 px-2.5 py-1.5 text-sm border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 bg-white"
+                  value={localFilters.category || ''}
+                  onChange={(e) => {
+                    setLocalFilters({ ...localFilters, category: e.target.value, subCategory: '' });
+                    applyFilters({ category: e.target.value, subCategory: '' });
+                  }}
+                >
+                  <option value="">All</option>
+                  {CATEGORIES.map(c => <option key={c} value={c}>{c}</option>)}
+                  <option value="unset">— Not set</option>
+                </select>
+                <select
+                  aria-label="Sub category"
+                  className="w-1/2 px-2.5 py-1.5 text-sm border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 bg-white disabled:bg-gray-50"
+                  value={localFilters.subCategory || ''}
+                  disabled={!isCategory(localFilters.category) || SUB_CATEGORIES[localFilters.category].length === 0}
+                  onChange={(e) => handleFilterChange('subCategory', e.target.value)}
+                >
+                  <option value="">All sub</option>
+                  {isCategory(localFilters.category) && SUB_CATEGORIES[localFilters.category].map(c => <option key={c} value={c}>{c}</option>)}
+                </select>
+              </div>
+              <button
+                type="button"
+                onClick={fillCategories}
+                disabled={filling}
+                className="text-xs text-blue-600 hover:text-blue-800 hover:underline disabled:text-gray-400"
+              >
+                {filling ? 'Asking Ticketmaster…' : 'Fill missing categories from Ticketmaster'}
+              </button>
+              {fillNote && <p className="text-xs text-gray-500" role="status">{fillNote}</p>}
             </div>
 
             {/* Sort Order */}

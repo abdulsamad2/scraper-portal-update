@@ -32,6 +32,8 @@ interface FormData {
   resaleMarkupAdjustment: FormField;
   brokerMarkupAdjustment: FormField;
   eventType: FormField;
+  category: FormField;
+  subCategory: FormField;
 }
 
 export const EVENT_TYPE_OPTIONS: EventType[] = EVENT_TYPES;
@@ -74,6 +76,8 @@ const validationRules: {
   resaleMarkupAdjustment: (value: number) => boolean;
   brokerMarkupAdjustment: (value: number) => boolean;
   eventType: (value: string) => boolean;
+  category: () => boolean;
+  subCategory: () => boolean;
 } = {
   URL: (value: string) => isTicketmasterUrl(value) || isEvenueUrl(value) || isTicketsComUrl(value),
   Event_ID: (value: string) => value.length > 0,
@@ -91,6 +95,9 @@ const validationRules: {
   resaleMarkupAdjustment: () => true,
   brokerMarkupAdjustment: () => true,
   eventType: (value: string) => isValidEventType(value),
+  // Optional: filled from Ticketmaster when the event is saved if left blank.
+  category: () => true,
+  subCategory: () => true,
 };
 
 /**
@@ -130,6 +137,8 @@ const errorMessages = {
   resaleMarkupAdjustment: "",
   brokerMarkupAdjustment: "",
   eventType: "Pick NFL, MLB, NHL, NBA, WNBA, MLS, College Football, Tennis, WWE, Monster Jam, Disney, or Other",
+  category: "",
+  subCategory: "",
 };
 
 export function EventFormProvider({ children, initialData }: { 
@@ -165,6 +174,8 @@ export function EventFormProvider({ children, initialData }: {
       resaleMarkupAdjustment: { value: initialData?.resaleMarkupAdjustment ?? 0, status: 'untouched' },
       brokerMarkupAdjustment: { value: initialData?.brokerMarkupAdjustment ?? 0, status: 'untouched' },
       eventType: { value: initialData?.eventType ?? "", status: 'untouched' },
+      category: { value: initialData?.category ?? "", status: 'untouched' },
+      subCategory: { value: initialData?.subCategory ?? "", status: 'untouched' },
     };
   };
 
@@ -215,6 +226,9 @@ export function EventFormProvider({ children, initialData }: {
         return validationRules[name](value as number);
       case "Skip_Scraping":
         return validationRules[name](value as boolean);
+      case "category":
+      case "subCategory":
+        return true;
       default:
         return false;
     }

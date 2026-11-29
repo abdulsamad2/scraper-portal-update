@@ -14,6 +14,8 @@ interface PageProps {
     seatMin?: string;
     seatMax?: string;
     eventType?: string;
+    category?: string;
+    subCategory?: string;
   }>;
 }
 

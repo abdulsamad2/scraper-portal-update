@@ -6,11 +6,12 @@ import { VenueExclusion } from '../models/venueExclusionModel';
 import { Event } from '../models/eventModel';
 import { ConsecutiveGroup } from '../models/seatModel';
 import { userFromCookies } from '@/lib/users';
-import { venueKey, rulesForEvent, type VenueExclusion as Rule } from '../lib/venueExclusionRules';
+import { venueKey, rulesForEvent, type VenueExclusion as Rule, type EventForRules } from '../lib/venueExclusionRules';
+import { isCategory } from '../lib/eventCategories';
 
 export interface VenueRule extends Rule { _id: string; note?: string; isActive: boolean; updatedAt?: string; events?: number }
 export interface VenueRuleInput {
-  _id?: string; venue: string; eventType?: string | null; nameContains?: string | null;
+  _id?: string; venue: string; category?: string | null; subCategory?: string | null; nameContains?: string | null;
   section: string; excludeEntireSection: boolean; excludedRows: string[]; note?: string; isActive?: boolean;
 }
 
@@ -22,11 +23,11 @@ export async function listVenueRules(): Promise<VenueRule[]> {
   await dbConnect();
   const [rules, events] = await Promise.all([
     VenueExclusion.find({}).sort({ venue: 1, section: 1 }).lean(),
-    Event.find({ Event_DateTime: { $gte: new Date() } }, { Venue: 1, eventType: 1, Event_Name: 1 }).lean(),
+    Event.find({ Event_DateTime: { $gte: new Date() } }, { Venue: 1, eventType: 1, category: 1, subCategory: 1, discovery: 1, Event_Name: 1 }).lean(),
   ]);
   return plain<VenueRule[]>(rules).map((r) => ({
     ...r,
-    events: (events as Array<{ Venue?: string; eventType?: string; Event_Name?: string }>).filter((e) => rulesForEvent(e, [{ ...r, isActive: true }]).length).length,
+    events: (events as Array<EventForRules>).filter((e) => rulesForEvent(e, [{ ...r, isActive: true }]).length).length,
   }));
 }
 
@@ -75,7 +76,7 @@ export async function saveVenueRule(input: VenueRuleInput): Promise<{ success: b
   await dbConnect();
   const user = await userFromCookies().catch(() => null);
   const doc = {
-    venue, section, eventType: input.eventType || null, nameContains: input.nameContains?.trim() || null,
+    venue, section, category: isCategory(input.category) ? input.category : null, subCategory: isCategory(input.category) ? input.subCategory?.trim().slice(0, 60) || null : null, nameContains: input.nameContains?.trim() || null,
     excludeEntireSection: !!input.excludeEntireSection, excludedRows: input.excludeEntireSection ? [] : rows,
     note: input.note?.trim() ?? '', isActive: input.isActive !== false,
   };
@@ -102,9 +103,9 @@ export async function deleteVenueRule(id: string) {
 }
 
 /** Upcoming events, slim, so the form can show how many a rule will cover while it is set up. */
-export async function upcomingEventsForRules(): Promise<Array<{ Venue: string; eventType: string | null; Event_Name: string }>> {
+export async function upcomingEventsForRules(): Promise<Array<EventForRules>> {
   await guardAction(['exclusions']);
   await dbConnect();
-  const events = await Event.find({ Event_DateTime: { $gte: new Date() } }, { Venue: 1, eventType: 1, Event_Name: 1, _id: 0 }).lean();
+  const events = await Event.find({ Event_DateTime: { $gte: new Date() } }, { Venue: 1, eventType: 1, category: 1, subCategory: 1, 'discovery.segment': 1, 'discovery.genre': 1, 'discovery.subGenre': 1, Event_Name: 1, _id: 0 }).lean();
   return plain(events);
 }
