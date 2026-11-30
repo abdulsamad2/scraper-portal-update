@@ -135,7 +135,7 @@ export async function getOrderCounts() {
 }
 
 export async function acknowledgeOrder(orderId: string) {
-  await guardAction(['orders']);
+  await guardAction(['orders'], 'orders.manage');
   await dbConnect();
   await Order.updateOne(
     { _id: orderId },
@@ -145,7 +145,7 @@ export async function acknowledgeOrder(orderId: string) {
 }
 
 export async function unacknowledgeOrder(orderId: string) {
-  await guardAction(['orders']);
+  await guardAction(['orders'], 'orders.manage');
   await dbConnect();
   await Order.updateOne(
     { _id: orderId },
@@ -155,7 +155,7 @@ export async function unacknowledgeOrder(orderId: string) {
 }
 
 export async function acknowledgeAllPending() {
-  await guardAction(['orders']);
+  await guardAction(['orders'], 'orders.manage');
   await dbConnect();
   const result = await Order.updateMany(
     { acknowledged: false },
@@ -267,7 +267,7 @@ export async function getUnacknowledgedCount() {
 }
 
 export async function flagOrderIssue(orderId: string, note: string) {
-  await guardAction(['orders']);
+  await guardAction(['orders'], 'orders.manage');
   await dbConnect();
   const result = await Order.updateOne(
     { _id: orderId },
@@ -278,7 +278,7 @@ export async function flagOrderIssue(orderId: string, note: string) {
 }
 
 export async function unflagOrderIssue(orderId: string) {
-  await guardAction(['orders']);
+  await guardAction(['orders'], 'orders.manage');
   await dbConnect();
   const result = await Order.updateOne(
     { _id: orderId },

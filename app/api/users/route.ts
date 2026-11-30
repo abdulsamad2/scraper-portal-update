@@ -3,7 +3,7 @@ import dbConnect from '@/lib/dbConnect';
 import { User, LoginEvent } from '@/models/userModel';
 import { requireAdmin, record, type UserDoc } from '@/lib/users';
 import { hashPassword, newPasswordProblem, USERNAME_RE } from '@/lib/password';
-import { cleanAccess, SECTIONS } from '@/lib/access';
+import { cleanAccess, cleanDenied, SECTIONS, ACTIONS } from '@/lib/access';
 
 export const dynamic = 'force-dynamic';
 
@@ -21,7 +21,7 @@ export async function GET(request: NextRequest) {
     User.find({}, { passwordHash: 0, totpSecret: 0, totpPending: 0, totpLastStep: 0, recoveryCodes: 0, __v: 0 }).sort({ role: 1, username: 1 }).lean(),
     LoginEvent.find({}, { __v: 0 }).sort({ at: -1 }).limit(200).lean(),
   ]);
-  return NextResponse.json({ me: admin.username, users, history, sections: SECTIONS.map(({ key, label, description }) => ({ key, label, description })) });
+  return NextResponse.json({ me: admin.username, users, history, sections: SECTIONS.map(({ key, label, description }) => ({ key, label, description, actions: ACTIONS.filter((a) => a.section === key).map((a) => ({ key: a.key, label: a.label })) })) });
 }
 
 export async function POST(request: NextRequest) {
@@ -33,7 +33,7 @@ export async function POST(request: NextRequest) {
   const problem = await newPasswordProblem(body.password, username);
   if (problem) return bad(problem);
   try {
-    await User.create({ username, passwordHash: await hashPassword(body.password), role: roleOf(body.role), access: cleanAccess(body.access), require2fa: body.require2fa === true, createdBy: admin.username });
+    await User.create({ username, passwordHash: await hashPassword(body.password), role: roleOf(body.role), access: cleanAccess(body.access), denied: cleanDenied(body.denied), require2fa: body.require2fa === true, createdBy: admin.username });
   } catch (e: unknown) {
     if ((e as { code?: number })?.code === 11000) return bad('That username is taken.', 409);
     throw e;
@@ -53,6 +53,10 @@ export async function PATCH(request: NextRequest) {
   const notes: string[] = [];
   if (body.role !== undefined && roleOf(body.role) !== target.role) { set.role = roleOf(body.role); notes.push(`role ${set.role}`); }
   if (body.access !== undefined) { set.access = cleanAccess(body.access); notes.push(`access: ${(set.access as string[]).join(', ') || 'none'}`); }
+  if (body.denied !== undefined && cleanDenied(body.denied).join() !== cleanDenied(target.denied).join()) {
+    set.denied = cleanDenied(body.denied);
+    notes.push(`not allowed to: ${(set.denied as string[]).map((k) => ACTIONS.find((a) => a.key === k)?.can).join(', ') || 'nothing taken away'}`);
+  }
   if (typeof body.active === 'boolean' && body.active !== target.active) { set.active = body.active; notes.push(body.active ? 'access restored' : 'access removed'); }
   if (body.unlock === true) { set.failedLogins = 0; set.lockedUntil = null; notes.push('unlocked'); }
   if (typeof body.require2fa === 'boolean' && body.require2fa !== !!target.require2fa) {

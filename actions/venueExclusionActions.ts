@@ -68,7 +68,7 @@ export async function venueSections(venue: string): Promise<Array<{ section: str
 }
 
 export async function saveVenueRule(input: VenueRuleInput): Promise<{ success: boolean; error?: string }> {
-  await guardAction(['exclusions']);
+  await guardAction(['exclusions'], 'exclusions.edit');
   const venue = input.venue?.trim(), section = input.section?.trim();
   if (!venue || !section) return { success: false, error: 'Pick a venue and a section.' };
   const rows = [...new Set((input.excludedRows ?? []).map((r) => String(r).trim()).filter(Boolean))];
@@ -87,7 +87,7 @@ export async function saveVenueRule(input: VenueRuleInput): Promise<{ success: b
 }
 
 export async function setVenueRuleActive(id: string, isActive: boolean) {
-  await guardAction(['exclusions']);
+  await guardAction(['exclusions'], 'exclusions.edit');
   await dbConnect();
   await VenueExclusion.updateOne({ _id: id }, { $set: { isActive } });
   revalidatePath('/dashboard/exclusions/venues');
@@ -95,7 +95,7 @@ export async function setVenueRuleActive(id: string, isActive: boolean) {
 }
 
 export async function deleteVenueRule(id: string) {
-  await guardAction(['exclusions']);
+  await guardAction(['exclusions'], 'exclusions.edit');
   await dbConnect();
   await VenueExclusion.deleteOne({ _id: id });
   revalidatePath('/dashboard/exclusions/venues');

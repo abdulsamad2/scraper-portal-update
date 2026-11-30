@@ -79,7 +79,7 @@ export async function getExclusionRules(eventId: string) {
 
 // Save or update exclusion rules for an event
 export async function saveExclusionRules(rulesData: ExclusionRulesData) {
-  await guardAction(['exclusions', 'events']);
+  await guardAction(['exclusions', 'events'], 'exclusions.edit');
   try {
     await dbConnect();
     
@@ -112,7 +112,7 @@ export async function saveExclusionRules(rulesData: ExclusionRulesData) {
 
 // Delete exclusion rules for an event
 export async function deleteExclusionRules(eventId: string) {
-  await guardAction(['exclusions', 'events']);
+  await guardAction(['exclusions', 'events'], 'exclusions.edit');
   try {
     await dbConnect();
     await ExclusionRules.findOneAndUpdate(

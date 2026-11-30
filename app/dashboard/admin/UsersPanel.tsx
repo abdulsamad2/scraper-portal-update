@@ -10,11 +10,11 @@ import { mustUseTwoStep, twoStepDueAt } from '@/lib/access';
 /** The team: who can sign in, what each may open, and how they sign in. Admins only (the API refuses anyone else). */
 
 interface U {
-  username: string; role: 'admin' | 'user'; access: string[]; active: boolean; lastLoginAt: string | null;
+  username: string; role: 'admin' | 'user'; access: string[]; denied?: string[]; active: boolean; lastLoginAt: string | null;
   lockedUntil: string | null; createdBy: string | null; createdAt?: string; totpEnabled?: boolean; require2fa?: boolean;
 }
 interface H { _id: string; username: string; type: string; ok: boolean; detail?: string; ip?: string; by?: string; at: string }
-interface Section { key: string; label: string; description: string }
+interface Section { key: string; label: string; description: string; actions?: Array<{ key: string; label: string }> }
 interface Data { me: string; users: U[]; history: H[]; sections: Section[] }
 
 const WHAT: Record<string, string> = {
@@ -87,8 +87,13 @@ function Status({ u }: { u: U }) {
 }
 
 /** Ticks for the pages a user can open, with what each page is for. */
-function AccessPicker({ sections, value, onChange }: { sections: Section[]; value: string[]; onChange: (v: string[]) => void }) {
+/**
+ * Which pages a user can open and, under each page, what they may change there. A page ticked gives every change
+ * on it; unticking one takes just that away (it goes on the user's `denied` list).
+ */
+function AccessPicker({ sections, value, onChange, denied, onDenied }: { sections: Section[]; value: string[]; onChange: (v: string[]) => void; denied: string[]; onDenied: (v: string[]) => void }) {
   const toggle = (k: string) => onChange(value.includes(k) ? value.filter((x) => x !== k) : [...value, k]);
+  const toggleAction = (k: string) => onDenied(denied.includes(k) ? denied.filter((x) => x !== k) : [...denied, k]);
   return (
     <div>
       <div className="flex items-center justify-between mb-2">
@@ -98,21 +103,35 @@ function AccessPicker({ sections, value, onChange }: { sections: Section[]; valu
           <button type="button" onClick={() => onChange([])} className="text-slate-500 hover:text-slate-900">None</button>
         </div>
       </div>
-      <div className="grid sm:grid-cols-2 gap-2">
+      <div className="grid sm:grid-cols-2 gap-2 items-start">
         {sections.map((s) => {
           const on = value.includes(s.key);
           return (
-            <label key={s.key} className={`flex items-start gap-2.5 rounded-xl px-3 py-2.5 ring-1 cursor-pointer transition-colors ${on ? 'bg-indigo-50/60 ring-indigo-300' : 'bg-white ring-slate-200 hover:ring-slate-300'}`}>
-              <input type="checkbox" checked={on} onChange={() => toggle(s.key)} className="mt-0.5 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500" />
-              <span className="min-w-0">
-                <span className="block text-sm font-medium text-slate-900">{s.label}</span>
-                <span className="block text-xs text-slate-500">{s.description}</span>
-              </span>
-            </label>
+            <div key={s.key} className={`rounded-xl ring-1 transition-colors ${on ? 'bg-indigo-50/60 ring-indigo-300' : 'bg-white ring-slate-200 hover:ring-slate-300'}`}>
+              <label className="flex items-start gap-2.5 px-3 py-2.5 cursor-pointer">
+                <input type="checkbox" checked={on} onChange={() => toggle(s.key)} className="mt-0.5 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500" />
+                <span className="min-w-0">
+                  <span className="block text-sm font-medium text-slate-900">{s.label}</span>
+                  <span className="block text-xs text-slate-500">{s.description}</span>
+                </span>
+              </label>
+              {on && (s.actions?.length ?? 0) > 0 && (
+                <fieldset className="border-t border-indigo-200/70 px-3 py-2">
+                  <legend className="sr-only">What they may change in {s.label}</legend>
+                  <p className="mb-1 text-[11px] font-medium text-slate-500">They may:</p>
+                  {s.actions!.map((a) => (
+                    <label key={a.key} className="flex items-start gap-2 py-0.5 text-xs text-slate-700 cursor-pointer">
+                      <input type="checkbox" checked={!denied.includes(a.key)} onChange={() => toggleAction(a.key)} className="mt-0.5 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500" />
+                      <span className={denied.includes(a.key) ? 'text-slate-400 line-through' : ''}>{a.label}</span>
+                    </label>
+                  ))}
+                </fieldset>
+              )}
+            </div>
           );
         })}
       </div>
-      <p className="mt-2 text-xs text-slate-500">The dashboard home is open to everyone.</p>
+      <p className="mt-2 text-xs text-slate-500">The dashboard home is open to everyone. A ticked page lets them see it; the list under it is what they may change there. Untick a line to take that away.</p>
     </div>
   );
 }
@@ -207,7 +226,7 @@ async function send(method: string, body?: object, query = ''): Promise<{ ok: bo
 }
 
 function AddUser({ sections, onClose, onDone }: { sections: Section[]; onClose: () => void; onDone: (m: Msg) => void }) {
-  const [f, setF] = useState({ username: '', password: makePassword(), role: 'user' as 'admin' | 'user', access: [] as string[], require2fa: true });
+  const [f, setF] = useState({ username: '', password: makePassword(), role: 'user' as 'admin' | 'user', access: [] as string[], denied: [] as string[], require2fa: true });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const save = async () => {
@@ -232,7 +251,7 @@ function AddUser({ sections, onClose, onDone }: { sections: Section[]; onClose: 
         <p className="text-xs text-slate-500">A strong one is made for you. Copy it and send it to them privately.</p>
       </div>
       <div className="space-y-1.5"><p className="text-sm font-medium text-slate-900">Role</p><RoleSwitch value={f.role} onChange={(role) => setF({ ...f, role })} /></div>
-      {f.role === 'user' && <AccessPicker sections={sections} value={f.access} onChange={(access) => setF({ ...f, access })} />}
+      {f.role === 'user' && <AccessPicker sections={sections} value={f.access} onChange={(access) => setF({ ...f, access })} denied={f.denied} onDenied={(denied) => setF({ ...f, denied })} />}
       <Toggle on={f.require2fa} onChange={(require2fa) => setF({ ...f, require2fa })} label="Require two-step sign-in from the first sign-in (recommended)"
         hint="Off: they have a week to set it up themselves, then it is required anyway. On: they set up an authenticator app at their first sign-in." />
     </Drawer>
@@ -241,11 +260,11 @@ function AddUser({ sections, onClose, onDone }: { sections: Section[]; onClose: 
 
 function EditUser({ u, me, sections, onClose, onDone }: { u: U; me: string; sections: Section[]; onClose: () => void; onDone: (m: Msg, close?: boolean) => void }) {
   const self = u.username === me;
-  const [draft, setDraft] = useState({ role: u.role, access: u.access, require2fa: !!u.require2fa });
+  const [draft, setDraft] = useState({ role: u.role, access: u.access, denied: u.denied ?? [], require2fa: !!u.require2fa });
   const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
   const [confirm, setConfirm] = useState<null | { text: string; detail: string; action: string; run: () => Promise<void> }>(null);
-  const dirty = draft.role !== u.role || draft.require2fa !== !!u.require2fa || [...draft.access].sort().join() !== [...u.access].sort().join();
+  const dirty = draft.role !== u.role || draft.require2fa !== !!u.require2fa || [...draft.access].sort().join() !== [...u.access].sort().join() || [...draft.denied].sort().join() !== [...(u.denied ?? [])].sort().join();
 
   const act = async (body: object | null, done: string, opts: { del?: boolean; close?: boolean } = {}) => {
     setBusy(true);
@@ -264,7 +283,7 @@ function EditUser({ u, me, sections, onClose, onDone }: { u: U; me: string; sect
         <RoleSwitch value={draft.role} onChange={(role) => setDraft({ ...draft, role })} disabled={self} />
         {self && <p className="text-xs text-slate-500">You cannot change your own role. Ask another admin.</p>}
       </div>
-      {draft.role === 'user' ? <AccessPicker sections={sections} value={draft.access} onChange={(access) => setDraft({ ...draft, access })} />
+      {draft.role === 'user' ? <AccessPicker sections={sections} value={draft.access} onChange={(access) => setDraft({ ...draft, access })} denied={draft.denied} onDenied={(denied) => setDraft({ ...draft, denied })} />
         : <p className="rounded-xl bg-slate-50 px-4 py-3 text-sm text-slate-600">Admins open every page.</p>}
       <Toggle on={draft.require2fa} onChange={(require2fa) => setDraft({ ...draft, require2fa })} label="Require two-step sign-in now"
         hint={`Every account must use it once it is a week old (${new Date(twoStepDueAt(u.createdAt)).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })} for ${u.username}). Switch on to require it before then.`} />
@@ -391,6 +410,7 @@ export default function UsersPanel() {
                     <td className="px-4 py-3"><span className={`inline-flex rounded-full px-2 py-0.5 text-xs font-medium ${u.role === 'admin' ? 'bg-indigo-50 text-indigo-700' : 'bg-slate-100 text-slate-700'}`}>{u.role === 'admin' ? 'Admin' : 'User'}</span></td>
                     <td className="px-4 py-3 text-slate-700" title={u.role === 'admin' ? '' : data.sections.filter((s) => u.access.includes(s.key)).map((s) => s.label).join(', ')}>
                       {u.role === 'admin' ? 'Everything' : u.access.length ? `${u.access.length} of ${data.sections.length} pages` : <span className="text-slate-400">Dashboard only</span>}
+                      {u.role !== 'admin' && (u.denied?.length ?? 0) > 0 && <span className="block text-xs text-amber-700">{u.denied!.length} {u.denied!.length === 1 ? 'action' : 'actions'} taken away</span>}
                     </td>
                     <td className="px-4 py-3"><TwoStep u={u} /></td>
                     <td className="hidden md:table-cell px-4 py-3 text-slate-600 whitespace-nowrap">{ago(u.lastLoginAt)}</td>
@@ -407,7 +427,7 @@ export default function UsersPanel() {
       </section>
 
       {adding && <AddUser sections={data.sections} onClose={() => setAdding(false)} onDone={(m) => done(m, true)} />}
-      {editingUser && <EditUser key={editingUser.username + editingUser.role + editingUser.access.join() + editingUser.require2fa} u={editingUser} me={data.me} sections={data.sections} onClose={() => setEditing(null)} onDone={done} />}
+      {editingUser && <EditUser key={editingUser.username + editingUser.role + editingUser.access.join() + (editingUser.denied ?? []).join() + editingUser.require2fa} u={editingUser} me={data.me} sections={data.sections} onClose={() => setEditing(null)} onDone={done} />}
       <Toast msg={msg} onClose={clearMsg} />
     </div>
   );

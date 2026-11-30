@@ -1,5 +1,5 @@
 'use server';
-import { guardAction } from '@/lib/actionGuard';
+import { guardAction, refusal } from '@/lib/actionGuard';
 
 /**
  * Event Actions with Automatic Seat Deletion
@@ -122,6 +122,8 @@ async function categoriseNewEvent(e: CategoryInput): Promise<Record<string, stri
  */
 export async function createEvent(eventData: Partial<Event>) {
   await guardAction(['events', 'exclusions']);
+  const notAllowed = await refusal('events.add');
+  if (notAllowed) return { error: notAllowed };
   const input = eventData as EvenueEventInput;
   const url = (input.URL || '').trim();
 
@@ -609,6 +611,12 @@ export async function updateEvent(eventId: string, updateData: Partial<Event> & 
     if (!found.doc) {
       return { error: 'Event not found' };
     }
+    // Starting or stopping is its own permission; any other field is an edit. The edit form sends the pause
+    // switch along with everything else, so it only counts as a start or stop when it actually changes.
+    const flips = updateData.Skip_Scraping !== undefined && Boolean(updateData.Skip_Scraping) !== Boolean(found.doc.Skip_Scraping);
+    const edits = Object.keys(updateData).some((k) => k !== 'Skip_Scraping');
+    const notAllowed = (flips ? await refusal('events.startStop') : null) ?? (edits ? await refusal('events.edit') : null);
+    if (notAllowed) return { error: notAllowed };
     if (found.isEvenue) {
       return updateEvenueEvent(found.doc, updateData);
     }
@@ -875,6 +883,8 @@ export async function getEventByEventIdString(eventSpecificId: string) {
  */
 export async function deleteEvent(eventId: string) {
   await guardAction(['events', 'exclusions']);
+  const notAllowed = await refusal('events.delete');
+  if (notAllowed) return { message: notAllowed, success: false, error: notAllowed };
   await dbConnect();
   try {
     // First, find the event to get its details before deletion
@@ -928,6 +938,8 @@ export async function toggleCsvExportSetting(
   value: boolean
 ) {
   await guardAction(['events', 'exclusions']);
+  const notAllowed = await refusal('events.edit');
+  if (notAllowed) return { error: notAllowed };
   if (!eventId || typeof eventId !== 'string') {
     return { error: 'Invalid event ID provided' };
   }
@@ -961,7 +973,7 @@ export async function toggleCsvExportSetting(
 }
 
 export async function updateAllEvents(status: boolean){
-  await guardAction(['events', 'exclusions']);
+  await guardAction(['events', 'exclusions'], 'events.startStop');
   await dbConnect()
   try{
     // If we're stopping scraping (status = true), we need to delete all seat groups
@@ -1013,7 +1025,7 @@ export async function updateAllEvents(status: boolean){
  * Ticketmaster still has events to be asked about.
  */
 export async function fillMissingCategories() {
-  await guardAction(['events']);
+  await guardAction(['events'], 'events.edit');
   await dbConnect();
   const stored = await fillCategoriesFromStored();
   const tm = await fillCategoriesFromTicketmaster();

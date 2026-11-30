@@ -25,7 +25,7 @@ export async function createConsecutiveGroup(groupData: {
     seats: string[];
   };
 }) {
-  await guardAction(['export', 'inventory']);
+  await guardAction(['export', 'inventory'], 'inventory.change');
   await dbConnect();
   try {
     const newGroup = new ConsecutiveGroup(groupData);
@@ -95,7 +95,7 @@ export async function getConsecutiveGroupById(groupId: string) {
  * @returns {Promise<object|null>} The updated group object or null if not found, or an error object.
  */
 export async function updateConsecutiveGroup(groupId: string, updateData: UpdateQuery<typeof ConsecutiveGroup> | undefined) {
-  await guardAction(['export', 'inventory']);
+  await guardAction(['export', 'inventory'], 'inventory.change');
   await dbConnect();
   try {
     const updatedGroup = await ConsecutiveGroup.findByIdAndUpdate(groupId, updateData, {
@@ -118,7 +118,7 @@ export async function updateConsecutiveGroup(groupId: string, updateData: Update
  * @returns {Promise<object>} A success message or an error object.
  */
 export async function deleteConsecutiveGroup(groupId: string) {
-  await guardAction(['export', 'inventory']);
+  await guardAction(['export', 'inventory'], 'inventory.change');
   await dbConnect();
   try {
     const deletedGroup = await ConsecutiveGroup.findByIdAndDelete(groupId);
@@ -293,7 +293,7 @@ export async function getConsecutiveGroupsPaginated(
  * @returns {Promise<object>} A success message with count of deleted groups or an error object.
  */
 export async function deleteConsecutiveGroupsByEventId(eventId: string) {
-  await guardAction(['export', 'inventory']);
+  await guardAction(['export', 'inventory'], 'inventory.change');
   await dbConnect();
   try {
     console.log('Attempting to delete consecutive groups for eventId:', eventId);
@@ -349,7 +349,7 @@ export async function deleteConsecutiveGroupsByEventId(eventId: string) {
  * @returns {Promise<object>} A success message with count of deleted groups or an error object.
  */
 export async function deleteConsecutiveGroupsByEventIds(eventIds: string[]) {
-  await guardAction(['export', 'inventory']);
+  await guardAction(['export', 'inventory'], 'inventory.change');
   await dbConnect();
   try {
     console.log(`Attempting to delete consecutive groups for ${eventIds.length} events`);
@@ -400,7 +400,7 @@ export async function deleteConsecutiveGroupsByEventIds(eventIds: string[]) {
 
 
 export async function deleteStaleInventory() {
-  await guardAction(['export', 'inventory']);
+  await guardAction(['export', 'inventory'], 'inventory.change');
   await dbConnect();
   // This function handles two types of stale inventory:
   // 1. Events with Skip_Scraping = true (inactive events)

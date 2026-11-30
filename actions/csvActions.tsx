@@ -827,7 +827,7 @@ export async function stopLowSeatEvents(): Promise<{ stopped: number; eventIds: 
 }
 
 export async function generateInventoryCsv(eventUpdateFilterMinutes: number = 0) {
-  await guardAction(['export', 'events']);
+  await guardAction(['export', 'events'], 'export.run');
   return withRetry(async () => {
     await dbConnect();
 
@@ -1442,7 +1442,7 @@ function recordsToCsvChunk(records: CsvRow[]): string {
 export async function* generateInventoryCsvStream(
   eventUpdateFilterMinutes: number = 0
 ): AsyncGenerator<{ type: 'header' | 'data' | 'done'; text?: string; recordCount?: number; excludedCount?: number; generationTime?: number; error?: string }> {
-  await guardAction(['export']);
+  await guardAction(['export'], 'export.run');
   await dbConnect();
 
   const startTime = Date.now();
@@ -1691,7 +1691,7 @@ export async function* generateInventoryCsvStream(
 }
 
 export async function uploadCsvToSyncService(csvContent: string): Promise<{ success: boolean; message: string; uploadId?: string }> {
-  await guardAction(['export', 'events']);
+  await guardAction(['export', 'events'], 'export.run');
   return withRetry(async () => {
     try {
       // Get sync service credentials from environment variables
@@ -1781,7 +1781,7 @@ export async function uploadCsvToSyncService(csvContent: string): Promise<{ succ
 }
 
 export async function deleteInventoryBatchFromSync(inventoryIds: string[]): Promise<{ success: boolean; message: string; successful: string[]; failed: string[] }> {
-  await guardAction(['export', 'events']);
+  await guardAction(['export', 'events'], 'export.run');
   try {
     // Get sync service credentials from environment variables
     const companyId = process.env.SYNC_COMPANY_ID;
@@ -1965,7 +1965,7 @@ export async function getEventCsvNotes(eventId: string) {
 
 /** Saves an event's own add/remove notes lists (a note in both stays in add). */
 export async function setEventCsvNotes(eventId: string, csvNotesAdd: string[], csvNotesRemove: string[]) {
-  await guardAction(['export', 'events']);
+  await guardAction(['export', 'events'], 'events.edit');
   if (!eventId || !Array.isArray(csvNotesAdd) || !Array.isArray(csvNotesRemove)) return { error: 'Invalid input' };
   await dbConnect();
   const lists = normalizeNoteLists({ csvNotesAdd, csvNotesRemove });
@@ -2006,7 +2006,7 @@ export async function updateSchedulerSettings(updates: {
   csvNotesAdd?: string[];
   csvNotesRemove?: string[];
 }) {
-  await guardAction(['export', 'events']);
+  await guardAction(['export', 'events'], 'export.run');
   await dbConnect();
   try {
     return await SchedulerSettings.findOneAndUpdate({}, updates, { new: true, upsert: true });
@@ -2055,7 +2055,7 @@ export async function updateAutoDeleteSettings(updates: {
     errors: string[];
   };
 }) {
-  await guardAction(['export', 'events']);
+  await guardAction(['export', 'events'], 'export.run');
   await dbConnect();
   try {
     const result = await AutoDeleteSettings.findOneAndUpdate(
@@ -2072,7 +2072,7 @@ export async function updateAutoDeleteSettings(updates: {
 
 // Auto-Delete Functions
 export async function runAutoDelete() {
-  await guardAction(['export', 'events']);
+  await guardAction(['export', 'events'], 'export.run');
   try {
     const settings = await getAutoDeleteSettings();
     if (!settings.isEnabled) {

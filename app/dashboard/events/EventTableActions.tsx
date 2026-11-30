@@ -56,8 +56,10 @@ export default function EventTableActions({
   const handleDelete = async () => {
     startTransition(async () => {
       try {
-        await deleteEvent(eventId);
+        const result = await deleteEvent(eventId);
         setShowDeleteConfirm(false);
+        // A refusal (no permission to delete) is shown on the row, like a failed start or stop
+        if (result && 'error' in result && result.error) { setToggleError(String(result.error)); return; }
         router.refresh(); // Refresh the server data
       } catch (error) {
         console.error('Error deleting event:', error);

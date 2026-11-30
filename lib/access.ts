@@ -7,7 +7,7 @@
  */
 
 export type Role = 'admin' | 'user';
-export interface Session { username: string; role: Role; access: string[] }
+export interface Session { username: string; role: Role; access: string[]; /** Actions an admin has taken away from this user */ denied?: string[] }
 
 /** A section is its pages and the API routes those pages call. */
 export const SECTIONS: Array<{ key: string; label: string; description: string; pages: string[]; apis: string[] }> = [
@@ -23,6 +23,34 @@ export const SECTIONS: Array<{ key: string; label: string; description: string; 
 ];
 export const SECTION_KEYS = SECTIONS.map((s) => s.key);
 
+/**
+ * What a user may change inside a section they can open. A section lets a user see its pages; each action here
+ * is a kind of change an admin can leave with them or take away. A user has every action of their sections unless
+ * it is on their `denied` list, so a new action never locks out people who could already do it.
+ */
+export const ACTIONS: Array<{ key: string; section: string; label: string; can: string }> = [
+  { key: 'events.add', section: 'events', label: 'Add and import events', can: 'add or import events' },
+  { key: 'events.startStop', section: 'events', label: 'Start and stop events', can: 'start or stop events' },
+  { key: 'events.edit', section: 'events', label: 'Edit events: details, markup and CSV settings', can: 'edit events' },
+  { key: 'events.delete', section: 'events', label: 'Delete events', can: 'delete events' },
+  { key: 'inventory.change', section: 'inventory', label: 'Change or delete listings', can: 'change or delete listings' },
+  { key: 'exclusions.edit', section: 'exclusions', label: 'Add, change and remove exclusion rules', can: 'change exclusion rules' },
+  { key: 'orders.manage', section: 'orders', label: 'Acknowledge, flag and update orders', can: 'change orders' },
+  { key: 'export.run', section: 'export', label: 'Build and send the CSV; change the schedule and auto-stop', can: 'run or change the export' },
+  { key: 'drops.settings', section: 'drops', label: 'Change hold, price-cut and alert settings; manage watch areas', can: 'change drop settings' },
+  { key: 'proxies.edit', section: 'proxies', label: 'Add, change and remove proxies', can: 'change proxies' },
+];
+export const ACTION_KEYS = ACTIONS.map((a) => a.key);
+/** Only known action keys, once each. */
+export const cleanDenied = (v: unknown): string[] => (Array.isArray(v) ? ACTION_KEYS.filter((k) => v.includes(k)) : []);
+/** May this user do this kind of change? Admins always may. Having the section is checked separately. */
+export const canDo = (session: Pick<Session, 'role' | 'denied'>, action: string): boolean =>
+  session.role === 'admin' || !cleanDenied(session.denied).includes(action);
+/** Why not, in words, for the person who was refused. */
+export const deniedMessage = (action: string) => `You do not have permission to ${ACTIONS.find((a) => a.key === action)?.can ?? 'do this'}. Ask an admin.`;
+// Changes made through an API route (not a server action) and the action that covers them
+const API_WRITE: Record<string, string> = { orders: 'orders.manage', export: 'export.run' };
+
 const ADMIN_ONLY = ['/dashboard/admin', '/api/users'];
 /** The only pages outside a section that every signed-in user may open. */
 const OPEN_TO_ALL = ['/dashboard', '/dashboard/account'];
@@ -34,7 +62,7 @@ export function sectionOf(pathname: string): string | null {
   return SECTIONS.find((s) => [...s.pages, ...s.apis].some((p) => under(pathname, p)))?.key ?? null;
 }
 
-export function canAccess(session: Pick<Session, 'role' | 'access'>, pathname: string, method = 'GET'): boolean {
+export function canAccess(session: Pick<Session, 'role' | 'access' | 'denied'>, pathname: string, method = 'GET'): boolean {
   if (session.role === 'admin') return true;
   // Feature switches are read by every page, changed only by an admin
   if (under(pathname, '/api/feature-flags')) return method === 'GET';
@@ -45,7 +73,10 @@ export function canAccess(session: Pick<Session, 'role' | 'access'>, pathname: s
   const section = sectionOf(pathname);
   // Deny by default: a page or API not listed in a section is admin-only, so one added later and forgotten here is not open to everyone
   if (section === null) return OPEN_TO_ALL.includes(pathname.replace(/\/$/, ''));
-  return section !== 'admin' && session.access.includes(section);
+  if (section === 'admin' || !session.access.includes(section)) return false;
+  // A change through one of the section's API routes needs the section's action too
+  const write = method !== 'GET' && method !== 'HEAD' && under(pathname, '/api') ? API_WRITE[section] : null;
+  return !write || canDo(session, write);
 }
 
 /** Only known section keys, once each. */

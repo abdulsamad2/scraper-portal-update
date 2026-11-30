@@ -42,7 +42,7 @@ export async function acknowledgeDrop(formData: FormData) {
  * by the scraper, which does the detecting and the announcing.
  */
 export async function setPriceDropSettings(formData: FormData) {
-  await guardAction(['drops']);
+  await guardAction(['drops'], 'drops.settings');
   const pct = Number(formData.get('priceDropPct'));
   const alertPct = Number(formData.get('priceDropAlertPct'));
   const valid = (n: number) => Number.isFinite(n) && n >= 0 && n <= 95;
@@ -88,7 +88,7 @@ export async function acknowledgeAllDrops() {
  * drop, and when this portal stops withholding its listing.
  */
 export async function setDropHoldMinutes(formData: FormData) {
-  await guardAction(['drops']);
+  await guardAction(['drops'], 'drops.settings');
   await dbConnect();
   const raw = Number(formData.get('holdMinutes'));
   if (!Number.isFinite(raw) || raw < 1 || raw > 1440) return;
@@ -113,7 +113,7 @@ export interface DropWatchInput { eventId: string; section?: string; row?: strin
 
 /** Watch an event, or one section, row or price range of it, for drops and price cuts (lib/dropWatch sends the alerts). */
 export async function saveDropWatch(input: DropWatchInput): Promise<{ success: boolean; error?: string }> {
-  await guardAction(['drops']);
+  await guardAction(['drops'], 'drops.settings');
   const eventId = String(input.eventId ?? '').trim();
   if (!eventId) return { success: false, error: 'Pick an event.' };
   const price = input.maxPrice === '' || input.maxPrice == null ? null : Number(input.maxPrice);
@@ -132,7 +132,7 @@ export async function saveDropWatch(input: DropWatchInput): Promise<{ success: b
 
 /** Pause or resume a watch. */
 export async function toggleDropWatch(formData: FormData) {
-  await guardAction(['drops']);
+  await guardAction(['drops'], 'drops.settings');
   const id = String(formData.get('id') ?? '');
   if (!mongoose.isValidObjectId(id)) return;
   await dbConnect();
@@ -141,7 +141,7 @@ export async function toggleDropWatch(formData: FormData) {
 }
 
 export async function deleteDropWatch(formData: FormData) {
-  await guardAction(['drops']);
+  await guardAction(['drops'], 'drops.settings');
   const id = String(formData.get('id') ?? '');
   if (!mongoose.isValidObjectId(id)) return;
   await dbConnect();
@@ -167,7 +167,7 @@ export async function watchEventSections(eventId: string): Promise<Array<{ secti
 
 /** Switch WhatsApp for watch-area alerts on or off. The numbers and the linked session are set on the Coverage page. */
 export async function setWatchWhatsApp(formData: FormData) {
-  await guardAction(['drops']);
+  await guardAction(['drops'], 'drops.settings');
   await dbConnect();
   await DropSettings.updateOne({ key: 'singleton' }, { $set: { watchWhatsApp: formData.get('on') === '1' } }, { upsert: true });
   revalidatePath(PAGE);

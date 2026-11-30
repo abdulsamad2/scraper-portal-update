@@ -124,7 +124,7 @@ export interface AutoDeleteStats {
  * @returns Promise<AutoDeleteStats>
  */
 export async function deleteExpiredEvents(stopBeforeMinutes: number = 120, lowSeatThreshold: number = 20): Promise<AutoDeleteStats> {
-  await guardAction(['export']);
+  await guardAction(['export'], 'export.run');
   await dbConnect();
   
   // Sync clock with external time API before checking events
@@ -535,7 +535,7 @@ export interface PostEventDeleteStats {
  * started" is measured against the same clock the rest of the app uses.
  */
 export async function deleteDropsForPassedEvents(): Promise<{ deleted: number; events: number }> {
-  await guardAction(['export']);
+  await guardAction(['export'], 'export.run');
   await dbConnect();
   try {
     // Event_DateTime holds the venue's LOCAL wall-clock encoded as UTC, while
@@ -560,7 +560,7 @@ export async function deleteDropsForPassedEvents(): Promise<{ deleted: number; e
 }
 
 export async function deletePassedEvents(hoursAfter: number = 12): Promise<PostEventDeleteStats> {
-  await guardAction(['export']);
+  await guardAction(['export'], 'export.run');
   await dbConnect();
 
   const stats: PostEventDeleteStats = { checked: 0, deleted: 0, eventIds: [], errors: [] };

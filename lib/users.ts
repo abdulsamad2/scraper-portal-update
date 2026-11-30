@@ -5,14 +5,14 @@ import { User, LoginEvent } from '@/models/userModel';
 import { cookies } from 'next/headers';
 import { clientIp } from '@/lib/rateLimit';
 import { getSession, createSessionToken, getSessionCookieConfig, getExpiredCookieConfig, verifySessionToken, COOKIE_NAME } from '@/lib/auth';
-import { cleanAccess, type Role, type Session } from '@/lib/access';
+import { cleanAccess, cleanDenied, type Role, type Session } from '@/lib/access';
 import { toDataURL } from 'qrcode';
 import { newSecret, sealSecret, openSecret, matchCode, otpauthUri, newRecoveryCodes, hashRecovery } from '@/lib/totp';
 
 /** Database side of login. Node runtime only (mongoose); middleware uses lib/auth and lib/access alone. */
 
 export interface UserDoc {
-  _id: unknown; username: string; passwordHash: string; role: Role; access: string[]; active: boolean; sessionVersion: number;
+  _id: unknown; username: string; passwordHash: string; role: Role; access: string[]; denied?: string[]; active: boolean; sessionVersion: number;
   failedLogins: number; lockedUntil: Date | null; lastLoginAt: Date | null; createdBy: string | null; createdAt: Date;
   totpEnabled?: boolean; totpSecret?: string | null; totpPending?: string | null; totpLastStep?: number | null;
   recoveryCodes?: string[]; require2fa?: boolean; updatedAt?: Date; passwordLeaked?: boolean;
@@ -83,7 +83,7 @@ export async function findUser(username: string): Promise<UserDoc | null> {
 }
 
 export const sessionOf = (u: UserDoc): Session & { sv: number } =>
-  ({ username: u.username, role: u.role === 'admin' ? 'admin' : 'user', access: u.role === 'admin' ? [] : cleanAccess(u.access), sv: u.sessionVersion });
+  ({ username: u.username, role: u.role === 'admin' ? 'admin' : 'user', access: u.role === 'admin' ? [] : cleanAccess(u.access), denied: u.role === 'admin' ? [] : cleanDenied(u.denied), sv: u.sessionVersion });
 
 export const clientOf = (request: Request) => ({
   ip: clientIp(request),

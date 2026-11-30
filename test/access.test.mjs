@@ -80,3 +80,26 @@ test('two-step sign-in: optional for a week, then mandatory; an admin can requir
   assert.equal(mustUseTwoStep({}, now), true, 'no creation date: past its week');
   assert.equal(twoStepDueAt('2026-11-20T00:00:00Z'), Date.parse('2026-11-27T00:00:00Z'));
 });
+
+test('action permissions: a section gives every change in it unless one is taken away', async () => {
+  const { canDo, cleanDenied, deniedMessage, ACTIONS } = await import('../lib/access.ts');
+  const admin = { role: 'admin', access: [], denied: ['events.startStop'] };
+  const user = { role: 'user', access: ['events', 'orders', 'export'], denied: [] };
+  assert.equal(canDo(admin, 'events.startStop'), true, 'nothing can be taken from an admin');
+  assert.equal(canDo(user, 'events.startStop'), true, 'allowed until an admin takes it away');
+  assert.equal(canDo({ ...user, denied: undefined }, 'events.delete'), true, 'a user saved before this existed keeps everything');
+  const limited = { ...user, denied: ['events.delete', 'orders.manage', 'export.run'] };
+  assert.equal(canDo(limited, 'events.delete'), false);
+  assert.equal(canDo(limited, 'events.startStop'), true, 'taking one away leaves the others');
+  assert.deepEqual(cleanDenied(['events.delete', 'made.up', 'events.delete']), ['events.delete'], 'only known actions, once each');
+  assert.equal(deniedMessage('events.startStop'), 'You do not have permission to start or stop events. Ask an admin.');
+  assert.ok(ACTIONS.every((a) => SECTIONS.some((s) => s.key === a.section)), 'every action belongs to a real section');
+
+  // Changes made through API routes follow the same switch; reading stays open
+  assert.equal(canAccess(user, '/api/orders/update-status', 'POST'), true);
+  assert.equal(canAccess(limited, '/api/orders/update-status', 'POST'), false);
+  assert.equal(canAccess(limited, '/api/orders/poll', 'GET'), true);
+  assert.equal(canAccess(limited, '/dashboard/orders'), true, 'the page still opens');
+  assert.equal(canAccess(limited, '/api/export-csv', 'POST'), false);
+  assert.equal(canAccess(limited, '/api/csv-status', 'GET'), true);
+});

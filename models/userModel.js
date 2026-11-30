@@ -7,6 +7,8 @@ const userSchema = new mongoose.Schema({
   role: { type: String, enum: ['admin', 'user'], default: 'user' },
   // Section keys from lib/access.ts; ignored for admins, who see everything
   access: { type: [String], default: [] },
+  // Action keys from lib/access.ts an admin has taken away; everything else in the user's sections is allowed
+  denied: { type: [String], default: [] },
   active: { type: Boolean, default: true },
   // Bumped on any change to password, role, access or active: every older session stops at its next check
   sessionVersion: { type: Number, default: 1 },

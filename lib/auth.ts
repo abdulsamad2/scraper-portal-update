@@ -1,6 +1,6 @@
 import { SignJWT, jwtVerify, type JWTPayload } from 'jose';
 import { NextRequest, NextResponse } from 'next/server';
-import { cleanAccess, type Role, type Session } from './access';
+import { cleanAccess, cleanDenied, type Role, type Session } from './access';
 
 /**
  * This module is imported by middleware.ts, which runs on the Edge runtime, so
@@ -35,7 +35,7 @@ export const SESSION_MINUTES = 30;
 
 /** A signed token carrying who the user is, what they may open, and their session version. */
 export async function createSessionToken(session: Session & { sv: number }): Promise<string> {
-  return new SignJWT({ username: session.username, role: session.role, access: session.access, sv: session.sv } as JWTPayload)
+  return new SignJWT({ username: session.username, role: session.role, access: session.access, denied: session.denied ?? [], sv: session.sv } as JWTPayload)
     .setProtectedHeader({ alg: 'HS256' })
     .setIssuedAt()
     .setExpirationTime(`${SESSION_MINUTES}m`)
@@ -48,7 +48,7 @@ export async function getSession(request: NextRequest): Promise<(Session & { sv:
   const p = token ? await verifySessionToken(token) : null;
   // A half-finished sign-in (password right, code not yet given) is never a session
   if (!p || p.pending || typeof p.username !== 'string' || typeof p.sv !== 'number') return null;
-  return { username: p.username, role: p.role === 'admin' ? 'admin' : 'user', access: cleanAccess(p.access), sv: p.sv };
+  return { username: p.username, role: p.role === 'admin' ? 'admin' : 'user', access: cleanAccess(p.access), denied: cleanDenied(p.denied), sv: p.sv };
 }
 
 export async function getSessionRole(request: NextRequest): Promise<Role | null> {
