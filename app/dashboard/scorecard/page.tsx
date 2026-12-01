@@ -10,7 +10,7 @@ import { marketListing } from '@/lib/listingStatus';
 import FilterMenu from './FilterMenu';
 import OrdersListings from './OrdersListings';
 import {
-  scoreEvents, summarize, sortRows, byMarketplace, NEW_EVENT_DAYS, filterRows, inView, inAge, forMarket, byCategory, byQuantity, byTicketType, byLeadTime, compareMarkets, stockChange, EXCLUDE_DAYS, AGES, periodOf, monthKey, totalsIn, monthly, VIEWS, SORTS,
+  scoreEvents, summarize, sortRows, byMarketplace, NEW_EVENT_DAYS, filterRows, inView, inAge, forMarket, byCategory, byQuantity, byTicketType, byLeadTime, compareMarkets, stockChange, profitOf, velocity, EXCLUDE_DAYS, AGES, periodOf, monthKey, totalsIn, monthly, VIEWS, SORTS,
   type ScoreRow, type ScoreSort, type ScoreView, type ScoreStatus, easternMidnight,
 } from '@/lib/scorecard';
 
@@ -224,6 +224,17 @@ async function Scorecard({ params }: { params: Params }) {
   const bestKind = [...kinds].sort((a, b) => b.perListing - a.perListing)[0];
   const biggestKind = [...kinds].sort((a, b) => b.listings - a.listings)[0];
   const cents = (n: number) => `$${n.toFixed(2)}`;
+  // Profit: only on orders whose ticket cost was found among the purchases, and the page says how many that is
+  const periodOrders = activeOrders.filter(inPeriod);
+  const profit = profitOf(periodOrders);
+  const prevProfit = prev ? profitOf(activeOrders.filter((o) => { const t = o.order_date ? new Date(o.order_date).getTime() : NaN; return t >= period.from - span && t < period.from; })) : null;
+  const costTo = data.purchasesTo ? new Date(data.purchasesTo).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'America/New_York' }) : null;
+  const marginBy = new Map(marketsCompared.map((m) => [m.key, profitOf(periodOrders.filter((o) => (o.marketplace || 'unknown') === m.key))]));
+  // Selling faster or slower than a week ago, whatever period is picked: this is about now
+  const speed = velocity(category ? everyMarket : forMarket(data.orders, market), now);
+  const faster = speed.filter((e) => e.change > 0).sort((a, b) => b.change - a.change || b.now - a.now).slice(0, 6);
+  const slower = speed.filter((e) => e.change < 0).sort((a, b) => a.change - b.change || b.before - a.before).slice(0, 6);
+  const rowOf = new Map(all.map((r) => [r.mappingId, r]));
   const leastLive = [...listed9].filter((m) => m.total > 0).sort((a, b) => b.notSynced - a.notSynced)[0];
 
   return (
@@ -322,10 +333,16 @@ async function Scorecard({ params }: { params: Params }) {
 
         <GroupTitle id="results" title="How did we do?" hint="What the period brought in" />
         {/* What the period brought in */}
-        <section aria-label="Results" className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+        <section aria-label="Results" className="grid grid-cols-2 lg:grid-cols-5 gap-3 sm:gap-4">
           <Kpi icon={<DollarSign className="w-4 h-4" />} tone="text-emerald-600 bg-emerald-50" label="Revenue" value={moneyShort(revenue)} exact={money(revenue)} spark={sparks.revenue}
             delta={prev ? change(revenue, prev.avgSale * prevGood) : null} compare={compareLabel}
             note="from the orders sold" />
+          <Kpi icon={<DollarSign className="w-4 h-4" />} tone="text-emerald-600 bg-emerald-50" label="Profit after ticket cost" value={profit.known ? moneyShort(profit.profit) : '—'} exact={profit.known ? money(profit.profit) : undefined}
+            delta={profit.known && prevProfit?.known && prevProfit.margin != null && profit.margin != null ? profit.margin - prevProfit.margin : null} points compare={compareLabel ? `margin ${compareLabel}` : null}
+            red={profit.known > 0 && profit.profit < 0}
+            note={profit.known
+              ? `${profit.margin!.toFixed(1)}% margin · on the ${num(profit.known)} of ${num(profit.sold)} orders whose ticket cost is known (${money(profit.revenue)} sold, ${money(profit.cost)} paid). Marketplace fees not included.`
+              : `No ticket cost is on record for these orders${costTo ? `: purchases are recorded up to ${costTo}` : ''}.`} />
           <Kpi icon={<TrendingUp className="w-4 h-4" />} tone="text-emerald-600 bg-emerald-50" label="Orders sold" value={num(good)} spark={sparks.orders}
             delta={prev ? change(good, prevGood) : null} compare={compareLabel}
             note={`${total.seatsPerSale.toFixed(1)} tickets per order`} />
@@ -427,6 +444,7 @@ async function Scorecard({ params }: { params: Params }) {
                   <th scope="col" title="The marketplace the order came through" className="px-4 py-2">Market</th>
                   <th scope="col" title="Orders sold there in this period" className="px-4 py-2 text-right">Orders sold</th>
                   <th scope="col" title="Revenue divided by the number of orders sold" className="px-4 py-2 text-right whitespace-nowrap">Average order</th>
+                  <th scope="col" title="Profit after ticket cost, as a share of what the buyer paid, on the orders whose ticket cost is known. The small number is how many orders that is. Marketplace fees not included." className="px-4 py-2 text-right whitespace-nowrap">Margin</th>
                   <th scope="col" title="Revenue divided by the number of tickets sold" className="hidden md:table-cell px-4 py-2 text-right whitespace-nowrap">Per ticket</th>
                   <th scope="col" title="Tickets sold divided by the number of orders sold" className="hidden lg:table-cell px-4 py-2 text-right whitespace-nowrap">Tickets per order</th>
                   <th scope="col" title="Orders we had to reject: their share of that marketplace's orders, then how many. Red when above 1%." className="px-4 py-2 text-right whitespace-nowrap">Rejected</th>
@@ -449,6 +467,11 @@ async function Scorecard({ params }: { params: Params }) {
                         <span className="font-semibold text-slate-900">{num(m.sales)}</span><span className="text-xs text-slate-400"> · {pct(m.share)}</span>
                       </td>
                       <td className="px-4 py-2.5 text-right tabular-nums text-slate-900">{m.sales ? money(m.avgSale) : '—'}</td>
+                      <td className="px-4 py-2.5 text-right tabular-nums whitespace-nowrap">
+                        {(() => { const g = marginBy.get(m.key); return g?.known && g.margin != null
+                          ? <><span className={g.margin < 0 ? 'text-rose-700 font-semibold' : 'text-slate-900'}>{g.margin.toFixed(1)}%</span><span className="text-xs text-slate-400"> · {num(g.known)}</span></>
+                          : <span className="text-slate-300">—</span>; })()}
+                      </td>
                       <td className={`hidden md:table-cell px-4 py-2.5 text-right tabular-nums ${m.sales && m.avgTicket < typicalTicket * 0.8 ? 'text-amber-700 font-medium' : 'text-slate-700'}`}>{m.sales ? money(m.avgTicket) : '—'}</td>
                       <td className="hidden lg:table-cell px-4 py-2.5 text-right tabular-nums text-slate-700">{m.sales ? m.seatsPerSale.toFixed(1) : '—'}</td>
                       <td className="px-4 py-2.5 text-right tabular-nums whitespace-nowrap">
@@ -721,6 +744,32 @@ async function Scorecard({ params }: { params: Params }) {
         </Suspense>
 
         <GroupTitle id="events" title="Which events?" hint={`${num(s.sellingNow)} selling now · ${num(s.dead)} not selling for ${EXCLUDE_DAYS}+ days · the full lists below`} />
+        {/* Speed: which events picked up or fell off against the week before */}
+        <div className="grid lg:grid-cols-2 gap-4">
+          {([['Selling faster this week', 'More orders in the last 7 days than in the 7 days before. Worth a look at price and stock.', faster, 'text-emerald-700', 'No event sold more this week than last.'],
+            ['Slowing down', 'Fewer orders in the last 7 days than in the 7 days before.', slower, 'text-rose-700', 'No event sold less this week than last.']] as const).map(([title, sub, list, cls, none]) => (
+            <Card key={title} title={title} icon={<Activity className="w-4 h-4" />} subtitle={sub}>
+              {list.length === 0 ? <p className="text-sm text-slate-500">{none}</p> : (
+                <ol className="divide-y divide-slate-100 -my-1">
+                  {list.map((e) => {
+                    const r = rowOf.get(e.key);
+                    return (
+                      <li key={e.key} className="flex items-center justify-between gap-3 py-2">
+                        <span className="min-w-0">
+                          {r ? <Link href={`/dashboard/scorecard/${r.id}`} className="block truncate text-sm font-medium text-slate-800 hover:text-indigo-700">{r.name}</Link>
+                            : <span className="block truncate text-sm font-medium text-slate-800">{e.name || 'Event no longer listed'}</span>}
+                          <span className="block text-xs text-slate-500">{num(e.now)} this week · {num(e.before)} the week before{r ? '' : ' · not listed now'}</span>
+                        </span>
+                        <span className={`shrink-0 text-sm font-semibold tabular-nums ${cls}`}>{e.change > 0 ? '+' : '−'}{num(Math.abs(e.change))}</span>
+                      </li>
+                    );
+                  })}
+                </ol>
+              )}
+            </Card>
+          ))}
+        </div>
+
         {/* Leaderboards */}
         <div className="grid lg:grid-cols-3 gap-4">
           <Board title="Best-selling events" subtitle={market ? `Each event's share of orders on ${marketName(market)}` : 'Each event\'s share of all our orders'} more={href({ view: 'sold', sort: undefined, page: undefined })}

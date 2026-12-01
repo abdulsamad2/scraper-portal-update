@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import dbConnect from '@/lib/dbConnect';
 import { User } from '@/models/userModel';
-import { readPending, pendingCookieConfig, createPendingToken } from '@/lib/auth';
+import { readPending, pendingCookieConfig, createPendingToken, createTrustToken, trustCookieConfig } from '@/lib/auth';
 import { overLimit, clientIp } from '@/lib/rateLimit';
 import { findUser, record, withSession, spendTotp, spendRecoveryCode, enableTotp, countFailure } from '@/lib/users';
 
@@ -51,10 +51,13 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: recovery ? 'That recovery code is not right, or was already used.' : 'That code is not right. Check the app and try the newest code.' }, { status: 401 });
   }
 
+  // The code was right: this browser is not asked for one again for seven days
+  const trust = trustCookieConfig(await createTrustToken({ username: user.username, sv: user.sessionVersion }));
   if (user.passwordLeaked) {
     await User.updateOne({ _id: user._id }, { $set: { failedLogins: 0, lockedUntil: null } });
     const res = NextResponse.json({ mustChangePassword: true, ...(recoveryCodes ? { recoveryCodes } : {}) });
     res.cookies.set(pendingCookieConfig(await createPendingToken({ username: user.username, sv: user.sessionVersion, step: 'password' })));
+    res.cookies.set(trust);
     return res;
   }
   await User.updateOne({ _id: user._id }, { $set: { failedLogins: 0, lockedUntil: null, lastLoginAt: new Date() } });
@@ -64,5 +67,6 @@ export async function POST(request: NextRequest) {
   });
   const res = NextResponse.json({ success: true, ...(recoveryCodes ? { recoveryCodes } : {}) });
   res.cookies.set(pendingCookieConfig(null));
+  res.cookies.set(trust);
   return withSession(res, user);
 }

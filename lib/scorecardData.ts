@@ -4,6 +4,8 @@ import { factsAt, type GoFacts, type GoHistory } from '@/lib/goRule';
 import { hasGoNote } from '@/lib/csvNotes';
 import { Event } from '@/models/eventModel';
 import { Order } from '@/models/orderModel';
+import { Purchase } from '@/models/purchaseModel';
+import { matchCosts, type CostPurchase } from '@/lib/orderCost';
 import { ConsecutiveGroup } from '@/models/seatModel';
 import { SYNC_API_BASE, tagsText } from '@/lib/orderSync';
 import { loadStockChange } from '@/lib/inventorySnapshot';
@@ -37,6 +39,10 @@ export interface ScorecardData {
   stock: Map<string, { first: StockPoint; last: StockPoint }>;
   /** Where our listings are live, from Automatiq's latest daily read; null before the first one. */
   listingStatus: ListingStatus | null;
+  /** What we paid for tickets, as Automatiq records it: the cost side of profit. */
+  purchases: CostPurchase[];
+  /** The newest purchase on record; orders after it cannot have a cost yet. */
+  purchasesTo: number | null;
 }
 
 type Base = Omit<ScorecardData, 'live'>;
@@ -52,11 +58,13 @@ const cache = globalThis as unknown as { __scorecardData?: Base; __scorecardLive
 export async function loadScorecardData(): Promise<ScorecardData> {
   const base = await loadBase();
   const live = await liveOrders().catch((e) => { console.error('[scorecard] live orders failed, using stored copy:', e); return null; });
-  if (!live) return { ...base, live: false };
+  // The cost of each order, from the purchases: matched after the live orders are in, so this month has them too
+  const priced = (orders: ScoreOrder[]) => { const costs = matchCosts(orders, base.purchases); return orders.map((o, i) => (costs[i] == null ? o : { ...o, cost: costs[i] })); };
+  if (!live) return { ...base, orders: priced(base.orders), live: false };
   const at = (o: ScoreOrder) => (o.order_date ? new Date(o.order_date).getTime() : NaN);
   return {
     ...base,
-    orders: [...base.orders.filter((o) => !(at(o) >= live.from)), ...live.orders],
+    orders: priced([...base.orders.filter((o) => !(at(o) >= live.from)), ...live.orders]),
     ordersSyncedAt: live.at,
     live: true,
   };
@@ -114,7 +122,7 @@ async function loadBase(): Promise<Base> {
   if (hit && Date.now() - hit.at < CACHE_MS) return hit;
 
   await dbConnect();
-  const [events, byEvent, bySection, orders, lastSynced, stopped, byTags, byQty, snapshots, listingStatus] = await Promise.all([
+  const [events, byEvent, bySection, orders, lastSynced, stopped, byTags, byQty, snapshots, listingStatus, purchases] = await Promise.all([
     Event.find(
       { Skip_Scraping: false, mapping_id: { $exists: true, $ne: null } },
       { mapping_id: 1, Event_Name: 1, Venue: 1, Event_DateTime: 1, eventType: 1, priceIncreasePercentage: 1, createdAt: 1, scrapingStartedAt: 1 },
@@ -135,6 +143,8 @@ async function loadBase(): Promise<Base> {
     loadStockChange().catch((e) => { console.error('[scorecard] stock history unavailable:', e); return new Map(); }),
     // Missing or failed: the "Where it is listed" section says so and the rest of the page is unaffected
     loadListingStatus().catch((e) => { console.error('[scorecard] listing status unavailable:', e); return null; }),
+    // No account names or card details: only what ties a purchase to an order, and what it cost
+    Purchase.find({ amount: { $gt: 0 } }, { _id: 0, eventNameNorm: 1, eventDay: 1, section: 1, row: 1, quantity: 1, amount: 1, purchaseDate: 1 }).lean() as unknown as Promise<CostPurchase[]>,
   ]);
   const listingsByType = new Map<string, number>();
   for (const t of byTags as Array<{ _id: string | null; n: number }>) {
@@ -165,6 +175,8 @@ async function loadBase(): Promise<Base> {
     listingsByType,
     stock: new Map([...snapshots].map(([m, s]) => [m, { first: { date: s.first.date, seats: s.first.seats }, last: { date: s.last.date, seats: s.last.seats } }])),
     listingStatus,
+    purchases,
+    purchasesTo: purchases.reduce<number | null>((m, p) => { const t = p.purchaseDate ? new Date(p.purchaseDate).getTime() : NaN; return Number.isFinite(t) && (m == null || t > m) ? t : m; }, null),
     listingsByQty: new Map((byQty as Array<{ _id: number | null; n: number }>).filter((q) => q._id != null).map((q) => [Number(q._id), q.n])),
   };
   cache.__scorecardData = fresh;

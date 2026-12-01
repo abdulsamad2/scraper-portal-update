@@ -60,6 +60,8 @@ export interface ScoreOrder {
   occurs_at?: string | Date | null;
   /** The listing tags Automatiq last saw, e.g. "RESALE,BROKER"; blank on most orders. */
   tags?: string | null;
+  /** What we paid for these tickets, when the purchase was found (lib/orderCost). */
+  cost?: number | null;
 }
 
 export interface ScoreRow {
@@ -640,4 +642,36 @@ export function byLeadTime(rows: Pick<ScoreRow, 'daysOut' | 'listings'>[], order
       pull: listingShare > 0 ? saleShare / listingShare : null,
     };
   });
+}
+
+export interface Profit { sold: number; known: number; revenue: number; cost: number; profit: number; margin: number | null; coverage: number }
+
+/**
+ * Profit on the orders whose ticket cost is known: what the buyer paid us minus what we paid for the tickets.
+ * Orders with no known cost are left out of both sides, and `coverage` says what share of sold orders is counted.
+ */
+export function profitOf(orders: ScoreOrder[]): Profit {
+  const sold = orders.filter((o) => !isFailed(o.status));
+  const known = sold.filter((o) => Number(o.cost) > 0);
+  const revenue = known.reduce((a, o) => a + (o.total ?? 0), 0), cost = known.reduce((a, o) => a + Number(o.cost), 0);
+  return { sold: sold.length, known: known.length, revenue, cost, profit: revenue - cost, margin: revenue > 0 ? ((revenue - cost) / revenue) * 100 : null, coverage: sold.length ? (known.length / sold.length) * 100 : 0 };
+}
+
+/**
+ * Events selling faster or slower than a week ago: orders sold in the last `days` against the `days` before.
+ * Only events still to come, with at least `min` orders across both weeks, so one stray order does not make a trend.
+ */
+export function velocity(orders: ScoreOrder[], now: number = Date.now(), days = 7, min = 3): Array<{ key: string; name: string; now: number; before: number; change: number }> {
+  const span = days * 86_400_000, by = new Map<string, { name: string; now: number; before: number }>();
+  for (const o of orders) {
+    if (isFailed(o.status) || !o.pos_event_id || !o.order_date) continue;
+    // An event that has taken place stops selling by itself: that is not a slowdown
+    if (o.occurs_at && new Date(o.occurs_at).getTime() < now) continue;
+    const age = now - new Date(o.order_date).getTime();
+    if (age < 0 || age >= span * 2) continue;
+    const e = by.get(o.pos_event_id) ?? by.set(o.pos_event_id, { name: o.event_name ?? '', now: 0, before: 0 }).get(o.pos_event_id)!;
+    if (age < span) e.now++; else e.before++;
+    if (!e.name && o.event_name) e.name = o.event_name;
+  }
+  return [...by].map(([key, e]) => ({ key, ...e, change: e.now - e.before })).filter((e) => e.now + e.before >= min);
 }

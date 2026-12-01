@@ -271,3 +271,35 @@ test('byLeadTime: sales by days before the event, against where today\'s listing
   assert.ok(near.pull > 2.6 && near.pull < 2.7, 'two thirds of sales from a quarter of the listings');
   assert.equal(out.find((b) => b.key === '7-14').pull, null, 'no listings there: nothing to compare');
 });
+
+// Profit from matched purchases, and selling speed
+import { profitOf, velocity } from '../lib/scorecard.ts';
+import { matchCosts } from '../lib/orderCost.ts';
+
+test('an order takes the cost of the purchase made for it, and only that one', () => {
+  const o = (extra = {}) => ({ event_name: 'Detroit Red Wings at Nashville Predators', occurs_at: '2026-12-26T18:00:00Z', order_date: '2026-12-01T10:00:00Z', section: 'Lower Level 101', row: 'K', quantity: 2, status: 'delivered', ...extra });
+  const p = (extra = {}) => ({ eventNameNorm: 'nashville predators vs detroit red wings', eventDay: '2026-12-26', section: '101', row: 'K', quantity: 2, amount: 250, purchaseDate: '2026-12-01T10:06:00Z', ...extra });
+  assert.deepEqual(matchCosts([o()], [p()]), [250]);
+  assert.deepEqual(matchCosts([o(), o({ order_date: '2026-12-01T11:00:00Z' })], [p()]), [250, null], 'one purchase fills one order');
+  assert.deepEqual(matchCosts([o()], [p({ eventNameNorm: 'pentatonix' })]), [null], 'another event on the same day');
+  assert.deepEqual(matchCosts([o()], [p({ quantity: 4 })]), [null]);
+  assert.deepEqual(matchCosts([o()], [p({ amount: 0 })]), [null], 'a purchase with no amount is no cost');
+  assert.deepEqual(matchCosts([o()], [p({ purchaseDate: '2026-11-20T10:00:00Z' })]), [null], 'bought before the order: not for it');
+  assert.deepEqual(matchCosts([o({ status: 'rejected' })], [p()]), [null]);
+  assert.deepEqual(matchCosts([o()], [p({ eventDay: '2026-12-27' })]), [250], 'a late game stored a day apart');
+});
+
+test('profit counts only orders with a known cost and says how many', () => {
+  const r = profitOf([{ total: 110, cost: 100, status: 'delivered' }, { total: 500, status: 'delivered' }, { total: 90, cost: 80, status: 'rejected' }]);
+  assert.equal(r.sold, 2); assert.equal(r.known, 1); assert.equal(r.profit, 10); assert.equal(r.coverage, 50);
+  assert.ok(Math.abs(r.margin - 100 / 11) < 1e-9);
+  assert.equal(profitOf([]).margin, null);
+});
+
+test('selling speed compares the last 7 days with the 7 before', () => {
+  const at = (d) => new Date(NOW - d * 86_400_000).toISOString();
+  const mk = (id, d, status = 'delivered') => ({ pos_event_id: id, event_name: id, order_date: at(d), status });
+  const v = velocity([mk('up', 1), mk('up', 2), mk('up', 3), mk('up', 9), mk('down', 8), mk('down', 9), mk('down', 10), mk('few', 1), mk('up', 1, 'rejected'), mk('old', 20), mk('old', 21), mk('old', 22),
+    ...[8, 9, 10].map((d) => ({ ...mk('played', d), occurs_at: at(2) }))], NOW);
+  assert.deepEqual(v.map((e) => [e.key, e.now, e.before, e.change]).sort(), [['down', 0, 3, -3], ['up', 3, 1, 2]]);
+});

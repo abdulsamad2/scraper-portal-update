@@ -8,6 +8,7 @@ import { changeGroups, countBy, cutDepth, lastChange, ticketType, TYPE_ORDER, ty
 import { minutesText } from '@/lib/orderOriginRules';
 import { keepFactor } from '@/lib/cutKeep';
 import { dropFindings, perThousand } from '@/lib/dropEarnings';
+import { UNDERCUT_PCT } from '@/lib/dropHold';
 
 /**
  * What held drops earned over the last 7 days: by kind of drop and by ticket type, how many were held, how many
@@ -17,11 +18,12 @@ import { dropFindings, perThousand } from '@/lib/dropEarnings';
  */
 
 const DAYS = 7;
-const KINDS: Array<{ reason: string; key: ChangeKey; label: string }> = [
-  { reason: 'new_seats', key: 'drop_new', label: 'New seats' },
-  { reason: 'price_cut', key: 'drop_cut', label: 'Price cut' },
-  { reason: 'undercut', key: 'drop_undercut', label: 'Undercut' },
-  { reason: 'returned', key: 'drop_back', label: 'Seats came back' },
+// Price cut and undercut are both a lower price; they differ in what the price is lower than.
+const KINDS: Array<{ reason: string; key: ChangeKey; label: string; what: string }> = [
+  { reason: 'new_seats', key: 'drop_new', label: 'New seats', what: 'Seats that were not on Ticketmaster before.' },
+  { reason: 'price_cut', key: 'drop_cut', label: 'Price cut on the same seats', what: 'Seats we already listed, now cheaper than their own earlier price.' },
+  { reason: 'undercut', key: 'drop_undercut', label: 'Priced under its section', what: `A new listing at least ${UNDERCUT_PCT}% cheaper than the cheapest other listing in its section. It has no earlier price of its own.` },
+  { reason: 'returned', key: 'drop_back', label: 'Seats came back', what: 'Seats that left Ticketmaster and then reappeared.' },
 ];
 const num = (n: number) => n.toLocaleString('en-US');
 const money = (n: number) => `$${Math.round(n).toLocaleString('en-US')}`;
@@ -66,7 +68,8 @@ export default async function JoinedDrops() {
   const cutOrders = dropOrders.filter((o) => (lastChange(o) === 'drop_cut' || lastChange(o) === 'drop_undercut') && o.status !== 'rejected' && cutDepth(o));
   const cutSales = cutOrders.reduce((a, o) => a + (Number(o.total) || 0), 0);
   const extra = cutOrders.reduce((a, o) => a + (Number(o.total) || 0) * (keepFactor(cutDepth(o), 25) - 1), 0);
-  const findings = dropFindings(kinds, types, { orders: cutOrders.length, sales: cutSales, extra, keepPct: keep });
+  const SHORT: Record<string, string> = { new_seats: 'New seats', price_cut: 'Price cut', undercut: 'Under-its-section', returned: 'Seats came back' };
+  const findings = dropFindings(kinds.map((k) => ({ ...k, label: SHORT[k.reason] })), types, { orders: cutOrders.length, sales: cutSales, extra, keepPct: keep });
   const events = countBy(dropOrders, (o) => (o as { event_name?: string }).event_name || null).slice(0, 5);
 
   const th = 'px-3 py-2 text-right font-medium';
@@ -107,7 +110,7 @@ export default async function JoinedDrops() {
                     <th scope="col" className={th}>Orders</th>
                     <th scope="col" className={th} title="Orders for every 1,000 listings that went on sale">Per 1,000</th>
                     <th scope="col" className={th}>Sales</th>
-                    <th scope="col" className={th} title="Middle value of the cuts on the orders">Typical cut</th>
+                    <th scope="col" className={th} title="Middle value on the orders. For a price cut: how far below the seats' own earlier price. For priced under its section: how far below the section's cheapest other listing.">Typical cut</th>
                     <th scope="col" className={th} title="Middle value, counted from the moment the drop joined the CSV">Order came after</th>
                     <th scope="col" className="px-5 py-2 text-right font-medium">NLA</th>
                   </tr>
@@ -115,7 +118,7 @@ export default async function JoinedDrops() {
                 <tbody className="divide-y divide-slate-100">
                   {kinds.map((r) => (
                     <tr key={r.reason}>
-                      <th scope="row" className="px-5 py-2.5 text-left font-medium text-slate-800">{r.label}</th>
+                      <th scope="row" className="px-5 py-2.5 text-left font-medium text-slate-800">{r.label}<span className="block max-w-[26rem] text-xs font-normal text-slate-500">{r.what}</span></th>
                       <td className={`${td} text-slate-600`}>{num(r.held)}</td>
                       <td className={`${td} text-slate-600`}>{num(r.joined)} <span className="text-xs text-slate-400">{pct(r.joined, r.held)}</span></td>
                       <td className={`${td} font-semibold text-slate-900`}>{num(r.orders)}</td>

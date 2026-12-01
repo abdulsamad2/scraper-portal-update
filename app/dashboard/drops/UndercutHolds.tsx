@@ -41,20 +41,20 @@ export default async function UndercutHolds({ page, status, href }: { page: numb
   const link = 'px-3 py-2 rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-purple-300';
 
   return (
-    <section id="undercuts" aria-label="Undercut holds" className="scroll-mt-4 bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
+    <section aria-label="Listings priced under their section" className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
       <div className="flex flex-wrap items-start justify-between gap-x-8 gap-y-3 px-5 py-4 border-b border-slate-100">
         <div className="flex items-start gap-3">
           <span className="w-9 h-9 rounded-lg bg-rose-50 flex items-center justify-center shrink-0"><TrendingDown className="w-5 h-5 text-rose-600" aria-hidden /></span>
           <div>
-            <h2 className="text-sm font-semibold text-slate-800">Undercuts its section, last {HOURS} hours</h2>
+            <h2 className="text-sm font-semibold text-slate-800">Priced under its section, last {HOURS} hours</h2>
             <p className="text-xs text-slate-500 mt-0.5 max-w-3xl">
-              A new listing at least {UNDERCUT_PCT}% cheaper than the cheapest settled listing in its section. The portal holds it like a drop for {holdMin} minutes, then puts it on sale if the seats are still there. Most of these never show in the drop list above, which only has what the tracker logged.
+              A new listing at least {UNDERCUT_PCT}% cheaper than the cheapest settled listing in its section. The portal holds it like a drop for {holdMin} minutes, then puts it on sale if the seats are still there. The portal finds these when it builds the CSV; the other filters show what the tracker logged, so most of these appear only here.
             </p>
           </div>
         </div>
         <nav aria-label="Status" className="flex rounded-lg overflow-hidden border border-slate-200">
           {tabs.map(([k, label, n]) => (
-            <Link key={k} href={`${href({ ustatus: k || undefined, upage: undefined })}#undercuts`} aria-current={status === k ? 'true' : undefined}
+            <Link key={k} href={`${href({ ustatus: k || undefined, upage: undefined })}#drop-list`} aria-current={status === k ? 'true' : undefined}
               className={`px-3 py-2 text-sm whitespace-nowrap ${status === k ? 'bg-slate-800 text-white' : 'bg-white text-slate-600 hover:bg-slate-50'}`}>{label} <span className={status === k ? 'text-slate-300' : 'text-slate-400'}>{num(n)}</span></Link>
           ))}
         </nav>
@@ -108,9 +108,9 @@ export default async function UndercutHolds({ page, status, href }: { page: numb
         <div className="flex items-center justify-between gap-4 border-t border-slate-100 px-5 py-3">
           <p className="text-sm text-slate-500">Showing <span className="font-medium text-slate-700">{num((page - 1) * PER_PAGE + 1)}</span>–<span className="font-medium text-slate-700">{num(Math.min(page * PER_PAGE, shown))}</span> of <span className="font-medium text-slate-700">{num(shown)}</span></p>
           <div className="flex items-center gap-2 text-sm">
-            {page > 1 ? <Link href={`${href({ upage: String(page - 1) })}#undercuts`} aria-label="Previous page" className={link}><ChevronLeft className="w-4 h-4" aria-hidden /></Link> : <span className="px-3 py-2 rounded-lg border border-slate-200 bg-slate-50 text-slate-300"><ChevronLeft className="w-4 h-4" aria-hidden /></span>}
+            {page > 1 ? <Link href={`${href({ upage: String(page - 1) })}#drop-list`} aria-label="Previous page" className={link}><ChevronLeft className="w-4 h-4" aria-hidden /></Link> : <span className="px-3 py-2 rounded-lg border border-slate-200 bg-slate-50 text-slate-300"><ChevronLeft className="w-4 h-4" aria-hidden /></span>}
             <span className="text-slate-600">Page {num(page)} of {num(pages)}</span>
-            {page < pages ? <Link href={`${href({ upage: String(page + 1) })}#undercuts`} aria-label="Next page" className={link}><ChevronRight className="w-4 h-4" aria-hidden /></Link> : <span className="px-3 py-2 rounded-lg border border-slate-200 bg-slate-50 text-slate-300"><ChevronRight className="w-4 h-4" aria-hidden /></span>}
+            {page < pages ? <Link href={`${href({ upage: String(page + 1) })}#drop-list`} aria-label="Next page" className={link}><ChevronRight className="w-4 h-4" aria-hidden /></Link> : <span className="px-3 py-2 rounded-lg border border-slate-200 bg-slate-50 text-slate-300"><ChevronRight className="w-4 h-4" aria-hidden /></span>}
           </div>
         </div>
       )}

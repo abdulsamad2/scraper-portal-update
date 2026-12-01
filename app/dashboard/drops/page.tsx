@@ -37,7 +37,7 @@ function DropsSkeleton() {
 
 export default async function DropsPage({ searchParams }: { searchParams: Promise<DropsSearchParams & { upage?: string; ustatus?: string }> }) {
   const sp = await searchParams;
-  // The undercut list pages on its own, keeping whatever the drop list above is filtered to
+  // The undercut list is one of the kinds in the drop list's filter; it pages on its own
   const undercutHref = (patch: { upage?: string; ustatus?: string }) => {
     const q = new URLSearchParams();
     for (const [k, v] of Object.entries({ ...sp, ...patch })) if (v) q.set(k, String(v));
@@ -46,17 +46,20 @@ export default async function DropsPage({ searchParams }: { searchParams: Promis
   return (
     <div className="w-full space-y-6">
       <Suspense fallback={<DropsSkeleton />}>
-        <DropsView searchParams={searchParams} top={
-          <>
+        <DropsView searchParams={searchParams}
+          undercuts={
             <Suspense fallback={<div className="h-56 bg-slate-100 rounded-xl border border-slate-200 animate-pulse" />}>
-              <JoinedDrops />
+              <UndercutHolds page={Math.max(1, Number(sp.upage) || 1)} status={['held', 'sale', 'gone'].includes(sp.ustatus ?? '') ? sp.ustatus! : ''} href={undercutHref} />
             </Suspense>
-            <WatchAreas />
-          </>
-        } />
-      </Suspense>
-      <Suspense fallback={<div className="h-56 bg-slate-100 rounded-xl border border-slate-200 animate-pulse" />}>
-        <UndercutHolds page={Math.max(1, Number(sp.upage) || 1)} status={['held', 'sale', 'gone'].includes(sp.ustatus ?? '') ? sp.ustatus! : ''} href={undercutHref} />
+          }
+          top={
+            <>
+              <Suspense fallback={<div className="h-56 bg-slate-100 rounded-xl border border-slate-200 animate-pulse" />}>
+                <JoinedDrops />
+              </Suspense>
+              <WatchAreas />
+            </>
+          } />
       </Suspense>
     </div>
   );

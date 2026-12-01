@@ -1,6 +1,7 @@
 import { SignJWT, jwtVerify, type JWTPayload } from 'jose';
 import { NextRequest, NextResponse } from 'next/server';
 import { cleanAccess, cleanDenied, type Role, type Session } from './access';
+import { trustTokenFits, TRUST_DAYS } from './trustToken';
 
 /**
  * This module is imported by middleware.ts, which runs on the Edge runtime, so
@@ -159,4 +160,15 @@ export function pendingCookieConfig(token: string | null) {
   return { name: PENDING_COOKIE, value: token ?? '', httpOnly: true, secure: sessionCookieIsSecure(), sameSite: 'lax' as const, path: '/', maxAge: token ? 300 : 0 };
 }
 
+/** The seven-day memory of a correct code (lib/trustToken), as a cookie on this browser. */
+const TRUST_COOKIE = 'trusted_2fa';
+
+export const codeGivenRecently = (request: NextRequest, u: { username: string; sv: number }) =>
+  trustTokenFits(request.cookies.get(TRUST_COOKIE)?.value, u);
+
+export function trustCookieConfig(token: string) {
+  return { name: TRUST_COOKIE, value: token, httpOnly: true, secure: sessionCookieIsSecure(), sameSite: 'lax' as const, path: '/', maxAge: TRUST_DAYS * 86400 };
+}
+
+export { createTrustToken } from './trustToken';
 export { COOKIE_NAME };

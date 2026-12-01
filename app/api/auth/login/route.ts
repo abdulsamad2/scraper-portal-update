@@ -1,4 +1,4 @@
-import { NextResponse } from 'next/server';
+import { NextRequest, NextResponse } from 'next/server';
 import { randomBytes } from 'node:crypto';
 import dbConnect from '@/lib/dbConnect';
 import { User } from '@/models/userModel';
@@ -6,7 +6,7 @@ import { validateCredentials } from '@/lib/authCredentials';
 import { hashPassword, verifyPassword, PasswordBusy, timesLeaked } from '@/lib/password';
 import { overLimit, clearLimit, clientIp } from '@/lib/rateLimit';
 import { findUser, record, withSession, startTotpSetup, MAX_FAILED, LOCK_MINUTES } from '@/lib/users';
-import { createPendingToken, pendingCookieConfig } from '@/lib/auth';
+import { createPendingToken, pendingCookieConfig, codeGivenRecently } from '@/lib/auth';
 import { mustUseTwoStep } from '@/lib/access';
 
 // Checked when the username does not exist, so an unknown name costs the same time as a wrong password.
@@ -19,7 +19,7 @@ const getDummyHash = () => (dummyHash ??= hashPassword(randomBytes(24).toString(
 const WINDOW_MS = 15 * 60 * 1000;
 const PER_IP = 10, PER_NAME = 10;
 
-export async function POST(request: Request) {
+export async function POST(request: NextRequest) {
   try {
     const ip = clientIp(request);
     const busy = () => NextResponse.json({ error: 'Too many sign-in attempts. Wait 15 minutes and try again.' }, { status: 429 });
@@ -76,7 +76,9 @@ export async function POST(request: Request) {
       await record(request, { username, type: 'password-leaked', ok: false, detail: 'password found in data breaches; must change it' });
     }
     // Password right. With two-step sign-in on, required by an admin, or the account a week old, a code comes next.
-    if (user.totpEnabled || mustUseTwoStep(user)) {
+    // Unless this browser gave a correct code in the last seven days: then the password is enough until those days run out.
+    const codeRecent = !!user.totpEnabled && await codeGivenRecently(request, { username: user.username, sv: user.sessionVersion });
+    if (!codeRecent && (user.totpEnabled || mustUseTwoStep(user))) {
       await User.updateOne({ _id: user._id }, { $set: { failedLogins: 0, lockedUntil: null } });
       const step = user.totpEnabled ? 'verify' : 'setup';
       const res = NextResponse.json(step === 'verify' ? { twoFactor: 'verify' } : { twoFactor: 'setup', ...(await startTotpSetup(user)) });
@@ -90,7 +92,7 @@ export async function POST(request: Request) {
       return res;
     }
     await User.updateOne({ _id: user._id }, { $set: { failedLogins: 0, lockedUntil: null, lastLoginAt: new Date() } });
-    await record(request, { username, type: 'login', ok: true });
+    await record(request, { username, type: 'login', ok: true, ...(codeRecent ? { detail: 'code given on this browser in the last 7 days' } : {}) });
     return withSession(NextResponse.json({ success: true }), user);
   } catch (error) {
     if (error instanceof PasswordBusy) return NextResponse.json({ error: 'Signing in is busy right now. Try again in a minute.' }, { status: 503 });

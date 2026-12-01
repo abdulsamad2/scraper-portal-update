@@ -58,9 +58,10 @@ const TYPES = [
   { value: 'broker', label: 'Resale broker' },
 ] as const;
 const KINDS = [
-  { value: '', label: 'Drops and cuts' },
-  { value: 'new_seats', label: 'New seats' },
-  { value: 'price_cut', label: 'Price cuts' },
+  { value: '', label: 'Drops and cuts', title: 'New seats and price cuts' },
+  { value: 'new_seats', label: 'New seats', title: 'Seats that were not on Ticketmaster before' },
+  { value: 'price_cut', label: 'Price cuts', title: 'Seats we already listed, now cheaper than their own earlier price' },
+  { value: 'undercut', label: 'Under its section', title: 'A new listing far cheaper than the cheapest other listing in its section' },
 ] as const;
 
 const HOLD_PRESETS: number[] = [15, 30, 45, 60, 120, 240];
@@ -107,10 +108,13 @@ function duration(seconds?: number | null) {
 export default async function DropsView({
   searchParams,
   top,
+  undercuts,
 }: {
   searchParams: Promise<DropsSearchParams>;
   /** Shown under the counters, above the settings and the list: what drops earned and the watch areas */
   top?: React.ReactNode;
+  /** The list for the "Under its section" filter. Those are found by the portal, not the tracker, so they have their own rows. */
+  undercuts?: React.ReactNode;
 }) {
   const sp = await searchParams;
 
@@ -120,11 +124,11 @@ export default async function DropsView({
   const search = sp.q ?? '';
   const date = sp.date;
   const type = (TYPES.find((t) => t.value === sp.type)?.value ?? '') as '' | 'standard' | 'fan' | 'broker';
-  const kind = (KINDS.find((k) => k.value === sp.kind)?.value ?? '') as '' | 'new_seats' | 'price_cut';
+  const kind = (KINDS.find((k) => k.value === sp.kind)?.value ?? '') as '' | 'new_seats' | 'price_cut' | 'undercut';
   const page = Math.max(1, parseInt(sp.page ?? '1', 10) || 1);
 
   const { stats, drops, resolvedDate, total, totalPages, pageSize, freshCount, holdMinutes, priceDropPct, priceDropAlertPct, discordWebhookUrl, cutKeepPct } = await fetchDrops({
-    status, search, dateRange: range, sort, date, page, pageSize: 25, type: type || undefined, kind: kind || undefined,
+    status, search, dateRange: range, sort, date, page, pageSize: 25, type: type || undefined, kind: kind === 'undercut' ? undefined : kind || undefined,
   });
   // Drops on this page whose listing the CSV build is also holding as an undercut: far cheaper than its section.
   // That is decided by the portal, not the tracker, so it is read from the hold log and matched by seats.
@@ -409,8 +413,8 @@ export default async function DropsView({
         </div>
 
         <div className="flex rounded-lg overflow-hidden border border-slate-200" role="group" aria-label="Kind of drop">
-          {KINDS.map(({ value, label }) => (
-            <Link key={value} href={hrefWith({ kind: value || undefined })} aria-current={kind === value ? 'true' : undefined}
+          {KINDS.map(({ value, label, title }) => (
+            <Link key={value} title={title} href={`${hrefWith({ kind: value || undefined })}#drop-list`} aria-current={kind === value ? 'true' : undefined}
               className={`px-3 py-2 text-sm ${kind === value ? 'bg-slate-800 text-white' : 'bg-white text-slate-600 hover:bg-slate-50'}`}>{label}</Link>
           ))}
         </div>
@@ -460,7 +464,7 @@ export default async function DropsView({
       </div>
 
       {/* Drops */}
-      {drops.length === 0 ? (
+      {kind === 'undercut' ? undercuts : drops.length === 0 ? (
         <div className="text-center py-16 text-slate-500 bg-white rounded-xl border border-slate-200">
           <Ticket className="w-8 h-8 mx-auto mb-3 text-slate-300" />
           {page > totalPages && total > 0 ? (
@@ -750,7 +754,7 @@ function DropRow({ drop, holdMinutes, watched, undercut }: { drop: DropRecord; h
               : 'Standard'}
           </span>
           {priceCut ? (
-            <span className="inline-flex items-center gap-1 text-xs font-semibold px-2 py-0.5 rounded-md bg-orange-50 text-orange-800 ring-1 ring-inset ring-orange-200">
+            <span title="These same seats were listed before at a higher price" className="inline-flex items-center gap-1 text-xs font-semibold px-2 py-0.5 rounded-md bg-orange-50 text-orange-800 ring-1 ring-inset ring-orange-200">
               <TrendingDown className="w-3 h-3" aria-hidden />
               Price cut{cutPct != null ? ` ${cutPct}%` : ''}
             </span>
