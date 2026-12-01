@@ -177,7 +177,7 @@ export default async function DropsView({
             Seat Drops
           </h1>
           <p className="text-sm text-slate-500 mt-1">
-            New seats appearing on tracked events — live, with an alarm when a drop lands.
+            New seats and price cuts on the events we track, as they appear, with an alarm when one lands.
           </p>
         </div>
 
@@ -207,17 +207,13 @@ export default async function DropsView({
 
       {/* Stats */}
       <div className="grid grid-cols-2 md:grid-cols-6 gap-4">
-        <StatTile
-          label={DATE_RANGES.find((r) => r.value === range)?.label ?? 'In window'}
-          value={stats.windowEvents}
-          tone="blue"
-          sub={`${stats.windowDrops} drops`}
-        />
-        <StatTile label="On sale now" value={stats.active} tone="green" sub={`${stats.seatsActive} seats`} />
-        <StatTile label="New (15 min)" value={stats.last15Min} tone="amber" sub="drops detected" />
-        <StatTile label="Unacknowledged" value={stats.unseen} tone={stats.unseen > 0 ? 'red' : 'slate'} sub="need review" />
-        <StatTile label="Gone again" value={stats.gone} tone="slate" sub="seats withdrawn" />
-        <StatTile label="Events affected" value={stats.eventsAffected} tone="slate" sub="with live drops" />
+        <StatTile label="Events with drops" value={stats.windowEvents} tone="blue"
+          sub={`${(DATE_RANGES.find((r) => r.value === range)?.label ?? 'in this window').toLowerCase()} · ${stats.windowDrops} drops`} />
+        <StatTile label="Drops on sale now" value={stats.active} tone="green" sub={`${stats.seatsActive} seats`} />
+        <StatTile label="New in the last 15 minutes" value={stats.last15Min} tone="amber" sub="drops" />
+        <StatTile label="Not marked seen" value={stats.unseen} tone={stats.unseen > 0 ? 'red' : 'slate'} sub="drops nobody has looked at yet" />
+        <StatTile label="Gone again" value={stats.gone} tone="slate" sub="drops whose seats were withdrawn" />
+        <StatTile label="Events with a drop on sale" value={stats.eventsAffected} tone="slate" sub="right now" />
       </div>
       <p className="-mt-3 text-xs text-slate-400">
         Totals cover every tracked event. The list below follows the filters you pick.
@@ -645,8 +641,8 @@ function StatTile({ label, value, sub, tone }: {
   };
   return (
     <div className={`rounded-xl border p-4 ${tones[tone]}`}>
-      <p className="text-xs uppercase tracking-wide opacity-70">{label}</p>
-      <p className="text-2xl font-bold mt-1">{value}</p>
+      <p className="text-xs font-medium opacity-80">{label}</p>
+      <p className="text-2xl font-bold mt-1 tabular-nums">{value.toLocaleString('en-US')}</p>
       <p className="text-xs opacity-60 mt-0.5">{sub}</p>
     </div>
   );

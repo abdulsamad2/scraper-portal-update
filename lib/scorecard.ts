@@ -657,21 +657,90 @@ export function profitOf(orders: ScoreOrder[]): Profit {
   return { sold: sold.length, known: known.length, revenue, cost, profit: revenue - cost, margin: revenue > 0 ? ((revenue - cost) / revenue) * 100 : null, coverage: sold.length ? (known.length / sold.length) * 100 : 0 };
 }
 
+/** The middle order value: half of the orders sold are below it. One $30,000 order moves the average, not this. */
+export function medianOrder(orders: ScoreOrder[]): number | null {
+  const t = orders.filter((o) => !isFailed(o.status) && (o.total ?? 0) > 0).map((o) => o.total!).sort((a, b) => a - b);
+  if (!t.length) return null;
+  return t.length % 2 ? t[(t.length - 1) / 2] : (t[t.length / 2 - 1] + t[t.length / 2]) / 2;
+}
+
+/** How few events carry the revenue: the number of events that together bring half of it, out of those that sold. */
+export function concentration(orders: ScoreOrder[]): { events: number; half: number } {
+  const by = new Map<string, number>();
+  for (const o of orders) if (!isFailed(o.status) && o.pos_event_id) by.set(o.pos_event_id, (by.get(o.pos_event_id) ?? 0) + (o.total ?? 0));
+  const rev = [...by.values()].sort((a, b) => b - a), all = rev.reduce((a, b) => a + b, 0);
+  let acc = 0, half = 0;
+  for (const r of rev) { if (acc >= all / 2) break; acc += r; half++; }
+  return { events: rev.length, half };
+}
+
+/**
+ * How much more an event usually sells in a week than in the week before it, by how far away it is. Orders pile up
+ * as the date nears (most come in the final week), so "more than last week" alone says little: this is what to
+ * expect. `lift(daysOut)` is, over every order given, the orders placed in the seven days leading up to that
+ * distance divided by those placed in the seven days before; null where history is too thin to say.
+ */
+export function leadLift(orders: ScoreOrder[], minPerWeek = 20): (daysOut: number) => number | null {
+  const byDay: number[] = [];
+  for (const o of orders) {
+    if (isFailed(o.status) || !o.occurs_at || !o.order_date) continue;
+    const days = Math.floor((new Date(o.occurs_at).getTime() - new Date(o.order_date).getTime()) / DAY);
+    if (days >= 0) byDay[days] = (byDay[days] ?? 0) + 1;
+  }
+  const week = (from: number) => { let n = 0; for (let d = from; d < from + 7; d++) n += byDay[d] ?? 0; return n; };
+  // For an event D days away, this week's orders were placed D to D+7 days out, last week's D+7 to D+14
+  return (daysOut) => {
+    const d = Math.floor(Math.max(0, daysOut)), here = week(d), further = week(d + 7);
+    return here >= minPerWeek && further >= minPerWeek ? here / further : null;
+  };
+}
+
+/** Orders sold by weekday and by hour of the day, in the business's time zone: when buyers buy. */
+export function buyingTimes(orders: ScoreOrder[]): { total: number; weekdays: number[]; hours: number[] } {
+  const weekdays = Array<number>(7).fill(0), hours = Array<number>(24).fill(0);
+  let total = 0;
+  for (const o of orders) {
+    if (isFailed(o.status) || !o.order_date) continue;
+    const t = new Date(o.order_date).getTime();
+    if (!Number.isFinite(t)) continue;
+    const e = eastern(t);
+    weekdays[new Date(Date.UTC(e.y, e.m, e.d)).getUTCDay()]++; hours[e.h]++; total++;
+  }
+  return { total, weekdays, hours };
+}
+
+/** The `span` hours in a row with the most orders, wrapping past midnight: [first hour, share of orders in %]. */
+export function busiestHours(hours: number[], span = 4): { from: number; share: number } | null {
+  const total = hours.reduce((a, b) => a + b, 0);
+  if (!total) return null;
+  let best = 0, at = 0;
+  for (let h = 0; h < 24; h++) { let n = 0; for (let i = 0; i < span; i++) n += hours[(h + i) % 24]; if (n > best) { best = n; at = h; } }
+  return { from: at, share: (best / total) * 100 };
+}
+
 /**
  * Events selling faster or slower than a week ago: orders sold in the last `days` against the `days` before.
  * Only events still to come, with at least `min` orders across both weeks, so one stray order does not make a trend.
  */
-export function velocity(orders: ScoreOrder[], now: number = Date.now(), days = 7, min = 3): Array<{ key: string; name: string; now: number; before: number; change: number }> {
-  const span = days * 86_400_000, by = new Map<string, { name: string; now: number; before: number }>();
+export function velocity(orders: ScoreOrder[], now: number = Date.now(), days = 7, min = 3, lift?: (daysOut: number) => number | null):
+  Array<{ key: string; name: string; now: number; before: number; change: number; daysOut: number | null; expected: number | null; ahead: number | null }> {
+  const span = days * 86_400_000, by = new Map<string, { name: string; now: number; before: number; at: number | null }>();
   for (const o of orders) {
     if (isFailed(o.status) || !o.pos_event_id || !o.order_date) continue;
     // An event that has taken place stops selling by itself: that is not a slowdown
-    if (o.occurs_at && new Date(o.occurs_at).getTime() < now) continue;
+    const at = o.occurs_at ? new Date(o.occurs_at).getTime() : null;
+    if (at != null && at < now) continue;
     const age = now - new Date(o.order_date).getTime();
     if (age < 0 || age >= span * 2) continue;
-    const e = by.get(o.pos_event_id) ?? by.set(o.pos_event_id, { name: o.event_name ?? '', now: 0, before: 0 }).get(o.pos_event_id)!;
+    const e = by.get(o.pos_event_id) ?? by.set(o.pos_event_id, { name: o.event_name ?? '', now: 0, before: 0, at }).get(o.pos_event_id)!;
     if (age < span) e.now++; else e.before++;
     if (!e.name && o.event_name) e.name = o.event_name;
   }
-  return [...by].map(([key, e]) => ({ key, ...e, change: e.now - e.before })).filter((e) => e.now + e.before >= min);
+  return [...by].map(([key, e]) => {
+    const daysOut = e.at == null ? null : (e.at - now) / 86_400_000;
+    // What last week's orders would become this week if the event followed the usual build-up
+    const up = lift && daysOut != null && e.before > 0 ? lift(daysOut) : null;
+    const expected = up == null ? null : e.before * up;
+    return { key, name: e.name, now: e.now, before: e.before, change: e.now - e.before, daysOut, expected, ahead: expected == null ? null : e.now - expected };
+  }).filter((e) => e.now + e.before >= min);
 }

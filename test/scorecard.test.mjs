@@ -303,3 +303,45 @@ test('selling speed compares the last 7 days with the 7 before', () => {
     ...[8, 9, 10].map((d) => ({ ...mk('played', d), occurs_at: at(2) }))], NOW);
   assert.deepEqual(v.map((e) => [e.key, e.now, e.before, e.change]).sort(), [['down', 0, 3, -3], ['up', 3, 1, 2]]);
 });
+
+// What a data check of the page showed was needed: the middle order, how few events carry revenue, and selling speed against the usual build-up
+import { medianOrder, concentration, leadLift, buyingTimes, busiestHours } from '../lib/scorecard.ts';
+
+test('the middle order is not moved by one very large order', () => {
+  const o = (total, status = 'delivered') => ({ total, status });
+  assert.equal(medianOrder([o(100), o(200), o(300), o(30000)]), 250);
+  assert.equal(medianOrder([o(100), o(200), o(300)]), 200);
+  assert.equal(medianOrder([o(100), o(9999, 'rejected')]), 100);
+  assert.equal(medianOrder([]), null);
+});
+
+test('concentration counts the events that bring half of revenue', () => {
+  const o = (id, total) => ({ pos_event_id: id, total, status: 'delivered' });
+  assert.deepEqual(concentration([o('a', 500), o('b', 300), o('c', 100), o('d', 100)]), { events: 4, half: 1 });
+  assert.deepEqual(concentration([o('a', 100), o('b', 100), o('c', 100), o('d', 100)]), { events: 4, half: 2 });
+  assert.deepEqual(concentration([]), { events: 0, half: 0 });
+});
+
+test('selling speed is judged against the usual build-up toward the date', () => {
+  const at = (d) => new Date(NOW - d * 86_400_000).toISOString();
+  // History: 60 orders in the final week, 20 in the week before it, 20 in the one before that
+  const hist = (lead, n) => Array.from({ length: n }, () => ({ pos_event_id: 'h', status: 'delivered', order_date: at(100 + lead), occurs_at: at(100) }));
+  const lift = leadLift([...hist(2, 60), ...hist(9, 20), ...hist(16, 20)]);
+  assert.equal(lift(0.5), 3); assert.equal(lift(3), 1); assert.equal(lift(30), null, 'too little history that far out');
+  const mk = (id, d, out) => ({ pos_event_id: id, event_name: id, order_date: at(d), status: 'delivered', occurs_at: at(-out) });
+  // Both went from 2 orders to 4. On the eve of the event 6 were to be expected: behind. Three days out, 2: ahead.
+  const v = velocity([mk('close', 1, 0.5), mk('close', 2, 0.5), mk('close', 3, 0.5), mk('close', 4, 0.5), mk('close', 8, 0.5), mk('close', 9, 0.5),
+    mk('far', 1, 3), mk('far', 2, 3), mk('far', 3, 3), mk('far', 4, 3), mk('far', 8, 3), mk('far', 9, 3)], NOW, 7, 3, lift);
+  const by = Object.fromEntries(v.map((e) => [e.key, e]));
+  assert.equal(by.close.expected, 6); assert.equal(by.close.ahead, -2);
+  assert.equal(by.far.expected, 2); assert.equal(by.far.ahead, 2);
+});
+
+test('when buyers buy: weekday and hour in US Eastern time', () => {
+  // 2026-11-21 is a Saturday; 01:30 UTC on the 22nd is still Saturday evening, 8:30 pm, in New York
+  const b = buyingTimes([{ order_date: '2026-11-22T01:30:00Z', status: 'delivered' }, { order_date: '2026-11-22T01:40:00Z', status: 'rejected' }]);
+  assert.equal(b.total, 1); assert.equal(b.weekdays[6], 1); assert.equal(b.hours[20], 1);
+  const hours = Array(24).fill(0); hours[23] = 5; hours[0] = 5; hours[12] = 2;
+  assert.deepEqual(busiestHours(hours, 2), { from: 23, share: (10 / 12) * 100 });
+  assert.equal(busiestHours(Array(24).fill(0)), null);
+});

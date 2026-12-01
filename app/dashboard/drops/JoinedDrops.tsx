@@ -4,7 +4,9 @@ import dbConnect from '@/lib/dbConnect';
 import { DropJoin } from '@/models/dropJoinModel';
 import { DropSettings } from '@/models/dropSettingsModel';
 import { loadNlaOrders, linkingSince } from '@/lib/nlaData';
-import { changeGroups, countBy, cutDepth, lastChange, ticketType, TYPE_ORDER, type ChangeKey } from '@/lib/inventoryOutcomes';
+import { changeGroups, countBy, cutDepth, lastChange, soldAfter, ticketType, TYPE_ORDER, type ChangeKey } from '@/lib/inventoryOutcomes';
+import { ConsecutiveGroup } from '@/models/seatModel';
+import { getHoldMinutes } from '@/lib/drops';
 import { minutesText } from '@/lib/orderOriginRules';
 import { keepFactor } from '@/lib/cutKeep';
 import { dropFindings, perThousand } from '@/lib/dropEarnings';
@@ -18,6 +20,10 @@ import { UNDERCUT_PCT } from '@/lib/dropHold';
  */
 
 const DAYS = 7;
+/** A drop listed under this many dollars a ticket counts as a cheap one. */
+const CHEAP = 150;
+/** Fewer orders than this behind a row: its rates are shown in grey, as rough figures. */
+const FEW = 10;
 // Price cut and undercut are both a lower price; they differ in what the price is lower than.
 const KINDS: Array<{ reason: string; key: ChangeKey; label: string; what: string }> = [
   { reason: 'new_seats', key: 'drop_new', label: 'New seats', what: 'Seats that were not on Ticketmaster before.' },
@@ -28,6 +34,7 @@ const KINDS: Array<{ reason: string; key: ChangeKey; label: string; what: string
 const num = (n: number) => n.toLocaleString('en-US');
 const money = (n: number) => `$${Math.round(n).toLocaleString('en-US')}`;
 const pct = (a: number, b: number) => (b ? `${Math.round((a / b) * 100)}%` : '—');
+const rough = (orders: number) => (orders < FEW ? 'text-slate-400' : 'text-slate-600');
 const TONE = { good: 'bg-emerald-500', warn: 'bg-amber-500', info: 'bg-sky-500' };
 const TYPE_TAG: Record<string, string> = { Standard: 'bg-blue-100 text-blue-800', 'Resale (fan)': 'bg-amber-100 text-amber-800', 'Resale (broker)': 'bg-red-100 text-red-700' };
 
@@ -35,32 +42,45 @@ export default async function JoinedDrops() {
   const from = Date.now() - DAYS * 86_400_000;
   await dbConnect();
   const tag = (re: RegExp) => ({ $regexMatch: { input: { $ifNull: ['$tags', ''] }, regex: re } });
-  const [held, orders, settings] = await Promise.all([
+  // A hold is still running while its seats may yet be listed: not counted as lost
+  const runningSince = new Date(Date.now() - ((await getHoldMinutes()) * 2 + 30) * 60_000);
+  const [held, orders, settings, liveListings] = await Promise.all([
+    // Counted by seat block (event, section, row, seats), not by hold: a block whose price moves is held again on
+    // every scrape, and counting each hold made a kind look bigger and its orders per 1,000 smaller than they are.
     DropJoin.aggregate([
       { $match: { heldAt: { $gte: new Date(from) } } },
       { $group: {
-        _id: { reason: '$reason', type: { $switch: { branches: [
+        _id: { reason: '$reason', m: '$mapping_id', s: '$section', r: '$row', t: '$seats', type: { $switch: { branches: [
           { case: tag(/broker/i), then: 'Resale (broker)' }, { case: tag(/resale|fan/i), then: 'Resale (fan)' }, { case: tag(/standard/i), then: 'Standard' },
         ], default: 'Not recorded' } } },
-        held: { $sum: 1 }, joined: { $sum: { $cond: [{ $ne: ['$joinedAt', null] }, 1, 0] } },
+        holds: { $sum: 1 }, joined: { $max: { $cond: [{ $ne: ['$joinedAt', null] }, 1, 0] } }, last: { $max: '$heldAt' },
+        price: { $max: { $ifNull: ['$joinedPrice', '$heldPrice'] } },
       } },
-    ]) as Promise<Array<{ _id: { reason: string; type: string }; held: number; joined: number }>>,
+      { $group: {
+        _id: { reason: '$_id.reason', type: '$_id.type' },
+        held: { $sum: 1 }, joined: { $sum: '$joined' },
+        running: { $sum: { $cond: [{ $and: [{ $eq: ['$joined', 0] }, { $gte: ['$last', runningSince] }] }, 1, 0] } },
+        repeats: { $sum: { $cond: [{ $gte: ['$holds', 3] }, 1, 0] } }, most: { $max: '$holds' },
+        cheap: { $sum: { $cond: [{ $and: [{ $eq: ['$joined', 1] }, { $lt: ['$price', CHEAP] }] }, 1, 0] } },
+      } },
+    ]).allowDiskUse(true) as Promise<Array<{ _id: { reason: string; type: string }; held: number; joined: number; running: number; repeats: number; most: number; cheap: number }>>,
     loadNlaOrders({ from, to: Infinity }),
     DropSettings.findOne({ key: 'singleton' }, { cutKeepPct: 1 }).lean() as unknown as Promise<{ cutKeepPct?: number } | null>,
+    ConsecutiveGroup.estimatedDocumentCount().catch(() => 0) as Promise<number>,
   ]);
   const since = await linkingSince();
-  const sum = (rows: typeof held, f: 'held' | 'joined') => rows.reduce((a, r) => a + r[f], 0);
+  const sum = (rows: typeof held, f: 'held' | 'joined' | 'running' | 'repeats' | 'cheap') => rows.reduce((a, r) => a + r[f], 0);
   const linked = orders.filter((o) => lastChange(o));
   const dropKeys = new Set<string>(KINDS.map((k) => k.key));
   const dropOrders = linked.filter((o) => dropKeys.has(lastChange(o)!));
   const groups = new Map(changeGroups(linked).map((g) => [g.key, g]));
   const kinds = KINDS.map((k) => {
     const mine = held.filter((h) => h._id.reason === k.reason), g = groups.get(k.key);
-    return { ...k, held: sum(mine, 'held'), joined: sum(mine, 'joined'), orders: g?.orders ?? 0, revenue: g?.revenue ?? 0, nla: g?.nla ?? 0, soldAfter: g?.soldAfter ?? null, cut: g?.cut ?? null };
+    return { ...k, held: sum(mine, 'held'), done: sum(mine, 'held') - sum(mine, 'running'), joined: sum(mine, 'joined'), orders: g?.orders ?? 0, revenue: g?.revenue ?? 0, nla: g?.nla ?? 0, soldAfter: g?.soldAfter ?? null, cut: g?.cut ?? null };
   }).filter((r) => r.held > 0 || r.orders > 0);
   const typeOrders = new Map(countBy(dropOrders, ticketType, TYPE_ORDER).map((g) => [g.key, g]));
   const types = [...new Set([...held.map((h) => h._id.type), ...typeOrders.keys()])]
-    .map((label) => { const mine = held.filter((h) => h._id.type === label), g = typeOrders.get(label); return { label, held: sum(mine, 'held'), joined: sum(mine, 'joined'), orders: g?.orders ?? 0, revenue: g?.revenue ?? 0, nla: g?.nla ?? 0 }; })
+    .map((label) => { const mine = held.filter((h) => h._id.type === label), g = typeOrders.get(label); return { label, held: sum(mine, 'held'), done: sum(mine, 'held') - sum(mine, 'running'), joined: sum(mine, 'joined'), orders: g?.orders ?? 0, revenue: g?.revenue ?? 0, nla: g?.nla ?? 0 }; })
     .sort((a, b) => b.orders - a.orders || b.joined - a.joined);
   const total = dropOrders.length, sales = dropOrders.reduce((a, o) => a + (Number(o.total) || 0), 0);
   const keep = settings?.cutKeepPct ?? 0;
@@ -68,9 +88,21 @@ export default async function JoinedDrops() {
   const cutOrders = dropOrders.filter((o) => (lastChange(o) === 'drop_cut' || lastChange(o) === 'drop_undercut') && o.status !== 'rejected' && cutDepth(o));
   const cutSales = cutOrders.reduce((a, o) => a + (Number(o.total) || 0), 0);
   const extra = cutOrders.reduce((a, o) => a + (Number(o.total) || 0) * (keepFactor(cutDepth(o), 25) - 1), 0);
-  const SHORT: Record<string, string> = { new_seats: 'New seats', price_cut: 'Price cut', undercut: 'Under-its-section', returned: 'Seats came back' };
-  const findings = dropFindings(kinds.map((k) => ({ ...k, label: SHORT[k.reason] })), types, { orders: cutOrders.length, sales: cutSales, extra, keepPct: keep });
   const events = countBy(dropOrders, (o) => (o as { event_name?: string }).event_name || null).slice(0, 5);
+  const SHORT: Record<string, string> = { new_seats: 'New seats', price_cut: 'Price cut', undercut: 'Under-its-section', returned: 'Seats came back' };
+  // Ordinary listings over the same days: the orders linked to a listing that was not a drop, per 1,000 listings live now
+  const plain = linked.length - dropOrders.length;
+  const baseline = liveListings > 0 ? perThousand(plain, liveListings) : null;
+  const timed = dropOrders.map((o) => soldAfter(o)).filter((m): m is number => m != null);
+  const priceOf = (o: (typeof dropOrders)[number]) => Number((o as { origin?: { price?: number } }).origin?.price) || 0;
+  const priced = dropOrders.filter((o) => priceOf(o) > 0);
+  const findings = dropFindings(kinds.map((k) => ({ ...k, held: k.done, label: SHORT[k.reason] })), types, { orders: cutOrders.length, sales: cutSales, extra, keepPct: keep }, {
+    baseline,
+    quick: { within: timed.filter((m) => m <= 360).length, of: timed.length },
+    cheap: { under: CHEAP, listed: sum(held, 'cheap'), listedAll: sum(held, 'joined'), orders: priced.filter((o) => priceOf(o) < CHEAP).length, ordersAll: priced.length },
+    repeats: { listings: sum(held, 'repeats'), most: Math.max(0, ...held.map((h) => h.most)) },
+    topEvent: events[0] ? { name: events[0].label, orders: events[0].orders } : undefined,
+  });
 
   const th = 'px-3 py-2 text-right font-medium';
   const td = 'px-3 py-2.5 text-right tabular-nums';
@@ -105,10 +137,10 @@ export default async function JoinedDrops() {
                 <thead className="bg-slate-50 text-left text-xs text-slate-500">
                   <tr>
                     <th scope="col" className="px-5 py-2 font-medium">Kind of drop</th>
-                    <th scope="col" className={th}>Held</th>
-                    <th scope="col" className={th} title="Still on Ticketmaster when the hold ended, so it joined the CSV">Went on sale</th>
+                    <th scope="col" className={th} title="Seat blocks held: one section, row and set of seats. A block held more than once in the week counts once.">Held</th>
+                    <th scope="col" className={th} title="Still on Ticketmaster when the hold ended, so it joined the CSV. The share is of the holds that have ended.">Went on sale</th>
                     <th scope="col" className={th}>Orders</th>
-                    <th scope="col" className={th} title="Orders for every 1,000 listings that went on sale">Per 1,000</th>
+                    <th scope="col" className={th} title="Orders for every 1,000 seat blocks that went on sale: how likely one is to sell">Orders per 1,000</th>
                     <th scope="col" className={th}>Sales</th>
                     <th scope="col" className={th} title="Middle value on the orders. For a price cut: how far below the seats' own earlier price. For priced under its section: how far below the section's cheapest other listing.">Typical cut</th>
                     <th scope="col" className={th} title="Middle value, counted from the moment the drop joined the CSV">Order came after</th>
@@ -120,15 +152,28 @@ export default async function JoinedDrops() {
                     <tr key={r.reason}>
                       <th scope="row" className="px-5 py-2.5 text-left font-medium text-slate-800">{r.label}<span className="block max-w-[26rem] text-xs font-normal text-slate-500">{r.what}</span></th>
                       <td className={`${td} text-slate-600`}>{num(r.held)}</td>
-                      <td className={`${td} text-slate-600`}>{num(r.joined)} <span className="text-xs text-slate-400">{pct(r.joined, r.held)}</span></td>
+                      <td className={`${td} text-slate-600`}>{num(r.joined)} <span className="text-xs text-slate-400">{pct(r.joined, r.done)}</span></td>
                       <td className={`${td} font-semibold text-slate-900`}>{num(r.orders)}</td>
-                      <td className={`${td} text-slate-600`}>{r.joined ? perThousand(r.orders, r.joined).toFixed(1) : '—'}</td>
+                      <td className={`${td} ${rough(r.orders)}`} title={r.orders < FEW ? `Only ${r.orders} orders: a rough figure` : undefined}>{r.joined ? perThousand(r.orders, r.joined).toFixed(1) : '—'}</td>
                       <td className={`${td} text-slate-700`}>{money(r.revenue)}</td>
-                      <td className={`${td} text-slate-600`}>{r.cut != null ? `${r.cut}%` : '—'}</td>
-                      <td className={`${td} text-slate-600 whitespace-nowrap`}>{r.soldAfter != null ? minutesText(r.soldAfter) : '—'}</td>
+                      <td className={`${td} ${rough(r.orders)}`}>{r.cut != null ? `${r.cut}%` : '—'}</td>
+                      <td className={`${td} ${rough(r.orders)} whitespace-nowrap`}>{r.soldAfter != null ? minutesText(r.soldAfter) : '—'}</td>
                       <td className={`px-5 py-2.5 text-right tabular-nums ${r.nla ? 'font-semibold text-rose-600' : 'text-slate-300'}`}>{num(r.nla)}</td>
                     </tr>
                   ))}
+                  {baseline != null && (
+                    <tr className="bg-slate-50/60">
+                      <th scope="row" className="px-5 py-2.5 text-left font-medium text-slate-600">For comparison: listings that were not a drop<span className="block max-w-[26rem] text-xs font-normal text-slate-500">Everything else on sale: {num(liveListings)} listings live now.</span></th>
+                      <td className={`${td} text-slate-300`}>—</td>
+                      <td className={`${td} text-slate-300`}>—</td>
+                      <td className={`${td} font-semibold text-slate-700`}>{num(plain)}</td>
+                      <td className={`${td} text-slate-600`}>{baseline.toFixed(1)}</td>
+                      <td className={`${td} text-slate-300`}>—</td>
+                      <td className={`${td} text-slate-300`}>—</td>
+                      <td className={`${td} text-slate-300`}>—</td>
+                      <td className="px-5 py-2.5 text-right text-slate-300">—</td>
+                    </tr>
+                  )}
                 </tbody>
               </table>
             </div>
@@ -150,9 +195,9 @@ export default async function JoinedDrops() {
                     <tr key={r.label}>
                       <th scope="row" className="px-5 py-2.5 text-left font-normal"><span className={`rounded-md px-2 py-0.5 text-xs font-semibold ${TYPE_TAG[r.label] ?? 'bg-slate-100 text-slate-600'}`}>{r.label}</span></th>
                       <td className={`${td} text-slate-600`}>{num(r.held)}</td>
-                      <td className={`${td} text-slate-600`}>{num(r.joined)} <span className="text-xs text-slate-400">{pct(r.joined, r.held)}</span></td>
+                      <td className={`${td} text-slate-600`}>{num(r.joined)} <span className="text-xs text-slate-400">{pct(r.joined, r.done)}</span></td>
                       <td className={`${td} font-semibold text-slate-900`}>{num(r.orders)}</td>
-                      <td className={`${td} text-slate-600`}>{r.joined ? perThousand(r.orders, r.joined).toFixed(1) : '—'}</td>
+                      <td className={`${td} ${rough(r.orders)}`} title={r.orders < FEW ? `Only ${r.orders} orders: a rough figure` : undefined}>{r.joined ? perThousand(r.orders, r.joined).toFixed(1) : '—'}</td>
                       <td className={`${td} text-slate-700`}>{money(r.revenue)}</td>
                       <td className={`px-5 py-2.5 text-right tabular-nums ${r.nla ? 'font-semibold text-rose-600' : 'text-slate-300'}`}>{num(r.nla)}</td>
                     </tr>
@@ -196,7 +241,7 @@ export default async function JoinedDrops() {
       )}
 
       <p className="border-t border-slate-100 px-5 py-2.5 text-xs text-slate-500">
-        Every order and the listing it sold from is in the <Link href="/dashboard/scorecard/orders?change=drops" className="font-medium text-purple-700 hover:underline">Scorecard</Link>.
+        Counted by seat block, so seats held more than once count once. Figures in grey rest on fewer than {FEW} orders. Every order and the listing it sold from is in the <Link href="/dashboard/scorecard/orders?change=drops" className="font-medium text-purple-700 hover:underline">Scorecard</Link>.
       </p>
     </section>
   );

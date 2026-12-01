@@ -50,7 +50,7 @@ export default async function WatchAreas() {
       <div className="grid gap-px bg-slate-100 border-y border-slate-100 sm:grid-cols-2 lg:grid-cols-4">
         <Channel name="In the portal" on note="A pop-up on every page. Always on." />
         <Channel name="Desktop" on={null} note="Shows while the portal tab is in the background."><DesktopAlerts /></Channel>
-        <Channel name="Discord" on={!!settings?.discordWebhookUrl} note={settings?.discordWebhookUrl ? 'Posted to the webhook saved under Price cuts.' : 'Save a webhook under Price cuts above to turn it on.'} />
+        <Channel name="Discord" on={!!settings?.discordWebhookUrl} note={settings?.discordWebhookUrl ? 'Posted to the webhook saved in Hold and price-cut settings.' : 'Save a webhook in Hold and price-cut settings, below, to turn it on.'} />
         <Channel name="WhatsApp" on={waOn && numbers > 0 && linked}
           note={numbers === 0 ? 'No number is set up yet.' : !linked ? 'WhatsApp is not connected.' : `To ${status.configuredTo ?? `${numbers} number${numbers === 1 ? '' : 's'}`}. One message at most every ${WA_GAP_MIN} minutes, ${WA_MAX_DAY} a day.`}>
           {numbers === 0 || !linked ? (
