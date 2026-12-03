@@ -3,6 +3,7 @@ import { notFound } from 'next/navigation';
 import dbConnect from '@/lib/dbConnect';
 import { Order } from '@/models/orderModel';
 import { loadListingRecord } from '@/lib/listingRecord';
+import { risksFor } from '@/lib/nlaRisk';
 import { inventoryType, minutesText, type OrderOrigin } from '@/lib/orderOriginRules';
 import ListingRecordView from '@/components/ListingRecordView';
 import OrderTimeline from '../OrderTimeline';
@@ -32,6 +33,7 @@ export default async function OrderPage({ params }: { params: Promise<{ orderId:
   if (!order) notFound();
   const o: O = JSON.parse(JSON.stringify(order));
   const og = o.origin ?? null;
+  const risk = (await risksFor([o.order_id]))[o.order_id];
   const soldOn = og?.inventoryId ?? (Number(o.custom_inventory_id) || null);
   const record = await loadListingRecord({ inventoryId: soldOn, blockKey: og?.blockKey, trail: og?.trail });
   const hoursOut = o.occurs_at && o.order_date ? (new Date(o.occurs_at).getTime() - new Date(o.order_date).getTime()) / 3_600_000 : null;
@@ -44,7 +46,7 @@ export default async function OrderPage({ params }: { params: Promise<{ orderId:
         <div className="mt-1 flex flex-wrap items-center gap-2">
           <h1 className="text-xl font-semibold text-slate-900">{o.event_name || 'Order'}</h1>
           <span className={`text-xs font-semibold px-2 py-0.5 rounded ${o.status === 'rejected' ? 'bg-rose-100 text-rose-800' : o.status === 'delivered' ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-100 text-slate-700'}`}>{o.status === 'rejected' ? 'NLA (rejected)' : o.status}</span>
-          <RiskBadge order={o} />
+          <RiskBadge risk={risk} />
         </div>
         <p className="text-sm text-slate-500">
           {o.venue}{o.city ? `, ${o.city}` : ''}{o.state ? `, ${o.state}` : ''} · event {when(o.occurs_at)} · order <span className="font-mono">{o.order_id}</span>

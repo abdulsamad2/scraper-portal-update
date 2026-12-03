@@ -1,5 +1,8 @@
 import Link from 'next/link';
 import { Suspense } from 'react';
+import AiOutlook from '@/components/AiOutlook';
+import { sellingOutlook } from '@/lib/sellForecast';
+import { userFromCookies } from '@/lib/users';
 import ScorecardSkeleton from './ScorecardSkeleton';
 import {
   Trophy, Search, ChevronLeft, ChevronRight, ChevronDown, Download, ArrowRight, ArrowUpRight, ArrowDownRight,
@@ -116,7 +119,12 @@ export default async function ScorecardPage({ searchParams }: { searchParams: Pr
 }
 
 async function Scorecard({ params }: { params: Params }) {
-  const data = await loadScorecardData();
+  // The learned forecast is kept warm by the learning record job, so this does not slow the page
+  // and if it is not ready within a fifth of a second the page goes ahead without it
+  const [data, outlook] = await Promise.all([loadScorecardData(), Promise.race([sellingOutlook(), new Promise<null>((r) => setTimeout(() => r(null), 200))])]);
+  const viewer = await userFromCookies();
+  const seesOrders = viewer?.role === 'admin' || !!viewer?.access.includes('orders');
+  const chanceById = new Map((outlook?.events ?? []).map((e) => [e.id, e.chance]));
   const now = Date.now();
   const period = periodOf(params.period);
   const market = (params.market ?? '').trim();
@@ -458,6 +466,8 @@ async function Scorecard({ params }: { params: Params }) {
           )}
         </Card>
         </div>
+
+        <Suspense fallback={null}><AiOutlook orders={seesOrders} /></Suspense>
 
         {/* Where more could be earned: each card is one thing to act on, and opens its list */}
         <GroupTitle id="earn" title="What should we act on?" hint="Where there is more to earn. Each card opens its list." />
@@ -1059,6 +1069,15 @@ async function Scorecard({ params }: { params: Params }) {
                         <span className={`shrink-0 inline-flex items-center gap-1 text-[11px] font-medium px-1.5 py-0.5 rounded-md ring-1 ring-inset ${STATUS[r.status].badge}`}>
                           <span className={`w-1.5 h-1.5 rounded-full ${STATUS[r.status].dot}`} aria-hidden />{STATUS[r.status].label}
                         </span>
+                        {r.status !== 'selling' && r.status !== 'new' && chanceById.has(r.id) && (() => {
+                          const c = chanceById.get(r.id)!;
+                          return (
+                            <span title="The learned forecast: the chance this event takes at least one order in the next 7 days, from how events like it (same kind, days to go, price and size) have been selling and from its own record."
+                              className={`shrink-0 text-[11px] font-medium px-1.5 py-0.5 rounded-md ${c >= 0.35 ? 'bg-emerald-50 text-emerald-700' : c < 0.05 ? 'bg-rose-50 text-rose-700' : 'bg-slate-100 text-slate-600'}`}>
+                              {c > 0.85 ? '85%+' : c < 0.01 ? 'under 1%' : `${Math.round(c * 100)}%`} to sell in 7 days
+                            </span>
+                          );
+                        })()}
                         <span className="shrink-0 text-[11px] font-medium px-1.5 py-0.5 rounded-md bg-violet-50 text-violet-700">{r.type}</span>
                         <span className="text-xs text-slate-500 truncate">{[r.venue, eventWhen(r)].filter(Boolean).join(' · ')}</span>
                       </div>

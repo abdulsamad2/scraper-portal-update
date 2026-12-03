@@ -25,5 +25,9 @@ export async function register() {
     startCategoryFill();
     const { startAnalysisWarmup } = await import('./lib/analysisWarmup');
     startAnalysisWarmup();
+    const { startLoopWatch } = await import('./lib/loopWatch');
+    startLoopWatch();
+    const { startLearningRecord } = await import('./lib/learningRecord');
+    startLearningRecord();
   }
 }

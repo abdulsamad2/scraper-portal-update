@@ -247,35 +247,6 @@ export function nlaBreakdown(orders: Array<{ status?: string | null; total?: num
 /** Statuses still waiting on us: the ones worth an NLA-risk flag. */
 export const OPEN_STATUSES = new Set(['invoiced', 'pending', 'problem']);
 
-/** Marketplaces that ran about twice Viagogo's NLA rate in every time band (90 days to Nov 2026). */
-const RISKY_MARKETS = new Set(['seatgeek', 'gametime', 'vividseats']);
-
-/**
- * Why an open order is more likely than most to end as an NLA, from what the order and its listing
- * history show. shortcut: fixed thresholds read off 90 days of orders (under 24 h 2.2% vs 0.6% at 30+ days,
- * 5+ tickets under 24 h 7.6%, 3–4 tickets 2.2% vs 0.5% for one); refit them from the NLA page as data grows.
- */
-export function orderRisk(o: { status?: string | null; order_date?: unknown; occurs_at?: unknown; quantity?: number | null; marketplace?: string | null; origin?: OrderOrigin | null }): { level: 'high' | 'medium' | null; reasons: string[] } {
-  if (!OPEN_STATUSES.has(String(o.status))) return { level: null, reasons: [] };
-  const reasons: string[] = [];
-  let strong = false;
-  const hours = (new Date(o.occurs_at as string).getTime() - new Date(o.order_date as string).getTime()) / 3_600_000;
-  const qty = Number(o.quantity) || 0;
-  if (Number.isFinite(hours) && hours < 24) {
-    reasons.push('under 24 h to the event');
-    if (qty >= 5) { reasons.push(`${qty} tickets this close`); strong = true; }
-  }
-  if (qty >= 3 && qty <= 4) reasons.push(`${qty} tickets together`);
-  if (RISKY_MARKETS.has(String(o.marketplace))) reasons.push('marketplace with a high NLA rate');
-  const og = o.origin;
-  if (og?.source.startsWith('drop_')) reasons.push('came in through the drop hold');
-  if (og && (og.source === 'price_cut' || og.source.startsWith('drop_')) && og.minutesListed != null && og.minutesListed < 60) { reasons.push(`listed ${minutesText(og.minutesListed)} before the sale`); strong = true; }
-  if ((og?.versions24h ?? 0) > 3) reasons.push(`${og!.versions24h} listing changes in 24 h`);
-  if (og?.depth === 0) { reasons.push('no other seats in the section'); strong = true; }
-  const level = strong || reasons.length >= 3 ? 'high' : reasons.length >= 2 ? 'medium' : null;
-  return { level, reasons };
-}
-
 /** Orders, NLAs and money lost per week (weeks start Monday, UTC), oldest first. */
 export function weeklyNla(orders: Array<{ status?: string | null; total?: number | null; order_date?: unknown }>) {
   const weeks = new Map<string, { week: string; orders: number; nla: number; nlaRevenue: number }>();

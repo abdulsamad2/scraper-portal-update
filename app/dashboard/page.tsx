@@ -12,6 +12,7 @@ import {
   Calendar, Package, Activity, ArrowUpRight, TrendingUp, Clock, AlertTriangle, MapPin, Shield, CheckCircle2, Timer, ShoppingCart, XCircle,
 } from 'lucide-react';
 import ScorecardGlimpse from './ScorecardGlimpse';
+import AiOutlook from '@/components/AiOutlook';
 import { userFromCookies } from '@/lib/users';
 import { LocalTime, ExpandableList, SchedulerPing } from './DashboardBits';
 
@@ -127,6 +128,7 @@ export default async function DashboardPage() {
       {may('events') && <Suspense fallback={<SkeletonCards n={4} />}><StatCards /></Suspense>}
       {may('orders') && <Suspense fallback={<SkeletonCards n={5} title />}><MonthlyOrders /></Suspense>}
       {may('scorecard') && <Suspense fallback={<SkeletonPanel lines={3} />}><ScorecardGlimpse /></Suspense>}
+      {(may('scorecard') || may('orders')) && <Suspense fallback={<SkeletonPanel lines={3} />}><AiOutlook orders={may('orders')} events={may('scorecard')} /></Suspense>}
       {may('export') && <Suspense fallback={<SkeletonPanel lines={3} />}><AutoStop /></Suspense>}
       {may('export') && <Suspense fallback={null}><RecentlyStopped /></Suspense>}
       {may('events') && <Suspense fallback={<SkeletonPanel lines={3} />}><RecentEvents /></Suspense>}

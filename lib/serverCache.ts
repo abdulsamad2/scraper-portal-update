@@ -20,5 +20,8 @@ export function cached<T>(key: string, ttlMs: number, compute: () => Promise<T>,
   return value;
 }
 
+/** Forget one result, so the next call computes it again. A background job uses this to refresh ahead of the pages. */
+export function forget(key: string) { store.delete(key); }
+
 /** For tests. */
 export function clearCache() { store.clear(); }

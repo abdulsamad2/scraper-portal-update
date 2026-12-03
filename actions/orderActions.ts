@@ -5,7 +5,8 @@ import { unstable_noStore as noStore } from 'next/cache';
 import dbConnect from '@/lib/dbConnect';
 import { Order } from '@/models/orderModel';
 import { Event } from '@/models/eventModel';
-import { ORIGIN_FILTERS } from '@/lib/orderOriginRules';
+import { ORIGIN_FILTERS, OPEN_STATUSES } from '@/lib/orderOriginRules';
+import { risksFor } from '@/lib/nlaRisk';
 import { revalidatePath } from 'next/cache';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -91,17 +92,20 @@ export async function getPaginatedOrders(
 
   // Enrich orders with correct Event_DateTime from linked portal events
   const portalIds = orders.map((o: any) => o.portalEventId).filter(Boolean);
-  let eventDateMap: Record<string, string> = {};
+  const eventDateMap: Record<string, string> = {};
   if (portalIds.length > 0) {
     const events = await Event.find({ _id: { $in: portalIds } }, { Event_DateTime: 1 }).lean();
     for (const ev of events) {
       eventDateMap[String(ev._id)] = (ev as any).Event_DateTime;
     }
   }
+  // The learned chance each open order ends as an NLA
+  const risks = await risksFor(orders.filter((o: any) => OPEN_STATUSES.has(String(o.status))).map((o: any) => String(o.order_id)));
   const enriched = orders.map((o: any) => {
     if (o.portalEventId && eventDateMap[String(o.portalEventId)]) {
       o.occurs_at = eventDateMap[String(o.portalEventId)];
     }
+    if (risks[o.order_id]) o.risk = risks[o.order_id];
     return o;
   });
 

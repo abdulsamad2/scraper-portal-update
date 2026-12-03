@@ -37,6 +37,8 @@ interface OrderData {
   in_hand_date?: string | null; inventory_tags?: string;
   last_seen_internal_notes?: string;
   origin?: OrderOrigin | null;
+  /** The learned chance this open order ends as an NLA (lib/nlaRisk); absent when it is not flagged */
+  risk?: import('@/lib/nlaRisk').OrderRisk | null;
 }
 
 interface OrderDetail {
@@ -1188,7 +1190,7 @@ export default function OrdersClient({
                                   <sc.icon className="w-3 h-3" />
                                   {sc.label}
                                 </span>
-                                <RiskBadge order={o} />
+                                <RiskBadge risk={o.risk} />
                                 {isHi && (
                                   <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-red-500 text-white text-[9px] font-bold uppercase"
                                     style={{ animation: 'new-dot 2.5s ease-in-out infinite' }}>

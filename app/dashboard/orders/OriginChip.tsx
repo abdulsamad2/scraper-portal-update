@@ -1,15 +1,15 @@
-import { orderRisk } from '@/lib/orderOriginRules';
+import type { OrderRisk } from '@/lib/nlaRisk';
 
-/** A flag on open orders more likely than most to end as an NLA, with why on hover. Buy these first. */
-export function RiskBadge({ order }: { order: Parameters<typeof orderRisk>[0] }) {
-  const { level, reasons } = orderRisk(order);
-  if (!level) return null;
+/** A flag on open orders likely to end as an NLA, with the learned chance and why on hover (lib/nlaModel). Buy these first. */
+export function RiskBadge({ risk }: { risk?: OrderRisk | null }) {
+  if (!risk?.level) return null;
+  const chance = `${Math.round(risk.chance * 100)}%`;
   return (
     <span
-      className={`inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-semibold ${level === 'high' ? 'bg-rose-600 text-white' : 'bg-amber-100 text-amber-800'}`}
-      title={`Higher NLA risk: ${reasons.join(', ')}`}
+      className={`inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-semibold ${risk.level === 'high' ? 'bg-rose-600 text-white' : 'bg-amber-100 text-amber-800'}`}
+      title={`About a ${chance} chance this order ends as an NLA.\n${risk.reasons.length ? `Why: ${risk.reasons.join('; ')}.` : 'Several small signs together.'}\n${risk.basis}`}
     >
-      {level === 'high' ? 'NLA risk: high' : 'NLA risk'}
+      NLA risk {chance}
     </span>
   );
 }

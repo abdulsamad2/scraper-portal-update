@@ -953,7 +953,13 @@ export async function generateInventoryCsv(eventUpdateFilterMinutes: number = 0)
           enrichedDocs.push(doc);
         }
         if (enrichedDocs.length > 0) {
-          const processedBatch = await processBatch(enrichedDocs, noteRules);
+          // In slices, stepping aside after each: the portal is one thread, and a page someone clicked waits for
+          // as long as a slice takes. Each row is mapped on its own, so slicing changes nothing in the output.
+          const processedBatch: CsvRow[] = [];
+          for (let i = 0; i < enrichedDocs.length; i += CSV_SLICE) {
+            for (const r of await processBatch(enrichedDocs.slice(i, i + CSV_SLICE), noteRules)) processedBatch.push(r);
+            await new Promise((resolve) => setImmediate(resolve));
+          }
           applyCutKeep(processedBatch, cutKeep);
           producedCount += processedBatch.length;
           for (const r of processedBatch) {
@@ -1187,6 +1193,9 @@ async function withEventNotes(rules: CsvNoteRules, settings: { goQuietNote?: boo
   }
   return out;
 }
+
+/** Rows mapped between two pauses of the scheduled build: about 10–20 ms of work */
+const CSV_SLICE = 1000;
 
 async function processBatch(batch: ConsecutiveGroupDocument[], noteRules: CsvNoteRules): Promise<CsvRow[]> {
   // Resolve timezones for all unique venues in this batch (bulk, with DB cache + geocoding fallback)

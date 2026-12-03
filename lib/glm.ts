@@ -103,8 +103,19 @@ export function fitGlm({ family, x, y, exposure, reference = {}, minCount = 20, 
     ? Math.log(Math.max(total, 0.5) / Math.max(n - total, 0.5))
     : Math.log(Math.max(total, 0.5) / Math.max((exposure ?? []).reduce((a, b) => a + b, 0) || n, 1e-9));
 
+  // The penalised log-likelihood being climbed
+  const fitOf = (b: number[]) => {
+    let ll = 0;
+    for (let i = 0; i < n; i++) {
+      const eta = offset[i] + X[i].reduce((a, v, j) => a + v * b[j], 0);
+      ll += family === 'logistic' ? y[i] * eta - (eta > 30 ? eta : Math.log1p(Math.exp(eta))) : y[i] * eta - Math.exp(Math.min(eta, 30));
+    }
+    for (let a = 1; a < p; a++) ll -= (ridge / 2) * b[a] * b[a];
+    return ll;
+  };
   let H: number[][] = [];
   let converged = false, it = 0;
+  let fitNow: number | null = null;
   for (it = 1; it <= 50; it++) {
     const g = new Array(p).fill(0);
     H = Array.from({ length: p }, () => new Array(p).fill(0));
@@ -124,8 +135,14 @@ export function fitGlm({ family, x, y, exposure, reference = {}, minCount = 20, 
     for (let a = 1; a < p; a++) { g[a] -= ridge * beta[a]; H[a][a] += ridge; }
     const step = solve(H, g);
     if (!step) break;
+    // A full Newton step can overshoot when a level is nearly all one outcome, and then never come back:
+    // halve it until the fit is no worse than before.
+    const before: number = fitNow ?? fitOf(beta);
+    let t = 1, after: number = fitOf(beta.map((b, a) => b + step[a]));
+    while (t > 1e-4 && !(after >= before)) { t /= 2; after = fitOf(beta.map((b, a) => b + t * step[a])); }
+    fitNow = after >= before ? after : null; // the accepted step's fit is the next round's starting point
     let move = 0;
-    for (let a = 0; a < p; a++) { beta[a] += step[a]; move = Math.max(move, Math.abs(step[a])); }
+    for (let a = 0; a < p; a++) { beta[a] += t * step[a]; move = Math.max(move, Math.abs(t * step[a])); }
     if (move < 1e-7) { converged = true; break; }
   }
   const cov = invert(H);

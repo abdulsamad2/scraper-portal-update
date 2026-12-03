@@ -14,7 +14,7 @@ function sample<T>(items: T[], n: number): T[] {
 }
 
 // The three inventory collections a listing can live in (as in actions/csvActions.tsx)
-const INVENTORY_COLLECTIONS = ['consecutivegroups', EVENUE_GROUPS_COLLECTION, 'tc_consecutivegroups'];
+export const INVENTORY_COLLECTIONS = ['consecutivegroups', EVENUE_GROUPS_COLLECTION, 'tc_consecutivegroups'];
 
 /**
  * The shipped-listing log and the order origins read from it.

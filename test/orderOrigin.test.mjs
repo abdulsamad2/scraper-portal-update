@@ -53,15 +53,8 @@ test('NLA facts use settled orders only and bucket by time before event, quantit
   assert.deepEqual(f.byVenue.map((g) => [g.key, g.nla]), [['A', 1]]);
 });
 
-test('NLA risk flags open orders only, and the strong signals make it high', async () => {
-  const { orderRisk, weeklyNla } = await import('../lib/orderOriginRules.ts');
-  const base = { status: 'invoiced', order_date: '2026-01-01T00:00:00Z', occurs_at: '2026-01-20T00:00:00Z', quantity: 2, marketplace: 'viagogo' };
-  assert.equal(orderRisk(base).level, null, 'an ordinary pair two weeks out');
-  assert.equal(orderRisk({ ...base, status: 'delivered', occurs_at: '2026-01-01T05:00:00Z', quantity: 8 }).level, null, 'settled orders are not flagged');
-  assert.equal(orderRisk({ ...base, occurs_at: '2026-01-01T05:00:00Z', quantity: 6 }).level, 'high', '6 tickets under 24 h');
-  assert.equal(orderRisk({ ...base, quantity: 4, marketplace: 'gametime' }).level, 'medium');
-  assert.equal(orderRisk({ ...base, origin: { source: 'unchanged', found: true, depth: 0, computedAt: '' } }).level, 'high', 'nothing to swap in');
-  assert.equal(orderRisk({ ...base, origin: { source: 'price_cut', found: true, minutesListed: 20, computedAt: '' } }).level, 'high');
+test('NLAs are counted by week, open orders left out', async () => {
+  const { weeklyNla } = await import('../lib/orderOriginRules.ts');
   const w = weeklyNla([{ status: 'rejected', total: 50, order_date: '2026-01-07T10:00:00Z' }, { status: 'delivered', total: 10, order_date: '2026-01-05T00:00:00Z' }, { status: 'invoiced', order_date: '2026-01-06T00:00:00Z' }]);
   assert.deepEqual(w, [{ week: '2026-01-05', orders: 2, nla: 1, nlaRevenue: 50 }], 'Mon 5 Jan week; the open order is left out');
 });
