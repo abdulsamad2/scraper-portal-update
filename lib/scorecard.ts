@@ -344,6 +344,28 @@ export function periodOf(key: string | null | undefined, now: number = Date.now(
   return { key: 'all', label: 'Since each event was listed', ...ALL_TIME };
 }
 
+const shortDay = (t: number) => new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', timeZone: BUSINESS_ZONE }).format(new Date(t));
+
+/**
+ * What a period is compared with, and the words for it. A calendar period still in progress meets the same days
+ * of the month (or months) before: December 1-4 against November 1-4, never a whole November or its last four days.
+ * A finished month meets the whole month before it; the last 30 days meet the 30 days before them.
+ */
+export function compareWith(period: Period, now: number = Date.now()): { from: number; to: number; label: string } | null {
+  const span = Math.min(period.to, now) - period.from;
+  if (!Number.isFinite(span) || span <= 0) return null;
+  const months = period.key === '3m' ? 3 : period.key === '6m' ? 6 : /^\d{4}-\d{2}$/.test(period.key) ? 1 : 0;
+  if (!months) return { from: period.from - span, to: period.from, label: 'vs the 30 days before' };
+  const e = eastern(period.from);
+  const from = monthStart(e.y, e.m - months);
+  if (period.to <= now) return { from, to: period.from, label: `vs ${monthName(from, false)}` };
+  // The same day and hour, that many months back. A day the earlier month does not have (the 31st) stops at its end.
+  const n = eastern(now);
+  const to = Math.min(easternMidnight(n.y, n.m - months, n.d) + (now - easternMidnight(n.y, n.m, n.d)), period.from);
+  const a = shortDay(from), b = shortDay(to - 1);
+  return { from, to, label: `vs ${a === b ? a : months === 1 ? `${a}–${b.split(' ')[1]}` : `${a} – ${b}`}` };
+}
+
 /** "2026-11" for the month a moment falls in, in US Eastern time. */
 export const monthKey = (t: number) => { const e = eastern(t); return `${e.y}-${String(e.m + 1).padStart(2, '0')}`; };
 

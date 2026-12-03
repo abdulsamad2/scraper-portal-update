@@ -4,7 +4,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { isFailed, scoreEvents, summarize, sortRows, filterRows, levelOf, byMarketplace, toCsv, saleSizes, periodOf, totalsIn, monthly, forMarket, byCategory, ticketTypeOf, byTicketType, byQuantity, compareMarkets, stockChange, monthKey } from '../lib/scorecard.ts';
+import { isFailed, scoreEvents, summarize, sortRows, filterRows, levelOf, byMarketplace, toCsv, saleSizes, periodOf, compareWith, totalsIn, monthly, forMarket, byCategory, ticketTypeOf, byTicketType, byQuantity, compareMarkets, stockChange, monthKey } from '../lib/scorecard.ts';
 
 const NOW = Date.parse('2026-11-18T12:00:00Z');
 const daysAgo = (n) => new Date(NOW - n * 86_400_000).toISOString();
@@ -344,4 +344,26 @@ test('when buyers buy: weekday and hour in US Eastern time', () => {
   const hours = Array(24).fill(0); hours[23] = 5; hours[0] = 5; hours[12] = 2;
   assert.deepEqual(busiestHours(hours, 2), { from: 23, share: (10 / 12) * 100 });
   assert.equal(busiestHours(Array(24).fill(0)), null);
+});
+
+test('a period is compared with the same days before it, not a whole month', () => {
+  const at = (iso) => new Date(iso).getTime(), day = (t) => new Date(t).toISOString();
+  // December 4, 10:00 Eastern: December 1-4 so far meets November 1-4, to the same hour
+  const now = at('2026-12-04T15:00:00Z');
+  const dec = compareWith(periodOf(undefined, now), now);
+  assert.equal(day(dec.from), '2026-11-01T04:00:00.000Z');
+  assert.equal(day(dec.to), '2026-11-04T15:00:00.000Z'); // the same clock time, across the hour the clocks went back
+  assert.equal(dec.label, 'vs Nov 1–4');
+  // A finished month meets the whole month before it
+  const nov = compareWith(periodOf('2026-11', now), now);
+  assert.deepEqual([day(nov.from), day(nov.to), nov.label], ['2026-10-01T04:00:00.000Z', '2026-11-01T04:00:00.000Z', 'vs October']);
+  // The last day of a 31-day month never reaches past the end of the 30-day month before
+  const end = at('2026-12-31T23:00:00Z');
+  const full = compareWith(periodOf(undefined, end), end);
+  assert.deepEqual([day(full.to), full.label], ['2026-12-01T05:00:00.000Z', 'vs Nov 1–30']);
+  // Three months so far meet the three before, through the same day
+  const three = compareWith(periodOf('3m', now), now);
+  assert.deepEqual([day(three.from), three.label], ['2026-07-01T04:00:00.000Z', 'vs Jul 1 – Sep 4']);
+  assert.equal(compareWith(periodOf('30d', now), now).label, 'vs the 30 days before');
+  assert.equal(compareWith(periodOf('all', now), now), null);
 });

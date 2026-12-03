@@ -3,7 +3,7 @@ import { guardAction } from '@/lib/actionGuard';
 
 import { loadScorecardData } from '@/lib/scorecardData';
 import {
-  scoreEvents, summarize, sortRows, periodOf, totalsIn, compareMarkets, stockChange, EXCLUDE_DAYS, NEW_EVENT_DAYS,
+  scoreEvents, summarize, sortRows, periodOf, compareWith, totalsIn, compareMarkets, stockChange, EXCLUDE_DAYS, NEW_EVENT_DAYS,
   type ScoreStatus,
 } from '@/lib/scorecard';
 
@@ -22,9 +22,9 @@ export async function getScorecardGlimpse() {
   // Every order, as on the scorecard: counting only events still active drops each event's sales once it has played
   const active = data.orders;
   const total = totalsIn(active, period.from, period.to);
-  // Same days of last month, so the comparison is fair mid-month
-  const span = now - period.from;
-  const prev = totalsIn(active, period.from - span, period.from);
+  // The same days of last month, so the comparison is fair mid-month
+  const cmp = compareWith(period, now)!;
+  const prev = totalsIn(active, cmp.from, cmp.to);
   const good = total.orders - total.failed, prevGood = prev.orders - prev.failed;
 
   const inPeriod = active.filter((o) => { const t = o.order_date ? new Date(o.order_date).getTime() : NaN; return t >= period.from && t < period.to; });
@@ -41,6 +41,7 @@ export async function getScorecardGlimpse() {
     events: s.events,
     sales: good,
     salesChange: prevGood ? ((good - prevGood) / prevGood) * 100 : null,
+    compare: cmp.label,
     avgSale: total.avgSale,
     seatsPerSale: total.seatsPerSale,
     failRate: total.failRate,

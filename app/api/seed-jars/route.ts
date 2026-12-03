@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from 'next/server';
 import mongoose from 'mongoose';
 import dbConnect from '@/lib/dbConnect';
 import { requireApiKey } from '@/lib/apiKey';
+import { clientIp } from '@/lib/rateLimit';
+import { isPublicIp } from '@/lib/ipPlace';
 
 /**
  * POST /api/seed-jars
@@ -146,6 +148,9 @@ export async function POST(req: NextRequest) {
     if (derivedMachineId !== undefined) set.machineId = derivedMachineId;
     if (derivedSlot !== undefined) set.slot = derivedSlot;
     if (body.seedEvent !== undefined) set.seedEvent = body.seedEvent;
+    // The address this machine connected from, so the coverage page can say which country it is working in
+    const ip = clientIp(req);
+    if (isPublicIp(ip)) set.mintIp = ip;
 
     // A slot re-mints into the SAME _id, so a $set alone leaves the previous jar's lease
     // fields in place and the replacement is born already leased to a page that died

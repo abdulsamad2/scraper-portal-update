@@ -1,6 +1,7 @@
 import { CheckCircle2, AlertTriangle, XCircle, AlertCircle, ChevronDown } from 'lucide-react';
 
 import { currentHealth, staleHistory } from '@/lib/farmHealth.js';
+import { placeOf, type Place } from '@/lib/ipPlace';
 import { alertConfig } from '@/lib/farmAlerts.js';
 import { whatsAppStatus, refreshWhatsAppSettings } from '@/lib/whatsappClient.js';
 
@@ -50,7 +51,7 @@ const HAIRLINE = '#e3e7ed';
 interface Machine {
   machineId: string; jars: number; healthy: number; free: number;
   newestMintedAt: string | null; idleMinutes: number | null; minting: boolean; idle: boolean;
-  behind: boolean; rate: number;
+  behind: boolean; rate: number; ip?: string | null;
 }
 
 interface Point { min: number; hold: number; expected: number; staleHold: number; staleExpected: number }
@@ -95,6 +96,7 @@ export default async function CoveragePage() {
 
   const machines: Machine[] = pool.machines ?? [];
   const offline = machines.filter((m) => !m.minting);
+  const places = new Map(await Promise.all(machines.map(async (m) => [m.machineId, m.ip ? await placeOf(m.ip) : null] as const)));
   const connecting = wa.enabled && ['starting', 'qr', 'authenticated'].includes(wa.state);
 
   return (
@@ -151,7 +153,7 @@ export default async function CoveragePage() {
 
         <StaleHistory rows={history} />
 
-        <Workers machines={machines} offlineCount={offline.length} />
+        <Workers machines={machines} offlineCount={offline.length} places={places} />
 
         <Bots bots={pool.bots ?? []} idle={cap.jarsFree} />
 
@@ -449,9 +451,9 @@ function Figures({
 /* ------------------------------ workers ------------------------------ */
 
 function Workers({
-  machines, offlineCount,
+  machines, offlineCount, places,
 }: {
-  machines: Machine[]; offlineCount: number;
+  machines: Machine[]; offlineCount: number; places: Map<string, Place | null>;
 }) {
   return (
     <section
@@ -470,6 +472,7 @@ function Workers({
         <thead>
           <tr style={{ color: MUTED, borderTop: `1px solid ${HAIRLINE}`, borderBottom: `1px solid ${HAIRLINE}` }}>
             <th scope="col" className="text-left font-medium px-6 py-2.5 text-[13px]">Worker</th>
+            <th scope="col" className="text-left font-medium px-3 py-2.5 text-[13px]">Connecting from</th>
             <th scope="col" className="text-right font-medium px-3 py-2.5 text-[13px]">Units</th>
             <th scope="col" className="text-right font-medium px-3 py-2.5 text-[13px]">Can make / hour</th>
             <th scope="col" className="text-right font-medium px-3 py-2.5 text-[13px]">Last made one</th>
@@ -486,6 +489,21 @@ function Workers({
                 <th scope="row" className="text-left font-medium px-6 py-3.5" style={{ color: INK }}>
                   {friendlyName(m.machineId)}
                 </th>
+                <td className="px-3 py-3.5 text-left">
+                  {(() => {
+                    const pl = places.get(m.machineId);
+                    if (pl) return (
+                      <span>
+                        <span className="font-medium" style={{ color: INK }}>{pl.country}</span>
+                        <span className="block text-[12px]" style={{ color: MUTED }}>{[pl.city, pl.isp].filter(Boolean).join(', ')}</span>
+                        <span className="block text-[12px] tabular-nums" style={{ color: MUTED }}>IP {m.ip}</span>
+                      </span>
+                    );
+                    return m.ip
+                      ? <span style={{ color: MUTED }} title="The country lookup did not answer. It is tried again in a few minutes.">{m.ip}</span>
+                      : <span style={{ color: MUTED }} title="Shown after this worker next sends one, if its address reaches the portal.">Not known yet</span>;
+                  })()}
+                </td>
                 <td className="px-3 py-3.5 text-right tabular-nums font-semibold" style={{ color: INK }}>{m.healthy}</td>
                 <td className="px-3 py-3.5 text-right tabular-nums" style={{ color: MUTED }}>{m.minting ? m.rate : '—'}</td>
                 <td className="px-3 py-3.5 text-right tabular-nums" style={{ color: MUTED }}>
@@ -502,7 +520,7 @@ function Workers({
           })}
           {!machines.length && (
             <tr>
-              <td colSpan={5} className="px-6 py-12 text-center" style={{ color: MUTED }}>
+              <td colSpan={6} className="px-6 py-12 text-center" style={{ color: MUTED }}>
                 No workers have reported in yet.
               </td>
             </tr>

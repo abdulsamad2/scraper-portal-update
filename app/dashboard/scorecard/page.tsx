@@ -10,7 +10,7 @@ import { marketListing } from '@/lib/listingStatus';
 import FilterMenu from './FilterMenu';
 import OrdersListings from './OrdersListings';
 import {
-  scoreEvents, summarize, sortRows, byMarketplace, NEW_EVENT_DAYS, filterRows, inView, inAge, forMarket, byCategory, byQuantity, byTicketType, byLeadTime, compareMarkets, stockChange, profitOf, velocity, medianOrder, concentration, leadLift, buyingTimes, busiestHours, EXCLUDE_DAYS, AGES, periodOf, monthKey, totalsIn, monthly, VIEWS, SORTS,
+  scoreEvents, summarize, sortRows, byMarketplace, NEW_EVENT_DAYS, filterRows, inView, inAge, forMarket, byCategory, byQuantity, byTicketType, byLeadTime, compareMarkets, stockChange, profitOf, velocity, medianOrder, concentration, leadLift, buyingTimes, busiestHours, EXCLUDE_DAYS, AGES, periodOf, compareWith, monthKey, totalsIn, monthly, VIEWS, SORTS,
   type ScoreRow, type ScoreSort, type ScoreView, type ScoreStatus, easternMidnight,
 } from '@/lib/scorecard';
 
@@ -141,9 +141,9 @@ async function Scorecard({ params }: { params: Params }) {
     return at >= period.from && at < period.to;
   };
   const total = totalsIn(activeOrders, period.from, period.to);
-  // The same length of time just before, so "this month so far" meets the same days of the month before
-  const span = Math.min(period.to, now) - period.from;
-  const prev = Number.isFinite(span) && span > 0 ? totalsIn(activeOrders, period.from - span, period.from) : null;
+  // This month so far meets the same days of last month (lib/scorecard compareWith), not a whole month or its last days
+  const cmp = compareWith(period, now);
+  const prev = cmp ? totalsIn(activeOrders, cmp.from, cmp.to) : null;
   const months = monthly(activeOrders, 6);
   // Six months, oldest first, for the trend line in each headline card. The month in progress is
   // scaled to where it is heading at today's pace, as the monthly chart does, so it does not read as a fall.
@@ -223,9 +223,11 @@ async function Scorecard({ params }: { params: Params }) {
   // One sentence per group, saying what the group shows this period
   const topMarket = [...marketsCompared].sort((a, b) => b.sales - a.sales)[0];
   const redMarkets = marketsCompared.filter((m) => m.sales + m.failed > 0 && marketRejectsTooMany(m)).length;
-  const thisMonthPace = Math.round(sparks.orders[sparks.orders.length - 1] ?? 0);
-  const lastMonthDone = (months[1]?.orders ?? 0) - (months[1]?.failed ?? 0);
-  const compareLabel = period.key === 'all' ? null : period.key === thisMonth ? 'vs same days last month' : 'vs previous period';
+  // The month in progress against the same days of the month before, whatever period is picked: for the month chart
+  const mtd = compareWith(periodOf(undefined, now), now);
+  const mtdBefore = mtd ? totalsIn(activeOrders, mtd.from, mtd.to) : null;
+  const mtdGood = months[0].orders - months[0].failed, mtdBeforeGood = mtdBefore ? mtdBefore.orders - mtdBefore.failed : 0;
+  const compareLabel = cmp?.label ?? null;
 
   // Money first: what the period brought in, and what the rejected orders were worth
   const revenue = total.avgSale * good;
@@ -242,7 +244,7 @@ async function Scorecard({ params }: { params: Params }) {
   // Profit: only on orders whose ticket cost was found among the purchases, and the page says how many that is
   const periodOrders = activeOrders.filter(inPeriod);
   const profit = profitOf(periodOrders);
-  const prevProfit = prev ? profitOf(activeOrders.filter((o) => { const t = o.order_date ? new Date(o.order_date).getTime() : NaN; return t >= period.from - span && t < period.from; })) : null;
+  const prevProfit = prev ? profitOf(activeOrders.filter((o) => { const t = o.order_date ? new Date(o.order_date).getTime() : NaN; return t >= cmp!.from && t < cmp!.to; })) : null;
   const costTo = data.purchasesTo ? new Date(data.purchasesTo).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'America/New_York' }) : null;
   const marginBy = new Map(marketsCompared.map((m) => [m.key, profitOf(periodOrders.filter((o) => (o.marketplace || 'unknown') === m.key))]));
   // Selling faster or slower than a week ago, whatever period is picked: this is about now
@@ -404,10 +406,10 @@ async function Scorecard({ params }: { params: Params }) {
           </p>
         )}
 
-        <GroupTitle id="trend" title="Is it getting better?" hint={monthYoung ? `${monthName} has only just started: too early to compare it with last month` : lastMonthDone ? `On pace for ${num(thisMonthPace)} orders this month, against ${num(lastMonthDone)} last month` : 'Month by month, and how the events we list today are doing'} />
+        <GroupTitle id="trend" title="Is it getting better?" hint={monthYoung ? `${monthName} has only just started: too early to compare it with last month` : mtd && mtdBeforeGood ? `${monthName} so far: ${num(mtdGood)} orders, against ${num(mtdBeforeGood)} in the same days of last month (${mtd.label.slice(3)})` : 'Month by month, and how the events we list today are doing'} />
         <div className="grid lg:grid-cols-5 2xl:grid-cols-3 gap-4">
           <Card className="lg:col-span-3 2xl:col-span-2" title="Orders by month" icon={<TrendingUp className="w-4 h-4" />} subtitle="Every order placed in each month. Click a month to see only that month.">
-            <MonthChart months={[...months].reverse()} picked={period.key} now={now} href={(k) => href({ period: k === thisMonth ? undefined : k, page: undefined })} />
+            <MonthChart months={[...months].reverse()} picked={period.key} now={now} sameDays={mtd && mtdBeforeGood && !monthYoung ? { d: change(mtdGood, mtdBeforeGood), label: mtd.label.slice(3) } : null} href={(k) => href({ period: k === thisMonth ? undefined : k, page: undefined })} />
           </Card>
         {/* Portfolio health */}
         <Card className="lg:col-span-2 2xl:col-span-1" title="How are our active events doing?" icon={<Activity className="w-4 h-4" />} subtitle="Each event we list today falls in one group: selling now, sold earlier but quiet now, no order yet, not selling for 14+ days, or too new to judge.">
@@ -1257,9 +1259,11 @@ function niceTop(n: number) {
   return (Math.ceil((n / p) * 2) / 2) * p;
 }
 
-function MonthChart({ months, picked, href, now }: {
+function MonthChart({ months, picked, href, now, sameDays }: {
   months: Array<{ key: string; label: string; current: boolean; orders: number; failed: number; avgSale: number }>;
   picked: string; href: (key: string) => string; now: number;
+  /** The month in progress against the same days of the month before: its change in percent, and those days in words. */
+  sameDays: { d: number | null; label: string } | null;
 }) {
   // The month in progress also gets where it is heading at today's pace
   const pace = (m: (typeof months)[number]) => {
@@ -1318,8 +1322,8 @@ function MonthChart({ months, picked, href, now }: {
         {months.map((m, i) => {
           const good = m.orders - m.failed;
           const before = i ? months[i - 1].orders - months[i - 1].failed : 0;
-          const basis = pace(m) ?? good;
-          const d = i && before ? ((basis - before) / before) * 100 : null;
+          // A month in progress is never set against a whole month: only against the same days of the month before
+          const d = m.current ? sameDays?.d ?? null : i && before ? ((good - before) / before) * 100 : null;
           const on = picked === m.key;
           const [name, year] = m.label.split(' ');
           return (
@@ -1328,9 +1332,9 @@ function MonthChart({ months, picked, href, now }: {
                 {name.slice(0, 3)}{(i === 0 || name.startsWith('Jan')) && year ? <span className="text-slate-400 font-normal"> {year}</span> : null}
               </p>
               <p className="text-[11px] tabular-nums text-slate-500" title="Revenue from the orders sold">{good ? money(m.avgSale * good) : '—'}</p>
-              {d != null && Math.abs(d) >= 1 && !(m.current && pace(m) == null) ? (
+              {d != null && Math.abs(d) >= 1 ? (
                 <p className={`inline-block rounded-full px-1.5 py-0.5 text-[10px] font-medium tabular-nums ${d > 0 ? 'bg-emerald-50 text-emerald-700' : 'bg-rose-50 text-rose-700'}`}
-                  title={m.current ? 'Expected by month end against the month before' : 'Against the month before'}>
+                  title={m.current ? `So far this month against the same days of the month before (${sameDays?.label})` : 'Against the month before'}>
                   {d > 0 ? '▲' : '▼'} {Math.abs(Math.round(d))}%
                 </p>
               ) : <p className="text-[10px] text-transparent select-none" aria-hidden>·</p>}
@@ -1338,7 +1342,7 @@ function MonthChart({ months, picked, href, now }: {
           );
         })}
       </div>
-      <p className="mt-3 text-[11px] text-slate-400">Under each month: revenue, and the change from the month before. The month in progress is compared at its expected total.</p>
+      <p className="mt-3 text-[11px] text-slate-400">Under each month: revenue, and the change from the month before. The month in progress is compared only with the same days of the month before{sameDays ? ` (${sameDays.label})` : ''}.</p>
     </div>
   );
 }

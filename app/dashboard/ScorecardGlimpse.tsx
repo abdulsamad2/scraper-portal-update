@@ -47,7 +47,7 @@ export default async function ScorecardGlimpse() {
         <div className="p-5 sm:p-6 space-y-6">
           {/* Headline numbers */}
           <dl className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-            <Stat label="Sales" value={num(d.sales)} change={d.salesChange} note="vs same days last month" />
+            <Stat label="Sales" value={num(d.sales)} change={d.salesChange} note={d.compare} />
             <Stat label="Average sale" value={d.sales ? money(d.avgSale) : '—'} note={`${d.seatsPerSale.toFixed(1)} seats per sale`} />
             <Stat label="Orders we could not fill" value={`${d.failRate.toFixed(1)}%`} note={`${num(d.failed)} rejected`} tone={Math.round(d.failRate * 10) / 10 > 1 ? 'text-rose-700' : undefined} />
             <Stat label={`No orders · ${d.excludeDays}+ days`} value={num(d.dead)} note={`to exclude · ${pct(d.deadListingsShare)} of listings`} tone="text-rose-700"
