@@ -181,6 +181,13 @@ test('"30d" is a rolling 30 days ending now', () => {
   assert.equal(p.to, Infinity);
 });
 
+test('"7d" is a rolling 7 days ending now, compared with the 7 days before', () => {
+  const p = periodOf('7d', NOW);
+  assert.equal(p.from, NOW - 7 * 86_400_000);
+  assert.equal(p.to, Infinity);
+  assert.deepEqual(compareWith(p, NOW), { from: NOW - 14 * 86_400_000, to: NOW - 7 * 86_400_000, label: 'vs the 7 days before' });
+});
+
 test('a market filter keeps only that market, with blanks as unknown', () => {
   const os = [{ marketplace: 'stubhub' }, { marketplace: 'vivid' }, {}];
   assert.equal(forMarket(os, 'stubhub').length, 1);

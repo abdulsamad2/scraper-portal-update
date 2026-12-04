@@ -129,7 +129,7 @@ export const STARTING_MODEL: RiskModel = {
   orders: 0, nlas: 0, check: null,
 };
 
-export const marketName = (m: string) => ({ viagogo: 'StubHub / Viagogo', gametime: 'Gametime', seatgeek: 'SeatGeek', vividseats: 'Vivid Seats', go_tickets: 'Go Tickets', tickpick: 'TickPick', ticket_network_spec: 'TicketNetwork', automatiq_b2b: 'Automatiq B2B' }[m] ?? 'this marketplace');
+export const marketName = (m: string) => ({ viagogo: 'StubHub / Viagogo', gametime: 'Gametime', seatgeek: 'SeatGeek', vividseats: 'Vivid Seats', go_tickets: 'GoTickets', tickpick: 'TickPick', ticket_network_spec: 'TicketNetwork', automatiq_b2b: 'Automatiq B2B' }[m] ?? 'this marketplace');
 const WORDS: Record<string, (level: string) => string> = {
   csv: () => 'the listing had already been removed from our CSV',
   row: (l) => (l === 'hour' ? 'the same row sold less than an hour earlier' : l === 'day' ? 'the same row sold in the 24 hours before' : 'the same row sold before'),

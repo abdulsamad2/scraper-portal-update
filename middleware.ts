@@ -39,6 +39,7 @@ const API_KEY_ROUTES = [
   '/api/seed-event',
   '/api/ticketmaster-state',
   '/api/proxies',
+  '/api/extension',
 ];
 
 function usesApiKeyAuth(pathname: string): boolean {

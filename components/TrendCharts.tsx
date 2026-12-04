@@ -1,5 +1,6 @@
 'use client';
-import { Bar, BarChart, CartesianGrid, Cell, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
+import { useState } from 'react';
+import { Bar, BarChart, CartesianGrid, Cell, LabelList, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 
 // One blue for what is measured; a lighter blue for "expected by month end"; grey for the period it is compared with
 const MARK = '#3562f0', SOFT = '#bcd0ff', BEFORE = '#cbd5e1', INK = '#0f172a', MUTED = '#64748b', GRID = '#e2e8f0';
@@ -51,11 +52,11 @@ export function MonthRace({ data, thisMonth, lastMonth }: { data: Array<{ day: n
 }
 
 /** One number month by month. `more` is what the month in progress would still add at today's pace. */
-export function MonthBars({ data, format }: { data: Array<{ label: string; value: number; more?: number; open?: boolean }>; format: Format }) {
+export function MonthBars({ data, format, height = 150 }: { data: Array<{ label: string; value: number; more?: number; open?: boolean }>; format: Format; height?: number }) {
   const f = FORMATS[format];
   return (
-    <ResponsiveContainer width="100%" height={150}>
-      <BarChart data={data} margin={{ top: 6, right: 4, bottom: 0, left: 0 }} barCategoryGap="22%">
+    <ResponsiveContainer width="100%" height={height}>
+      <BarChart data={data} margin={{ top: 18, right: 4, bottom: 0, left: 0 }} barCategoryGap="22%">
         <CartesianGrid stroke={GRID} vertical={false} />
         <XAxis dataKey="label" tick={axis} tickLine={false} axisLine={{ stroke: GRID }} />
         <YAxis tick={axis} tickLine={false} axisLine={false} tickFormatter={f} width={44} tickCount={4} />
@@ -65,10 +66,29 @@ export function MonthBars({ data, format }: { data: Array<{ label: string; value
         }} />
         <Bar dataKey="value" stackId="m" fill={MARK} radius={[4, 4, 0, 0]} isAnimationActive={false}>
           {data.map((d) => <Cell key={d.label} fill={d.open ? SOFT : MARK} />)}
+          <LabelList dataKey="value" position="top" formatter={(v: unknown) => f(Number(v))} style={{ fontSize: 11, fontWeight: 600, fill: INK }} />
         </Bar>
         <Bar dataKey="more" stackId="m" fill={SOFT} radius={[4, 4, 0, 0]} isAnimationActive={false} />
       </BarChart>
     </ResponsiveContainer>
+  );
+}
+
+/** One chart, several measures: a button picks which one is drawn, so the page carries one month chart and not one for each number */
+export function MonthSwitch({ charts }: { charts: Array<{ title: string; format: Format; data: Array<{ label: string; value: number; more?: number; open?: boolean }> }> }) {
+  const [picked, setPicked] = useState(0);
+  const chart = charts[picked] ?? charts[0];
+  if (!chart) return null;
+  return (
+    <>
+      <div role="group" aria-label="Which number to show" className="inline-flex flex-wrap gap-0.5 rounded-lg bg-slate-100 p-0.5">
+        {charts.map((c, i) => (
+          <button key={c.title} type="button" onClick={() => setPicked(i)} aria-pressed={i === picked}
+            className={`px-3 py-1.5 text-xs font-medium rounded-md transition focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${i === picked ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'}`}>{c.title}</button>
+        ))}
+      </div>
+      <div className="mt-4"><MonthBars data={chart.data} format={chart.format} height={220} /></div>
+    </>
   );
 }
 

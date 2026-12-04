@@ -110,7 +110,7 @@ export default async function ScorecardEventPage({ params }: { params: Promise<{
           {stock && (
             <p className={`text-sm font-medium ${stock.trend === 'down' ? 'text-amber-700' : stock.trend === 'up' ? 'text-sky-700' : 'text-slate-600'}`}>
               Seats {stock.trend === 'flat' ? 'about the same' : `${stock.pct > 0 ? '+' : ''}${Math.round(stock.pct)}%`} in {stock.days} {stock.days === 1 ? 'day' : 'days'}
-              {row.orders === 0 && (stock.trend === 'down' ? ': selling elsewhere, not from us' : stock.trend === 'flat' ? ': little demand' : '')}
+              {row.orders === 0 && (stock.trend === 'down' ? ': may be selling elsewhere, not from us' : stock.trend === 'flat' ? ': little demand' : '')}
             </p>
           )}
         </div>

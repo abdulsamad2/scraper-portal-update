@@ -30,28 +30,30 @@ const rate = (nlas: number, orders: number) => (orders ? `${((100 * nlas) / orde
 const shop = (m: string) => (marketName(m) === 'this marketplace' ? m.replace(/_/g, ' ') : marketName(m));
 const DAYS: Record<string, string> = { '0-1': 'Last day', '1-3': '1–3 days before', '3-7': '3–7 days', '7-14': '1–2 weeks', '14-30': '2–4 weeks', '30-60': '1–2 months', '60+': 'Over 2 months' };
 
-/** Listings against orders for each group: a group with many listings and few orders is where stock sits idle */
+/** How hard a listing works in each group: orders a day from 1,000 listings, one bar a row, the strong groups green and the idle ones red */
 function Earn({ title, rows, total, name }: { title: string; rows: Segment[]; total: { listingDays: number; orders: number }; name: (k: string) => string }) {
-  const parts = rows.map((g) => ({ g, l: g.listingDays / total.listingDays, o: total.orders ? g.orders / total.orders : 0 }));
-  const top = Math.max(...parts.map((p) => Math.max(p.l, p.o)), 0.01);
-  const bar = (v: number, cls: string, text: string) => (
-    <span className="flex items-center gap-2"><span className="h-1.5 rounded-full bg-slate-100 flex-1 overflow-hidden"><span className={`block h-full rounded-full ${cls}`} style={{ width: `${Math.max(v > 0 ? 2 : 0, (v / top) * 100)}%` }} /></span><span className="w-9 text-right tabular-nums">{text}</span></span>
-  );
+  const per = (g: { orders: number; listingDays: number }) => (g.listingDays ? (1000 * g.orders) / g.listingDays : 0);
+  const avg = per(total), top = Math.max(...rows.map(per), 0.01);
   return (
     <table className="mt-4 w-full text-sm">
       <thead><tr className="text-[11px] font-medium text-slate-400"><th className="text-left font-medium w-[30%]">{title}</th>
-        <th className="text-left font-medium"><span className="inline-flex items-center gap-1 mr-3"><span className="w-2 h-2 rounded-full bg-slate-300" aria-hidden />share of our listings</span><span className="inline-flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-slate-800" aria-hidden />share of our orders</span></th>
-        <th className="text-right font-medium pl-3" title="Orders a day for every 1,000 listings on sale">per 1,000 listings a day</th></tr></thead>
+        <th className="text-left font-medium" title="Out of every 1,000 listings on sale in this group, how many take an order in a day">Orders a day from 1,000 listings</th>
+        <th className="text-right font-medium pl-3">Listings · orders</th></tr></thead>
       <tbody className="divide-y divide-slate-100">
-        {parts.map(({ g, l, o }) => (
-          <tr key={g.key}>
-            <td className="py-2 text-slate-700">{name(g.key)}</td>
-            <td className="py-2 text-xs">
-              <span className="block text-slate-400">{bar(l, 'bg-slate-300', share(g.listingDays, total.listingDays))}</span>
-              <span className={`block mt-1 font-semibold ${o > l * 1.5 ? 'text-emerald-700' : o < l / 2 ? 'text-rose-700' : 'text-slate-800'}`}>{bar(o, o > l * 1.5 ? 'bg-emerald-500' : o < l / 2 ? 'bg-rose-500' : 'bg-slate-800', share(g.orders, total.orders))}</span>
-            </td>
-            <td className="py-2 pl-3 text-right tabular-nums text-slate-500">{((1000 * g.orders) / g.listingDays).toFixed(2)}</td>
-          </tr>))}
+        {rows.map((g) => {
+          const v = per(g), tone = v > avg * 1.5 ? 'good' : v < avg / 2 ? 'bad' : 'plain';
+          return (
+            <tr key={g.key}>
+              <td className="py-2 text-slate-700">{name(g.key)}</td>
+              <td className="py-2">
+                <span className="flex items-center gap-2">
+                  <span className="h-2 rounded-full bg-slate-100 flex-1 overflow-hidden"><span className={`block h-full rounded-full ${tone === 'good' ? 'bg-emerald-500' : tone === 'bad' ? 'bg-rose-400' : 'bg-slate-400'}`} style={{ width: `${Math.max(v > 0 ? 2 : 0, (v / top) * 100)}%` }} /></span>
+                  <span className={`w-10 text-right tabular-nums font-semibold ${tone === 'good' ? 'text-emerald-700' : tone === 'bad' ? 'text-rose-700' : 'text-slate-800'}`}>{v.toFixed(2)}</span>
+                </span>
+              </td>
+              <td className="py-2 pl-3 text-right text-xs tabular-nums text-slate-500 whitespace-nowrap" title={`${share(g.listingDays, total.listingDays)} of our listings bring ${share(g.orders, total.orders)} of our orders`}>{share(g.listingDays, total.listingDays)} · {share(g.orders, total.orders)}</td>
+            </tr>);
+        })}
       </tbody>
     </table>
   );
@@ -59,13 +61,12 @@ function Earn({ title, rows, total, name }: { title: string; rows: Segment[]; to
 
 /** `bare`: the cards alone, for a page that gives them its own heading */
 export default async function AiOutlook({ orders = true, events = true, bare = false }: { orders?: boolean; events?: boolean; bare?: boolean }) {
-  const [risks, lines, sources, outlook, record] = await Promise.all([orders ? openOrderRisks(5) : null, orders ? riskyLines(6) : null, orders ? nlaSourcesNow() : null, events ? sellingOutlook() : null, predictionRecord()]);
+  const [risks, lines, sources, outlook, record] = await Promise.all([orders ? openOrderRisks(8) : null, orders ? riskyLines(6) : null, orders ? nlaSourcesNow() : null, events ? sellingOutlook() : null, orders ? predictionRecord() : null]);
   const flagged = record ? { orders: record.nla.high.orders + record.nla.medium.orders, nlas: record.nla.high.nlas + record.nla.medium.nlas } : null;
   if (!risks && !outlook && !events) return null;
   const all = outlook?.events ?? [];
-  const ahead = all.filter((e) => e.verdict === 'ahead').sort((a, b) => b.pace - a.pace).slice(0, 5);
-  const behind = all.filter((e) => e.verdict === 'behind').sort((a, b) => a.pace - b.pace).slice(0, 5);
-  const forecast = all.reduce((n, e) => n + e.next7, 0);
+  const ahead = all.filter((e) => e.verdict === 'ahead').sort((a, b) => b.pace - a.pace);
+  const behind = all.filter((e) => e.verdict === 'behind').sort((a, b) => a.pace - b.pace);
   const earn = outlook?.earn, kinds = earn?.kinds.filter((k) => k.listingDays / earn.listingDays >= 0.01).slice(0, 7) ?? [];
   // The sentence under the table: how much stock sits further out than a month, and how little it brings
   const far = earn?.days.filter((d) => d.key === '30-60' || d.key === '60+').reduce((n, d) => ({ l: n.l + d.listingDays, o: n.o + d.orders }), { l: 0, o: 0 });
@@ -75,6 +76,24 @@ export default async function AiOutlook({ orders = true, events = true, bare = f
     ['row', 'Sold in a row that had sold in the 24 hours before', 'After one sale in a row, the other seats listed there are often gone too.'],
     ['none', 'No warning sign', 'An ordinary listing still in our CSV: nothing about the order set it apart. Why the seats were gone is not on record.'],
   ] as const).map(([k, label, why]) => ({ label, why: k === 'removed' && sources.removedOn.length ? `${why} Most came in on ${sources.removedOn.slice(0, 3).map((m) => `${shop(m.market)} (${m.orders})`).join(', ')}.` : why, ...sources.causes[k] })).filter((c) => c.orders > 0) : [];
+  // The one-sentence finding above each NLA chart. A group needs 50 orders before it can be called the worst.
+  const worst = <T extends { orders: number; nlas: number }>(rows: T[]) => [...rows].filter((r) => r.orders >= 50 && r.nlas > 0).sort((x, y) => y.nlas / y.orders - x.nlas / x.orders)[0];
+  const add = (ws: Array<{ orders: number; nlas: number }>) => ws.reduce((n, w) => ({ orders: n.orders + w.orders, nlas: n.nlas + w.nlas }), { orders: 0, nlas: 0 });
+  // The newest week is left out: its NLAs are still being recorded
+  const recent = add(sources?.weeks.slice(-5, -1) ?? []), earlier = add(sources?.weeks.slice(-9, -5) ?? []);
+  const move = recent.orders && earlier.orders && earlier.nlas ? (recent.nlas / recent.orders) / (earlier.nlas / earlier.orders) : null;
+  const found = sources && sources.nlas > 0 ? {
+    trend: move == null ? null : `${move <= 0.85 ? 'Going down' : move >= 1.15 ? 'Going up' : 'About the same'}: ${rate(recent.nlas, recent.orders)} in the four weeks up to a week ago, ${rate(earlier.nlas, earlier.orders)} in the four weeks before that.`,
+    market: (() => {
+      const top = worst(sources.markets), most = [...sources.markets].sort((x, y) => y.nlas - x.nlas)[0];
+      if (!top) return null;
+      return `${shop(top.market)} fails most often: ${rate(top.nlas, top.orders)}.${most && most.market !== top.market ? ` Most NLAs come in on ${shop(most.market)}: ${most.nlas}.` : ''}`;
+    })(),
+    lead: (() => { const w = worst(sources.lead); return w ? `Orders placed ${w.key.charAt(0).toLowerCase()}${w.key.slice(1)} before the event fail most often: ${rate(w.nlas, w.orders)}.` : null; })(),
+    qty: (() => { const w = worst(sources.qty); return w ? `Orders of ${w.key} fail most often: ${rate(w.nlas, w.orders)}.` : null; })(),
+    worstMarket: worst(sources.markets)?.market, worstLead: worst(sources.lead)?.key, worstQty: worst(sources.qty)?.key,
+  } : null;
+  const say = 'mt-1 text-sm text-slate-700';
   const head = 'text-sm font-semibold text-slate-900', sub = 'mt-0.5 text-xs text-slate-500', row = 'flex items-baseline justify-between gap-3 py-1.5 text-sm';
   const card = 'bg-white rounded-2xl ring-1 ring-slate-200/80 overflow-hidden';
   const top = 'px-5 sm:px-6 py-4 border-b border-slate-100 flex flex-wrap items-baseline gap-x-3 gap-y-1';
@@ -85,6 +104,23 @@ export default async function AiOutlook({ orders = true, events = true, bare = f
         <span className="block text-xs text-slate-500">{e.actual} {e.actual === 1 ? 'order' : 'orders'} in the last {e.days} days; events like it took {e.expected < 10 ? e.expected.toFixed(1) : Math.round(e.expected)}</span></span>
       <span className={`shrink-0 tabular-nums font-semibold ${cls}`}>{times(e.pace)}</span>
     </Link></li>
+  );
+
+  const paceList = (rows: EventOutlook[], cls: string) => (
+    <>
+      <ul className="divide-y divide-slate-100">
+        {rows.slice(0, 5).map((e) => pace(e, cls))}
+        {!rows.length && <li className="py-1.5 text-xs text-slate-400">None right now</li>}
+      </ul>
+      {rows.length > 5 && (
+        <details className="group/more">
+          <summary className="cursor-pointer select-none list-none [&::-webkit-details-marker]:hidden py-1.5 text-xs font-medium text-indigo-700 hover:underline">
+            <span className="group-open/more:hidden">Show the other {rows.length - 5}</span><span className="hidden group-open/more:inline">Show fewer</span>
+          </summary>
+          <ul className="divide-y divide-slate-100 border-t border-slate-100">{rows.slice(5).map((e) => pace(e, cls))}</ul>
+        </details>
+      )}
+    </>
   );
 
   return (
@@ -101,27 +137,6 @@ export default async function AiOutlook({ orders = true, events = true, bare = f
             <h3 className={goal}>{bare ? 'The last 12 weeks' : 'NLA analysis: what brings NLA orders'}</h3>
             {sources && sources.orders > 0 && <p className={answer}><span className={`${big} ${sources.nlas ? 'text-rose-700' : 'text-emerald-700'}`}>{rate(sources.nlas, sources.orders)}</span> of settled orders ended as NLA in the last 12 weeks: {sources.nlas} of {sources.orders.toLocaleString('en-US')}</p>}
           </div>
-          {sources && sources.nlas > 0 && (
-            <div className="px-5 sm:px-6 pt-5 grid gap-8 lg:grid-cols-3 [&>div]:min-w-0">
-              <div>
-                <h4 className={head}>Is it getting better?</h4>
-                <p className={sub}>Share of each week&rsquo;s settled orders that ended as NLA. An NLA can take up to two days to be recorded, so the newest week can still rise.</p>
-                <div className="mt-3"><RateByWeek data={sources.weeks.map((w) => ({ label: day(w.start), orders: w.orders, nlas: w.nlas }))} /></div>
-              </div>
-              <div>
-                <h4 className={head}>Which marketplace</h4>
-                <p className={sub}>NLA rate on each marketplace, worst first. Marketplaces with fewer than 50 orders are left out.</p>
-                <div className="mt-3"><RateBars data={sources.markets.slice(0, 8).map((m) => ({ label: shop(m.market), orders: m.orders, nlas: m.nlas }))} labelWidth={128} /></div>
-              </div>
-              <div>
-                <h4 className={head}>How close to the event</h4>
-                <p className={sub}>NLA rate by how long before the event the order came.</p>
-                <div className="mt-3"><RateBars data={sources.lead.filter((l) => l.orders > 0).map((l) => ({ label: l.key, orders: l.orders, nlas: l.nlas }))} /></div>
-                <h4 className={`${head} mt-5`}>How many tickets</h4>
-                <div className="mt-2"><RateBars data={sources.qty.filter((q) => q.orders > 0).map((q) => ({ label: q.key, orders: q.orders, nlas: q.nlas }))} /></div>
-              </div>
-            </div>
-          )}
           <div className="px-5 sm:px-6 py-5 grid gap-8 lg:grid-cols-2 [&>div]:min-w-0">
             <div>
               <h4 className={head}>Open orders to buy first</h4>
@@ -141,6 +156,9 @@ export default async function AiOutlook({ orders = true, events = true, bare = f
                     ))}
                   </ul>
                   <Link href="/dashboard/orders" className="mt-2 inline-block text-xs font-medium text-indigo-700 hover:underline">See all open orders</Link>
+                  {record && flagged && flagged.orders > 0 && (
+                    <p className={`${sub} mt-2`}>How this flag has done since {day(record.since)}: {flagged.nlas} of {flagged.orders} flagged orders ended as NLA, against {record.nla.none.nlas} of {record.nla.none.orders.toLocaleString('en-US')} not flagged.</p>
+                  )}
                 </>
               )}
             </div>
@@ -178,6 +196,30 @@ export default async function AiOutlook({ orders = true, events = true, bare = f
               )}
             </div>
           </div>
+          {sources && found && (
+            <div className="px-5 sm:px-6 py-5 border-t border-slate-100 grid gap-8 lg:grid-cols-3 [&>div]:min-w-0">
+              <div>
+                <h4 className={head}>Is it getting better?</h4>
+                {found.trend && <p className={say}>{found.trend}</p>}
+                <p className={sub}>Share of each week&rsquo;s settled orders that ended as NLA. The newest week can still rise: an NLA can take two days to be recorded.</p>
+                <div className="mt-3"><RateByWeek data={sources.weeks.map((w) => ({ label: day(w.start), orders: w.orders, nlas: w.nlas }))} /></div>
+              </div>
+              <div>
+                <h4 className={head}>Which marketplace</h4>
+                {found.market && <p className={say}>{found.market}</p>}
+                <div className="mt-3"><RateBars mark={found.worstMarket ? shop(found.worstMarket) : undefined} data={sources.markets.slice(0, 8).map((m) => ({ label: shop(m.market), orders: m.orders, nlas: m.nlas }))} labelWidth={128} /></div>
+                <p className={sub}>Marketplaces with fewer than 50 orders are left out.</p>
+              </div>
+              <div>
+                <h4 className={head}>How close to the event</h4>
+                {found.lead && <p className={say}>{found.lead}</p>}
+                <div className="mt-3"><RateBars mark={found.worstLead} data={sources.lead.filter((l) => l.orders > 0).map((l) => ({ label: l.key, orders: l.orders, nlas: l.nlas }))} /></div>
+                <h4 className={`${head} mt-5`}>How many tickets</h4>
+                {found.qty && <p className={say}>{found.qty}</p>}
+                <div className="mt-2"><RateBars mark={found.worstQty} data={sources.qty.filter((q) => q.orders > 0).map((q) => ({ label: q.key, orders: q.orders, nlas: q.nlas }))} /></div>
+              </div>
+            </div>
+          )}
         </div>
       )}
 
@@ -192,7 +234,7 @@ export default async function AiOutlook({ orders = true, events = true, bare = f
             <div className="px-5 sm:px-6 py-5 grid gap-8 lg:grid-cols-2 [&>div]:min-w-0">
               <div>
                 <h4 className={head}>What to list: where a listing brings orders</h4>
-                <p className={sub}>Our listings against our orders since {day(outlook.since)}. Each row compares its share of our listings with its share of our orders. Green: far more orders than listings. Red: far fewer.</p>
+                <p className={sub}>Since {day(outlook.since)}. A longer bar means a listing there sells more often. Green: well above our average. Red: well below. The last column is the group&rsquo;s share of our listings, then of our orders.</p>
                 <Earn title="Days to the event" rows={earn.days} total={earn} name={(k) => DAYS[k] ?? k} />
                 <Earn title="Kind of event" rows={kinds} total={earn} name={(k) => k} />
                 {far && week && earn.orders > 0 && (
@@ -200,24 +242,19 @@ export default async function AiOutlook({ orders = true, events = true, bare = f
                 )}
               </div>
 
-              <div>
+              <div id="price" className="scroll-mt-32">
                 <h4 className={head}>Is the price right?</h4>
                 <p className={sub}>Each event against events like it (same kind, days to go, price and size). 3.0× means three times their orders.</p>
-                <p className="mt-3 text-xs font-medium text-emerald-800">Selling much faster than similar events: check whether the markup can go up</p>
-                <ul className="divide-y divide-slate-100">
-                  {ahead.map((e) => pace(e, 'text-emerald-700'))}
-                  {!ahead.length && <li className="py-1.5 text-xs text-slate-400">None right now</li>}
-                </ul>
-                <p className="mt-3 text-xs font-medium text-rose-800">Selling much slower than similar events: check the price, or demand is low</p>
-                <ul className="divide-y divide-slate-100">
-                  {behind.map((e) => pace(e, 'text-rose-700'))}
-                  {!behind.length && <li className="py-1.5 text-xs text-slate-400">None right now</li>}
-                </ul>
+                <p className="mt-3 text-xs font-medium text-emerald-800">{ahead.length} selling much faster than similar events: check whether the markup can go up</p>
+                {paceList(ahead, 'text-emerald-700')}
+                <p className="mt-3 text-xs font-medium text-rose-800">{behind.length} selling much slower than similar events: check the price, or demand is low</p>
+                {paceList(behind, 'text-rose-700')}
+                <p className={`${sub} mt-3`}>These lists show which events to look at, not what price to set: a best markup cannot be read from our data.</p>
               </div>
               {earn.daily.length > 2 && (
                 <div className="lg:col-span-2">
-                  <h4 className={head}>Events selling and not selling, day by day</h4>
-                  <p className={sub}>Of the events on sale each day, the share that took at least one order that same day. This is lower than &ldquo;Sold in the last 30 days&rdquo; above, which counts an order on any of those days. Hover a day for the counts.</p>
+                  <h4 className={head}>Share of our events that take an order each day</h4>
+                  <p className={sub}>Of the events on sale that day, how many took at least one order that same day. Hover a day for the counts.</p>
                   <div className="mt-3"><SellingDays data={earn.daily.map((d) => ({ label: day(`${d.date}T12:00:00Z`), listed: d.listed, selling: d.selling }))} /></div>
                 </div>
               )}
@@ -226,23 +263,6 @@ export default async function AiOutlook({ orders = true, events = true, bare = f
         </div>
       )}
 
-      {events && outlook && (
-        <p className="px-1 text-xs text-slate-400">
-          About {Math.round(forecast).toLocaleString('en-US')} orders are expected in the next 7 days across the {all.length.toLocaleString('en-US')} events on sale.
-          {' '}A best markup cannot be read from the data: markups are raised by hand on events already in demand. The price lists show which events to look at, not a price.
-        </p>
-      )}
-      {record && (
-        <p className="px-1 text-xs text-slate-400">
-          Its own record since {day(record.since)}, graded once the outcome was known.
-          {orders && (flagged!.orders + record.nla.none.orders
-            ? ` Orders: ${flagged!.nlas} of ${flagged!.orders} flagged ended as NLA, against ${record.nla.none.nlas} of ${record.nla.none.orders} not flagged.`
-            : ' No scored order has settled yet.')}
-          {events && (record.selling.events
-            ? ` Week forecasts: ${Math.round(record.selling.forecast)} orders forecast, ${record.selling.actual} came; ${record.selling.likelySold} of ${record.selling.likely} events given a better than even chance sold.`
-            : ' The first week forecasts are still running.')}
-        </p>
-      )}
     </section>
   );
 }

@@ -328,13 +328,13 @@ const monthName = (t: number, withYear = true) =>
 
 /**
  * The window the scorecard counts sales in. "all" is every sale since an
- * event was listed; "30d" is the last 30 days to now; "3m" and "6m" are this calendar month and the ones before
+ * event was listed; "30d" and "7d" are the last 30 and 7 days to now; "3m" and "6m" are this calendar month and the ones before
  * it; "YYYY-MM" is one calendar month. Months run in US Eastern time.
  */
 export function periodOf(key: string | null | undefined, now: number = Date.now()): Period {
   if (!key) key = monthKey(now); // opens on this month; 'all' asks for since-listed
   const { y, m } = eastern(now);
-  if (key === '30d') return { key, label: 'Last 30 days', from: now - 30 * DAY, to: Infinity };
+  if (key === '30d' || key === '7d') { const n = key === '7d' ? 7 : 30; return { key, label: `Last ${n} days`, from: now - n * DAY, to: Infinity }; }
   const months = key === '3m' ? 3 : key === '6m' ? 6 : 0;
   if (months) {
     const from = monthStart(y, m - months + 1);
@@ -359,7 +359,7 @@ export function compareWith(period: Period, now: number = Date.now()): { from: n
   const span = Math.min(period.to, now) - period.from;
   if (!Number.isFinite(span) || span <= 0) return null;
   const months = period.key === '3m' ? 3 : period.key === '6m' ? 6 : /^\d{4}-\d{2}$/.test(period.key) ? 1 : 0;
-  if (!months) return { from: period.from - span, to: period.from, label: 'vs the 30 days before' };
+  if (!months) return { from: period.from - span, to: period.from, label: `vs the ${Math.round(span / DAY)} days before` };
   const e = eastern(period.from);
   const from = monthStart(e.y, e.m - months);
   if (period.to <= now) return { from, to: period.from, label: `vs ${monthName(from, false)}` };
