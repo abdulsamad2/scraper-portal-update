@@ -129,7 +129,7 @@ export const STARTING_MODEL: RiskModel = {
   orders: 0, nlas: 0, check: null,
 };
 
-const marketName = (m: string) => ({ viagogo: 'StubHub / Viagogo', gametime: 'Gametime', seatgeek: 'SeatGeek', vividseats: 'Vivid Seats', go_tickets: 'Go Tickets', tickpick: 'TickPick' }[m] ?? 'this marketplace');
+export const marketName = (m: string) => ({ viagogo: 'StubHub / Viagogo', gametime: 'Gametime', seatgeek: 'SeatGeek', vividseats: 'Vivid Seats', go_tickets: 'Go Tickets', tickpick: 'TickPick', ticket_network_spec: 'TicketNetwork', automatiq_b2b: 'Automatiq B2B' }[m] ?? 'this marketplace');
 const WORDS: Record<string, (level: string) => string> = {
   csv: () => 'the listing had already been removed from our CSV',
   row: (l) => (l === 'hour' ? 'the same row sold less than an hour earlier' : l === 'day' ? 'the same row sold in the 24 hours before' : 'the same row sold before'),
@@ -152,4 +152,41 @@ export function riskOf(m: RiskModel, f: Features, status?: string | null): Risk 
     .sort((a, b) => b.w - a.w)
     .map((s) => `${WORDS[s.k](s.v)} (${Math.exp(s.w).toFixed(1)}× the odds)`);
   return { chance, level: levelOf(chance), reasons };
+}
+
+export interface NlaSources {
+  orders: number; nlas: number;
+  /** Each settled order falls in exactly one: sold after we had removed the listing, sold in a row that sold in the 24 hours before, or neither */
+  causes: Record<'removed' | 'row' | 'none', { orders: number; nlas: number }>;
+  /** Marketplaces with enough orders to compare, worst NLA rate first */
+  markets: Array<{ market: string; orders: number; nlas: number }>;
+  /** Where the orders on already-removed listings came in, most first: the marketplaces a removal reaches slowest */
+  removedOn: Array<{ market: string; orders: number }>;
+  /** Week by week, oldest first: `start` is the week's first day */
+  weeks: Array<{ start: string; orders: number; nlas: number }>;
+  /** By how long before the event the order came, nearest first, and by tickets in the order */
+  lead: Tally[]; qty: Tally[];
+}
+export interface Tally { key: string; orders: number; nlas: number }
+const LEADS: Array<[string, number]> = [['Under 12 hours', 12], ['12–24 hours', 24], ['1–3 days', 72], ['3–7 days', 168], ['1–2 weeks', 336], ['Over 2 weeks', Infinity]];
+const QTYS: Record<string, string> = { '1': '1 ticket', '2': '2 tickets', '3to4': '3–4 tickets', '5plus': '5 or more' };
+/** Where the NLAs of the settled orders placed since `since` came from. Counted, not modelled. */
+export function nlaSources(orders: RiskOrder[], since: number, minMarket = 50): NlaSources {
+  const out: NlaSources = { orders: 0, nlas: 0, causes: { removed: { orders: 0, nlas: 0 }, row: { orders: 0, nlas: 0 }, none: { orders: 0, nlas: 0 } }, markets: [], removedOn: [], weeks: [], lead: LEADS.map(([key]) => ({ key, orders: 0, nlas: 0 })), qty: Object.values(QTYS).map((key) => ({ key, orders: 0, nlas: 0 })) };
+  const markets = new Map<string, { market: string; orders: number; nlas: number }>(), removed = new Map<string, number>();
+  for (const [o, f] of featuresOf(orders)) {
+    if (!SETTLED.has(String(o.status)) || time(o.order_date) < since) continue;
+    const y = o.status === 'rejected' ? 1 : 0, m = String(o.marketplace || 'unknown');
+    const cause = out.causes[f.csv === 'removed' ? 'removed' : f.row === 'hour' || f.row === 'day' ? 'row' : 'none'];
+    const market = markets.get(m) ?? markets.set(m, { market: m, orders: 0, nlas: 0 }).get(m)!;
+    const at = time(o.order_date), w = Math.floor((at - since) / (7 * DAY)), hours = (time(o.occurs_at) - at) / HOUR;
+    const week = (out.weeks[w] ??= { start: new Date(since + w * 7 * DAY).toISOString().slice(0, 10), orders: 0, nlas: 0 });
+    const lead = out.lead[Math.max(0, LEADS.findIndex(([, under]) => !(hours >= under)))], qty = out.qty[Object.keys(QTYS).indexOf(f.qty)];
+    for (const g of [out, cause, market, week, lead, qty]) { g.orders++; g.nlas += y; }
+    if (f.csv === 'removed') removed.set(m, (removed.get(m) ?? 0) + 1);
+  }
+  out.markets = [...markets.values()].filter((m) => m.orders >= minMarket).sort((a, b) => b.nlas / b.orders - a.nlas / a.orders);
+  out.weeks = Array.from(out.weeks, (w, i) => w ?? { start: new Date(since + i * 7 * DAY).toISOString().slice(0, 10), orders: 0, nlas: 0 });
+  out.removedOn = [...removed].map(([market, orders]) => ({ market, orders })).sort((a, b) => b.orders - a.orders);
+  return out;
 }

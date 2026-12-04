@@ -1,6 +1,8 @@
 import Link from 'next/link';
 import { Suspense } from 'react';
 import AiOutlook from '@/components/AiOutlook';
+import { eventIndex } from '@/lib/eventIndex';
+import { MonthBars, CompareBars, MonthRace } from '@/components/TrendCharts';
 import { sellingOutlook } from '@/lib/sellForecast';
 import { userFromCookies } from '@/lib/users';
 import ScorecardSkeleton from './ScorecardSkeleton';
@@ -13,7 +15,7 @@ import { marketListing } from '@/lib/listingStatus';
 import FilterMenu from './FilterMenu';
 import OrdersListings from './OrdersListings';
 import {
-  scoreEvents, summarize, sortRows, byMarketplace, NEW_EVENT_DAYS, filterRows, inView, inAge, forMarket, byCategory, byQuantity, byTicketType, byLeadTime, compareMarkets, stockChange, profitOf, velocity, medianOrder, concentration, leadLift, buyingTimes, busiestHours, EXCLUDE_DAYS, AGES, periodOf, compareWith, monthKey, totalsIn, monthly, VIEWS, SORTS,
+  scoreEvents, summarize, sortRows, byMarketplace, NEW_EVENT_DAYS, filterRows, inView, inAge, forMarket, byCategory, byQuantity, byTicketType, byLeadTime, compareMarkets, stockChange, profitOf, medianOrder, concentration, buyingTimes, busiestHours, EXCLUDE_DAYS, AGES, periodOf, compareWith, monthKey, totalsIn, monthly, VIEWS, SORTS,
   type ScoreRow, type ScoreSort, type ScoreView, type ScoreStatus, easternMidnight,
 } from '@/lib/scorecard';
 
@@ -27,13 +29,13 @@ export const dynamic = 'force-dynamic';
 
 type Params = { period?: string; view?: string; sort?: string; q?: string; page?: string; market?: string; age?: string; category?: string; size?: string };
 
-const VIEW_LABEL: Record<ScoreView, string> = { all: 'All events', sold: 'Has orders', exclude: `Not selling · ${EXCLUDE_DAYS}+ days`, never: 'No order yet', failed: 'Rejected orders' };
+const VIEW_LABEL: Record<ScoreView, string> = { all: 'All events', sold: 'Has orders', exclude: `Not selling · ${EXCLUDE_DAYS}+ days`, never: 'No order yet', failed: 'Has NLA orders' };
 const SORT_LABEL: Record<ScoreSort, string> = {
-  sales: 'Most orders', average: 'Biggest average order', money: 'Most revenue', failed: 'Most rejected', listedLongest: 'Listed longest', soonest: 'Happening soonest', lastSale: 'Latest order',
+  sales: 'Most orders', average: 'Biggest average order', money: 'Most revenue', failed: 'Most NLA orders', listedLongest: 'Listed longest', soonest: 'Happening soonest', lastSale: 'Latest order',
 };
 const STATUS: Record<ScoreStatus, { label: string; badge: string; dot: string; bar: string; link?: Partial<Params> }> = {
-  selling: { label: 'Selling now', badge: 'bg-emerald-50 text-emerald-700 ring-emerald-600/20', dot: 'bg-emerald-500', bar: 'bg-emerald-500' },
-  quiet: { label: 'Sold earlier, quiet now', badge: 'bg-amber-50 text-amber-700 ring-amber-600/20', dot: 'bg-amber-500', bar: 'bg-amber-400' },
+  selling: { label: 'Sold in the last 30 days', badge: 'bg-emerald-50 text-emerald-700 ring-emerald-600/20', dot: 'bg-emerald-500', bar: 'bg-emerald-500' },
+  quiet: { label: 'Sold before, none in 30 days', badge: 'bg-amber-50 text-amber-700 ring-amber-600/20', dot: 'bg-amber-500', bar: 'bg-amber-400' },
   never: { label: 'No order yet', badge: 'bg-orange-50 text-orange-700 ring-orange-600/20', dot: 'bg-orange-400', bar: 'bg-orange-300', link: { view: 'never' } },
   dead: { label: 'Not selling · 14+ days', badge: 'bg-rose-50 text-rose-700 ring-rose-600/20', dot: 'bg-rose-500', bar: 'bg-rose-500', link: { view: 'exclude' } },
   new: { label: 'New · too early to judge', badge: 'bg-sky-50 text-sky-700 ring-sky-600/20', dot: 'bg-sky-500', bar: 'bg-sky-400', link: { age: 'new', view: undefined } },
@@ -46,13 +48,13 @@ const marketRejectsTooMany = (m: { failRate: number; failed: number }) => tooMan
 /** The page's groups, in order: the jump bar and the group titles share these ids. */
 /** Fewer orders with a known cost than this is too few to state a margin for a marketplace. */
 const MIN_MARGIN_ORDERS = 20;
-const JUMPS = [['results', 'Results'], ['trend', 'Trend'], ['earn', 'Act on'], ['marketplaces', 'Marketplaces'], ['sells', 'What sells'], ['orders', 'Listings & NLA'], ['events', 'Events']] as const;
+const JUMPS = [['results', 'Results'], ['nla', 'NLA'], ['bring', 'Orders'], ['events', 'Events'], ['all-events', 'Every event']] as const;
 /** What each sort is for, shown in the sort menu. */
 const SORT_HINT: Record<ScoreSort, string> = {
   sales: 'Events that bring the most orders',
   average: 'Where one order is worth the most',
   money: 'Events that bring the most revenue',
-  failed: 'Where orders get rejected: fix or stop these',
+  failed: 'Where orders end as NLA: fix or stop these',
   listedLongest: 'Listed longest: judge these first',
   soonest: 'Event date closest: last chance to sell',
   lastSale: 'Most recent order',
@@ -141,8 +143,10 @@ async function Scorecard({ params }: { params: Params }) {
   const listed = new Set(data.events.filter((e) => !category || (e.eventType || 'Untyped') === category).map((e) => String(e.mapping_id)));
   // Every order, whatever became of its event. Counting only events still active made each month shrink as its
   // events were played and removed, and showed a rejection rate for a fraction of the orders. A picked category
-  // can only cover active events: a removed event's category is no longer known.
-  const everyMarket = category ? data.orders.filter((o) => listed.has(String(o.pos_event_id ?? ''))) : data.orders;
+  // takes finished events too (their kind is kept in the archive), so last month is not compared short of the
+  // events that have since been played.
+  const kindOf = category ? await eventIndex() : null;
+  const everyMarket = !kindOf ? data.orders : data.orders.filter((o) => { const e = kindOf.get(String(o.pos_event_id ?? '')); return !!e && (e.eventType || 'Untyped') === category; });
   const activeOrders = forMarket(everyMarket, market);
   const inPeriod = (o: { order_date?: string | Date | null }) => {
     const at = o.order_date ? new Date(o.order_date).getTime() : NaN;
@@ -150,7 +154,9 @@ async function Scorecard({ params }: { params: Params }) {
   };
   const total = totalsIn(activeOrders, period.from, period.to);
   // This month so far meets the same days of last month (lib/scorecard compareWith), not a whole month or its last days
-  const cmp = compareWith(period, now);
+  // The kind of a finished event is on record only since the archive began, so with a category picked earlier
+  // periods hold a fraction of their orders: no comparison is shown rather than a wrong one
+  const cmp = category ? null : compareWith(period, now);
   const prev = cmp ? totalsIn(activeOrders, cmp.from, cmp.to) : null;
   const months = monthly(activeOrders, 6);
   // Six months, oldest first, for the trend line in each headline card. The month in progress is
@@ -169,6 +175,62 @@ async function Scorecard({ params }: { params: Params }) {
     average: trend.map((m) => m.avgSale),
     rejected: trend.map((m) => (m.orders ? (m.failed / m.orders) * 100 : 0)),
   };
+  // Like for like, whatever period is picked: this month against last month to the same day, the last 7 days against
+  // the 7 before, and where the month ends at today's pace (the method that predicted past months best)
+  const race = (() => {
+    const DAYMS = 86_400_000, [cy, cm] = months[0].key.split('-').map(Number);
+    const start = easternMidnight(cy, cm - 1), end = easternMidnight(cy, cm), before = easternMidnight(cy, cm - 2);
+    const days = Math.round((end - start) / DAYMS), lastDays = Math.round((start - before) / DAYMS), elapsed = (now - start) / DAYMS, today = Math.min(days, Math.floor(elapsed) + 1);
+    const cur = Array<number>(33).fill(0), old = Array<number>(33).fill(0);
+    const sum = { now: 0, nowMoney: 0, same: 0, sameMoney: 0, last: 0, lastMoney: 0, week: 0, weekMoney: 0, weekBefore: 0, weekBeforeMoney: 0 };
+    for (const o of activeOrders) {
+      const t = o.order_date ? new Date(o.order_date).getTime() : NaN, money = o.total ?? 0;
+      if (o.status === 'rejected' || !(t <= now)) continue;
+      if (t >= start) { cur[Math.floor((t - start) / DAYMS) + 1]++; sum.now++; sum.nowMoney += money; }
+      else if (t >= before) { old[Math.floor((t - before) / DAYMS) + 1]++; sum.last++; sum.lastMoney += money; if (t - before < now - start) { sum.same++; sum.sameMoney += money; } }
+      if (t >= now - 7 * DAYMS) { sum.week++; sum.weekMoney += money; } else if (t >= now - 14 * DAYMS) { sum.weekBefore++; sum.weekBeforeMoney += money; }
+    }
+    const scale = elapsed > 0.5 ? days / elapsed : null, total = scale ? sum.now * scale : null;
+    let a = 0, b = 0;
+    const rows = Array.from({ length: Math.max(days, lastDays) }, (_, i) => {
+      const d = i + 1; a += cur[d]; b += old[d];
+      return { day: d, now: d <= today ? a : undefined, last: d <= lastDays ? b : undefined,
+        forecast: total != null && d >= today && d <= days ? (d === today ? a : Math.max(sum.now, sum.now + ((total - sum.now) * (d - elapsed)) / (days - elapsed))) : undefined };
+    });
+    return { rows, sum, total, totalMoney: scale ? sum.nowMoney * scale : null, today, thisMonth: months[0].label, lastMonth: months[1]?.label ?? 'Last month' };
+  })();
+  // Month by month for every headline number, and how many events took an order in each month
+  const soldEvents = new Map<string, Set<string>>();
+  for (const o of activeOrders) {
+    if (o.status === 'rejected' || !o.pos_event_id || !o.order_date) continue;
+    const k = monthKey(new Date(o.order_date).getTime());
+    (soldEvents.get(k) ?? soldEvents.set(k, new Set()).get(k)!).add(o.pos_event_id);
+  }
+  const monthCharts = ([
+    ['Revenue', 'money', (m) => m.avgSale * (m.orders - m.failed), true],
+    ['Orders sold', 'count', (m) => m.orders - m.failed, true],
+    ['Average order', 'money', (m) => m.avgSale, false],
+    ['NLA rate', 'percent', (m) => (m.orders ? (m.failed / m.orders) * 100 : 0), false],
+    ['Events that took an order', 'count', (m) => soldEvents.get(m.key)?.size ?? 0, false],
+  ] as Array<[string, 'money' | 'count' | 'percent', (m: (typeof months)[number]) => number, boolean]>).map(([title, format, of, adds]) => ({
+    title, format, data: trend.map((m) => ({ label: m.label.slice(0, 3), value: of(m), more: adds && m.current ? of(m) * (pace(m) - 1) : undefined, open: !adds && m.current })),
+  }));
+  // This period beside the one before it: where the orders came from and how far ahead they were placed
+  const stamp = (o: { order_date?: string | Date | null }) => (o.order_date ? new Date(o.order_date).getTime() : NaN);
+  const soldNow = activeOrders.filter(inPeriod).filter((o) => o.status !== 'rejected');
+  const soldBefore = cmp ? activeOrders.filter((o) => o.status !== 'rejected' && stamp(o) >= cmp.from && stamp(o) < cmp.to) : [];
+  // With one marketplace picked, the marketplace chart still shows them all, as the table under it does
+  const everyNow = everyMarket.filter(inPeriod).filter((o) => o.status !== 'rejected');
+  const everyBefore = cmp ? everyMarket.filter((o) => o.status !== 'rejected' && stamp(o) >= cmp.from && stamp(o) < cmp.to) : [];
+  const side = <K extends string>(keyOf: (o: (typeof activeOrders)[number]) => K | null, lists = [soldNow, soldBefore]) => {
+    const m = new Map<K, { now: number; before: number }>();
+    for (const [list, f] of [[lists[0], 'now'], [lists[1], 'before']] as const) for (const o of list) { const k = keyOf(o); if (k != null) (m.get(k) ?? m.set(k, { now: 0, before: 0 }).get(k)!)[f]++; }
+    return m;
+  };
+  const AHEAD = ['Under 3 days', '3–7 days', '1–2 weeks', '2–4 weeks', 'Over a month'];
+  const aheadOf = (o: (typeof activeOrders)[number]) => { const d = o.occurs_at && o.order_date ? (new Date(o.occurs_at).getTime() - stamp(o)) / 86_400_000 : NaN; return !(d >= 0) ? null : AHEAD[d < 3 ? 0 : d < 7 ? 1 : d < 14 ? 2 : d < 30 ? 3 : 4]; };
+  const byMarketBoth = [...side((o) => o.marketplace || 'unknown', [everyNow, everyBefore])].sort((a, b) => b[1].now + b[1].before - a[1].now - a[1].before).slice(0, 8).map(([k, v]) => ({ label: marketName(k), ...v }));
+  const byAheadBoth = (() => { const m = side(aheadOf); return AHEAD.map((k) => ({ label: k, now: m.get(k)?.now ?? 0, before: m.get(k)?.before ?? 0 })); })();
   const qty = byQuantity(activeOrders.filter(inPeriod), data.listingsByQty);
   const types = byTicketType(activeOrders.filter(inPeriod), data.listingsByType);
   const markets = byMarketplace(everyMarket.filter(inPeriod));
@@ -201,9 +263,10 @@ async function Scorecard({ params }: { params: Params }) {
   const lead = byLeadTime(all, activeOrders.filter(inPeriod));
   const leadMax = Math.max(1, ...lead.map((b) => Math.max(b.saleShare, b.listingShare)));
   const marketsCompared = compareMarkets(everyMarket.filter(inPeriod), new Map(data.events.map((e) => [String(e.mapping_id), e.eventType || 'Untyped'])));
-  const share = (n: number) => (s.orders ? (n / s.orders) * 100 : 0);
   const health = (Object.keys(STATUS) as ScoreStatus[]).map((k) => ({ key: k, n: all.filter((r) => r.status === k).length }));
   const good = total.orders - total.failed;
+  // Of every order sold in the period, not only those on events still listed
+  const share = (n: number) => (good ? (n / good) * 100 : 0);
   const prevGood = prev ? prev.orders - prev.failed : 0;
   const syncedHoursAgo = data.ordersSyncedAt ? (now - data.ordersSyncedAt) / 3_600_000 : null;
   const stale = !data.live;
@@ -255,13 +318,6 @@ async function Scorecard({ params }: { params: Params }) {
   const prevProfit = prev ? profitOf(activeOrders.filter((o) => { const t = o.order_date ? new Date(o.order_date).getTime() : NaN; return t >= cmp!.from && t < cmp!.to; })) : null;
   const costTo = data.purchasesTo ? new Date(data.purchasesTo).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'America/New_York' }) : null;
   const marginBy = new Map(marketsCompared.map((m) => [m.key, profitOf(periodOrders.filter((o) => (o.marketplace || 'unknown') === m.key))]));
-  // Selling faster or slower than a week ago, whatever period is picked: this is about now
-  // Orders pile up as the date nears, so an event is judged against what one this close usually does, not against
-  // its own last week alone. The usual build-up is read from every order on record.
-  const speedOrders = category ? everyMarket : forMarket(data.orders, market);
-  const speed = velocity(speedOrders, now, 7, 5, leadLift(data.orders)).filter((e) => e.ahead != null && e.before >= 2);
-  const faster = speed.filter((e) => e.ahead! >= 2).sort((a, b) => b.ahead! - a.ahead!).slice(0, 6);
-  const slower = speed.filter((e) => e.ahead! <= -2).sort((a, b) => a.ahead! - b.ahead!).slice(0, 6);
   const typicalOrder = medianOrder(periodOrders);
   const carried = concentration(periodOrders);
   const times = buyingTimes(periodOrders);
@@ -271,7 +327,6 @@ async function Scorecard({ params }: { params: Params }) {
   const deadSoon = all.filter((r) => r.status === 'dead' && r.daysOut != null && r.daysOut <= SOON_DAYS).sort((a, b) => (a.daysOut ?? 0) - (b.daysOut ?? 0));
   const deadFar = s.dead - deadSoon.length;
   const finalWeek = lead.filter((b) => b.key === '0-3' || b.key === '3-7').reduce((n, b) => n + b.saleShare, 0);
-  const rowOf = new Map(all.map((r) => [r.mappingId, r]));
   // Marketplaces where next to nothing of ours is up: a connection that is off, not a few failed listings
   const offMarkets = listed9.filter((m) => m.total > 0 && m.notSynced / m.total >= 0.95);
   const showProfit = profit.known >= MIN_MARGIN_ORDERS;
@@ -318,7 +373,7 @@ async function Scorecard({ params }: { params: Params }) {
         </header>
 
         {/* Filters: stay in view while scrolling */}
-        <div className="sticky top-0 z-30 -mx-1 px-1 pt-1 pb-3 bg-gradient-to-b from-slate-50 via-slate-50/95 to-slate-50/0 backdrop-blur-[2px]">
+        <div className="md:sticky md:top-0 z-30 -mx-1 px-1 pt-1 pb-3 bg-gradient-to-b from-slate-50 via-slate-50/95 to-slate-50/0 backdrop-blur-[2px]">
           <div className="bg-white/90 backdrop-blur-md rounded-2xl ring-1 ring-slate-200 shadow-[0_1px_2px_rgba(15,23,42,0.04),0_8px_24px_-12px_rgba(15,23,42,0.12)]">
             <div className="flex flex-wrap items-center gap-x-4 gap-y-2 px-3 py-2.5">
               <nav aria-label="Period" className="flex gap-0.5 rounded-xl bg-slate-100/80 p-0.5 overflow-x-auto max-w-full [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
@@ -366,7 +421,7 @@ async function Scorecard({ params }: { params: Params }) {
               })()}
             </div>
             <nav aria-label="Jump to a part of this page" className="flex items-center gap-1 px-3 py-1.5 border-t border-slate-100 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-              <span className="text-[11px] font-medium uppercase tracking-wide text-slate-400 mr-1 whitespace-nowrap">Jump to</span>
+              <span className="text-xs text-slate-400 mr-1 whitespace-nowrap">Jump to</span>
               {JUMPS.map(([id, label]) => (
                 <a key={id} href={`#${id}`} className="px-2.5 py-1 text-xs font-medium rounded-lg text-slate-600 whitespace-nowrap hover:bg-slate-100 hover:text-slate-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500">{label}</a>
               ))}
@@ -380,28 +435,27 @@ async function Scorecard({ params }: { params: Params }) {
         </div>
 
 
-        <GroupTitle id="results" title="How did we do?" hint="What the period brought in" />
-        {/* What the period brought in */}
-        <section aria-label="Results" className={`grid grid-cols-2 ${showProfit ? 'lg:grid-cols-5' : 'lg:grid-cols-4'} gap-3 sm:gap-4`}>
-          <Kpi icon={<DollarSign className="w-4 h-4" />} tone="text-emerald-600 bg-emerald-50" label="Revenue" value={moneyShort(revenue)} exact={money(revenue)} spark={sparks.revenue}
+        {/* What the period brought in: the one dark band on the page, so the eye starts here */}
+        <section id="results" aria-label="Results" className={`scroll-mt-32 rounded-3xl overflow-hidden bg-slate-800 grid grid-cols-2 ${showProfit ? 'lg:grid-cols-5' : 'lg:grid-cols-4'} gap-px`}>
+          <Kpi hero icon={<DollarSign className="w-4 h-4" />} tone="text-emerald-600 bg-emerald-50" label="Revenue" value={moneyShort(revenue)} exact={money(revenue)} spark={sparks.revenue}
             delta={prev ? change(revenue, prev.avgSale * prevGood) : null} compare={compareLabel}
             note="from the orders sold" />
           {showProfit && (
-            <Kpi icon={<DollarSign className="w-4 h-4" />} tone="text-emerald-600 bg-emerald-50" label="Profit after ticket cost" value={moneyShort(profit.profit)} exact={money(profit.profit)}
+            <Kpi hero icon={<DollarSign className="w-4 h-4" />} tone="text-emerald-600 bg-emerald-50" label="Profit after ticket cost" value={moneyShort(profit.profit)} exact={money(profit.profit)}
               delta={profit.known && prevProfit?.known && prevProfit.margin != null && profit.margin != null ? profit.margin - prevProfit.margin : null} points compare={compareLabel ? `margin ${compareLabel}` : null}
               red={profit.known > 0 && profit.profit < 0}
               note={`${(profit.margin ?? 0).toFixed(1)}% margin · ticket cost known for ${num(profit.known)} of ${num(profit.sold)} orders`}
             noteTitle={`On the orders with a known cost: ${money(profit.revenue)} sold, ${money(profit.cost)} paid for the tickets. Orders without a known cost are left out. Marketplace fees are not subtracted.`} />
           )}
-          <Kpi icon={<TrendingUp className="w-4 h-4" />} tone="text-emerald-600 bg-emerald-50" label="Orders sold" value={num(good)} spark={sparks.orders}
+          <Kpi hero icon={<TrendingUp className="w-4 h-4" />} tone="text-emerald-600 bg-emerald-50" label="Orders sold" value={num(good)} spark={sparks.orders}
             delta={prev ? change(good, prevGood) : null} compare={compareLabel}
             note={`${total.seatsPerSale.toFixed(1)} tickets per order`} />
-          <Kpi icon={<Tag className="w-4 h-4" />} tone="text-sky-600 bg-sky-50" label="Average order" value={good ? money(total.avgSale) : '—'} spark={sparks.average}
+          <Kpi hero icon={<Tag className="w-4 h-4" />} tone="text-sky-600 bg-sky-50" label="Average order" value={good ? money(total.avgSale) : '—'} spark={sparks.average}
             delta={prev ? change(total.avgSale, prev.avgSale) : null} compare={compareLabel}
             note={typicalOrder != null && total.avgSale > typicalOrder * 1.3 ? `half of orders are under ${money(typicalOrder)}: a few large ones lift the average` : 'revenue ÷ orders sold'} />
-          <Kpi icon={<XCircle className="w-4 h-4" />} tone="text-rose-600 bg-rose-50" label="Orders we could not fill" value={`${total.failRate.toFixed(1)}%`} spark={sparks.rejected} lowerIsBetterSpark
+          <Kpi hero icon={<XCircle className="w-4 h-4" />} tone="text-rose-600 bg-rose-50" label="NLA orders" value={`${total.failRate.toFixed(1)}%`} spark={sparks.rejected} lowerIsBetterSpark
             delta={prev && prev.orders ? total.failRate - prev.failRate : null} points lowerIsBetter compare={compareLabel}
-            note={`${num(total.failed)} rejected of ${num(total.orders)}, worth ${money(rejectedValue)}${troubled ? ` · ${num(troubled)} delivery problems` : ''}`} red={tooManyRejected(total.failRate)} href="#marketplaces" />
+            note={`${num(total.failed)} of ${num(total.orders)} orders ended as NLA so far (seats gone), worth ${money(rejectedValue)}${troubled ? ` · ${num(troubled)} delivery problems` : ''}`} red={tooManyRejected(total.failRate)} href="#nla" />
         </section>
         {!showProfit && good > 0 && (
           <p className="-mt-2 text-xs text-slate-500">
@@ -414,13 +468,13 @@ async function Scorecard({ params }: { params: Params }) {
           </p>
         )}
 
-        <GroupTitle id="trend" title="Is it getting better?" hint={monthYoung ? `${monthName} has only just started: too early to compare it with last month` : mtd && mtdBeforeGood ? `${monthName} so far: ${num(mtdGood)} orders, against ${num(mtdBeforeGood)} in the same days of last month (${mtd.label.slice(3)})` : 'Month by month, and how the events we list today are doing'} />
+        <GroupTitle sub id="trend" title="Is it getting better?" hint={monthYoung ? `${monthName} has only just started: too early to compare it with last month` : mtd && mtdBeforeGood ? `${monthName} so far: ${num(mtdGood)} orders, against ${num(mtdBeforeGood)} in the same days of last month (${mtd.label.slice(3)})` : 'Month by month, and how the events we list today are doing'} />
         <div className="grid lg:grid-cols-5 2xl:grid-cols-3 gap-4">
           <Card className="lg:col-span-3 2xl:col-span-2" title="Orders by month" icon={<TrendingUp className="w-4 h-4" />} subtitle="Every order placed in each month. Click a month to see only that month.">
             <MonthChart months={[...months].reverse()} picked={period.key} now={now} sameDays={mtd && mtdBeforeGood && !monthYoung ? { d: change(mtdGood, mtdBeforeGood), label: mtd.label.slice(3) } : null} href={(k) => href({ period: k === thisMonth ? undefined : k, page: undefined })} />
           </Card>
         {/* Portfolio health */}
-        <Card className="lg:col-span-2 2xl:col-span-1" title="How are our active events doing?" icon={<Activity className="w-4 h-4" />} subtitle="Each event we list today falls in one group: selling now, sold earlier but quiet now, no order yet, not selling for 14+ days, or too new to judge.">
+        <Card className="lg:col-span-2 2xl:col-span-1" title="How are our active events doing?" icon={<Activity className="w-4 h-4" />} subtitle="Each event we list today falls in one group: took an order in the last 30 days, sold before but not in the last 30 days, no order yet, not selling for 14+ days, or too new to judge.">
           <div className="flex h-3 rounded-full overflow-hidden bg-slate-100 gap-0.5" role="img"
             aria-label={health.map((h) => `${STATUS[h.key].label} ${h.n}`).join(', ')}>
             {health.filter((h) => h.n).map((h) => (
@@ -467,44 +521,67 @@ async function Scorecard({ params }: { params: Params }) {
         </Card>
         </div>
 
-        <Suspense fallback={null}><AiOutlook orders={seesOrders} /></Suspense>
-
-        {/* Where more could be earned: each card is one thing to act on, and opens its list */}
-        <GroupTitle id="earn" title="What should we act on?" hint="Where there is more to earn. Each card opens its list." />
-        <section aria-label="Where there is more to earn">
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-            {!category && (
-              <Kpi icon={<CalendarClock className="w-4 h-4" />} tone="text-amber-700 bg-amber-50" label="Selling events we stopped" value={moneyShort(stoppedRevenue)} exact={money(stoppedRevenue)}
-                note={stoppedSelling.length
-                  ? `sold this period by ${evs(stoppedSelling)} that have not taken place yet and are not listed now`
-                  : 'every event that sold and has not taken place yet is listed'}
-                action={stoppedSelling.length ? 'Review them and switch the good ones back on' : undefined}
-                href="#every-event" />
-            )}
-            <Kpi icon={<CircleSlash className="w-4 h-4" />} tone="text-rose-600 bg-rose-50" label={`Not selling, within ${SOON_DAYS} days of the event`} value={num(deadSoon.length)}
-              note={`listed ${EXCLUDE_DAYS}+ days without one order, and the date is close${deadFar ? ` · ${num(deadFar)} more are further out, where quiet is normal` : ''}`}
-              action={deadSoon.length ? 'Reprice or remove them' : undefined} href={`${href({ view: 'exclude', sort: 'soonest', page: undefined })}#all-events`} />
-            {!category && bestKind && (
-              <Kpi icon={<LayoutGrid className="w-4 h-4" />} tone="text-violet-700 bg-violet-50" label="Earns most per listing" value={bestKind.key}
-                note={`${cents(bestKind.perListing)} a listing${biggestKind && biggestKind.key !== bestKind.key ? ` · ${biggestKind.key}, our biggest, earns ${cents(biggestKind.perListing)}` : ''}`}
-                action={`Add more ${bestKind.key} events`} href="#kinds" />
-            )}
-            {offMarkets.length > 0
-              ? <Kpi icon={<Store className="w-4 h-4" />} tone="text-amber-700 bg-amber-50" label="Marketplaces with none of our listings" value={offMarkets.length === 1 ? marketName(offMarkets[0].key) : `${offMarkets.length} marketplaces`}
-                  note={`${offMarkets.map((m) => marketName(m.key)).join(', ')}: nothing is on sale there, so nothing can sell there`}
-                  action="Check the connection in Automatiq" href="#listed" />
-              : leastLive && (leastLive.notSynced / leastLive.total >= 0.05
-              ? <Kpi icon={<Store className="w-4 h-4" />} tone="text-amber-700 bg-amber-50" label="Not on sale everywhere" value={marketName(leastLive.key)}
-                  note={`${num(leastLive.notSynced)} listings (${pct((leastLive.notSynced / leastLive.total) * 100)}) are not up there, so cannot sell there`}
-                  action="Check this connection in Automatiq" href="#listed" />
-              : <Kpi icon={<Store className="w-4 h-4" />} tone="text-emerald-600 bg-emerald-50" label="On sale everywhere" value="Yes"
-                  note="every marketplace has 95% or more of our listings up" href="#listed" />)}
+        {category ? (
+          <p className="text-sm text-slate-600 bg-amber-50 ring-1 ring-amber-200 rounded-xl px-4 py-3">Comparisons with earlier months are hidden while a category is picked: the kind of an event that has already been played is on record only for recent weeks, so earlier months would show a fraction of their {category} orders. <Link href={href({ category: undefined, page: undefined })} className="font-medium text-indigo-700 hover:underline">Show all categories</Link></p>
+        ) : (
+          <>
+        <section aria-label="Like for like" className="bg-white rounded-2xl ring-1 ring-slate-200/80 p-4 sm:p-5">
+          <h2 className="text-sm font-semibold text-slate-900">{race.thisMonth} against {race.lastMonth}, to the same day</h2>
+          <p className="text-xs text-slate-500 mt-0.5">Orders added up day by day, so day {race.today} of this month is set against day {race.today} of last month. These three comparisons are always about now, whatever period is picked above.</p>
+          <div className="mt-4 grid gap-6 lg:grid-cols-3 [&>div]:min-w-0">
+            <div className="lg:col-span-2"><MonthRace data={race.rows} thisMonth={race.thisMonth} lastMonth={race.lastMonth} /></div>
+            <dl className="grid grid-cols-1 sm:grid-cols-3 lg:grid-cols-1 gap-4 content-start">
+              {([
+                ['This month so far', race.sum.now, race.sum.nowMoney, race.sum.same, `${race.lastMonth} had ${num(race.sum.same)} by the same day`],
+                ['Last 7 days', race.sum.week, race.sum.weekMoney, race.sum.weekBefore, `the 7 days before had ${num(race.sum.weekBefore)}`],
+                ...(race.total != null ? [['Expected by month end', Math.round(race.total), race.totalMoney ?? 0, race.sum.last, `${race.lastMonth} ended on ${num(race.sum.last)}. This is today's pace carried to the end of the month: a rough guide in the first ten days (in past months it was off by 20% to 45%), within about 10% by day 20`] as const] : []),
+              ] as ReadonlyArray<readonly [string, number, number, number, string]>).map(([label, value, cash, base, note]) => {
+                const d = base ? Math.round(((value - base) / base) * 100) : null;
+                return (
+                  <div key={label} className="border-l-2 border-slate-200 pl-3">
+                    <dt className="text-xs text-slate-500">{label}</dt>
+                    <dd className="mt-0.5 flex flex-wrap items-baseline gap-x-2">
+                      <span className="text-2xl font-semibold tracking-tight tabular-nums text-slate-950">{num(value)}</span>
+                      <span className="text-sm text-slate-500">orders · {moneyShort(cash)}</span>
+                      {d != null && <span className={`text-xs font-medium px-1.5 py-0.5 rounded-md ${d >= 0 ? 'bg-emerald-50 text-emerald-700' : 'bg-rose-50 text-rose-700'}`}>{d >= 0 ? '+' : '−'}{Math.abs(d)}%</span>}
+                    </dd>
+                    <dd className="text-xs text-slate-500 mt-0.5">{note}</dd>
+                  </div>);
+              })}
+            </dl>
           </div>
         </section>
 
-        <GroupTitle id="marketplaces" title="Where do orders come from?" hint={topMarket ? `${marketName(topMarket.key)} brings ${pct(topMarket.share)} of orders · ${redMarkets ? `${redMarkets} with rejections above 1%` : 'none with rejections above 1%'}` : 'Orders and rejections on each one'} />
+        <section aria-label="Month by month" className="bg-white rounded-2xl ring-1 ring-slate-200/80 p-4 sm:p-5">
+          <h2 className="text-sm font-semibold text-slate-900">Every number, month by month</h2>
+          <p className="text-xs text-slate-500 mt-0.5">The last six months side by side. Pale means not final: for revenue and orders it is what this month would still add at today&rsquo;s pace; for the other three, this month&rsquo;s whole bar is pale because the month is not over.</p>
+          <div className="mt-4 grid gap-x-6 gap-y-5 sm:grid-cols-2 xl:grid-cols-5 [&>div]:min-w-0">
+            {monthCharts.map((c) => (
+              <div key={c.title}><h3 className="text-xs font-medium text-slate-600">{c.title}</h3><div className="mt-1"><MonthBars data={c.data} format={c.format} /></div></div>
+            ))}
+          </div>
+        </section>
+          </>
+        )}
+
+        {/* NLA: everything about orders we could not fill, in one place */}
+        {seesOrders && <GroupTitle id="nla" title="What brings NLA orders?" hint="Orders we could not fill because the seats were gone: how often, on which marketplace, how close to the event, and which open orders to buy first" />}
+        {seesOrders && <Suspense fallback={null}><AiOutlook bare orders events={false} /></Suspense>}
+
+        <GroupTitle id="bring" title="What brings orders?" hint={topMarket ? `${marketName(topMarket.key)} brings ${pct(topMarket.share)} of orders · ${redMarkets ? `${redMarkets} with NLA above 1%` : 'none with NLA above 1%'}` : 'Orders and rejections on each one'} />
+        <Suspense fallback={null}><AiOutlook bare orders={false} /></Suspense>
         {/* Markets side by side: what each one buys */}
-        <section aria-label="Markets compared" className="bg-white rounded-2xl ring-1 ring-slate-200 shadow-sm overflow-hidden">
+        {cmp && soldBefore.length > 0 && (
+          <section aria-label="This period against the one before" className="bg-white rounded-2xl ring-1 ring-slate-200/80 p-4 sm:p-5">
+            <h2 className="text-sm font-semibold text-slate-900">Where orders came from, against the period before</h2>
+            <p className="text-xs text-slate-500 mt-0.5">{num(soldNow.length)} orders in this period, {num(soldBefore.length)} in the one it is compared with ({cmp.label.replace(/^vs /, '')}). Hover a bar for the change.</p>
+            <div className="mt-4 grid gap-8 lg:grid-cols-2 [&>div]:min-w-0">
+              <div><h3 className="text-xs font-medium text-slate-600">By marketplace</h3><CompareBars data={byMarketBoth} now="This period" before="The period before" /></div>
+              <div><h3 className="text-xs font-medium text-slate-600">By how far ahead of the event the order came</h3><CompareBars data={byAheadBoth} now="This period" before="The period before" /></div>
+            </div>
+          </section>
+        )}
+        <section id="marketplaces" aria-label="Markets compared" className="scroll-mt-32 bg-white rounded-2xl ring-1 ring-slate-200/80 overflow-hidden">
           <div className="px-4 sm:px-5 pt-4 pb-3 flex flex-wrap items-baseline justify-between gap-2">
             <h2 className="text-sm font-semibold text-slate-900 flex items-center gap-1.5"><Store className="w-4 h-4 text-slate-400" aria-hidden />Marketplaces side by side</h2>
             <p className="text-xs text-slate-500">For each marketplace: how much it sells, how often an order fails, how far ahead buyers book, and whether it takes our cheap or our expensive seats · {period.label}{category && ` · ${category}`}</p>
@@ -520,7 +597,7 @@ async function Scorecard({ params }: { params: Params }) {
                   {showMargin && <th scope="col" title="Profit after ticket cost, as a share of what the buyer paid, on the orders whose ticket cost is known. The small number is how many orders that is. Marketplace fees not included." className="px-4 py-2 text-right whitespace-nowrap">Margin</th>}
                   <th scope="col" title="Revenue divided by the number of tickets sold. Orange: well below what a ticket usually sells for across our marketplaces." className="hidden md:table-cell px-4 py-2 text-right whitespace-nowrap">Per ticket</th>
                   <th scope="col" title="Tickets sold divided by the number of orders sold" className="hidden lg:table-cell px-4 py-2 text-right whitespace-nowrap">Tickets per order</th>
-                  <th scope="col" title="Orders we had to reject: their share of that marketplace's orders, then how many. Red when above 1%." className="px-4 py-2 text-right whitespace-nowrap">Rejected</th>
+                  <th scope="col" title="Orders we had to reject: their share of that marketplace's orders, then how many. Red when above 1%." className="px-4 py-2 text-right whitespace-nowrap">NLA</th>
                   <th scope="col" title="How many days before the event its buyers usually order" className="hidden md:table-cell px-4 py-2 text-right whitespace-nowrap">Days ahead</th>
                   {showSeats && <th scope="col" className="px-4 py-2 whitespace-nowrap min-w-[11rem]" title="Where its sales sit among all sales of the same events: left = our cheapest seats, right = our dearest">Seats it takes</th>}
                   <th scope="col" title="The kind of event it sells most" className="hidden xl:table-cell px-4 py-2 whitespace-nowrap">Top category</th>
@@ -579,71 +656,9 @@ async function Scorecard({ params }: { params: Params }) {
           </div>
         </section>
 
-        {/* Where our listings are actually live */}
-        <section id="listed" aria-label="Where it is listed" className="bg-white rounded-2xl ring-1 ring-slate-200 shadow-sm overflow-hidden">
-          <div className="px-4 sm:px-5 pt-4 pb-3 flex flex-wrap items-baseline justify-between gap-2">
-            <h2 className="text-sm font-semibold text-slate-900">Are our listings on sale on every marketplace?</h2>
-            <p className="text-xs text-slate-500">
-              {data.listingStatus
-                ? (() => {
-                    // The rows count listings on events still active today; say that number, not the snapshot's whole total
-                    const counted = Math.max(0, ...listed9.map((m) => m.total));
-                    const left = data.listingStatus.listings - counted;
-                    const ageH = (Date.now() - new Date(data.listingStatus.at).getTime()) / 3_600_000;
-                    return (
-                      <>
-                        Of {num(counted)} listings on {category ? `${category} events` : 'events active today'}, how many are live on each market
-                        {!category && left > 0 && <> ({num(left)} more were on events since stopped)</>}
-                        {' · '}read {ageH < 1 ? 'under an hour ago' : ageH < 36 ? `${Math.round(ageH)} hour${Math.round(ageH) === 1 ? '' : 's'} ago` : day(new Date(data.listingStatus.at).toISOString())}
-                        {ageH > 36 && <span className="ml-1.5 font-medium text-amber-700">· {Math.floor(ageH / 24)} days old: the read has not succeeded since</span>}
-                      </>
-                    );
-                  })()
-                : 'Automatiq is read every few hours; the first reading appears about 20 minutes after deploying.'}
-            </p>
-          </div>
-          {listed9.length > 0 && (
-            <div className="overflow-x-auto">
-              <table className="min-w-full text-sm">
-                <caption className="sr-only">Per marketplace: listings live, excluded and not synced, and how many of the not synced carry an error</caption>
-                <thead>
-                  <tr className="text-left text-[11px] uppercase tracking-wide font-medium text-slate-500 bg-slate-50/70">
-                    <th scope="col" title="The marketplace" className="px-4 py-2">Market</th>
-                    <th scope="col" title="Listings on sale there right now" className="px-4 py-2 w-1/3">Live</th>
-                    <th scope="col" title="Kept off on purpose, by a note such as -gotick or a marketplace setting" className="px-4 py-2 text-right">Excluded</th>
-                    <th scope="col" title="Automatiq holds these but has not put them up there" className="px-4 py-2 text-right whitespace-nowrap">Not synced</th>
-                    <th scope="col" className="px-4 py-2 text-right whitespace-nowrap" title="Part of Not synced, not in addition to it">of which failing</th>
-                    <th scope="col" title="The reason Automatiq gives most often when a listing fails" className="hidden md:table-cell px-4 py-2">Commonest error</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {listed9.map((m) => (
-                    <tr key={m.key} className={market === m.key ? 'bg-violet-50/60' : 'hover:bg-slate-50/70'}>
-                      <th scope="row" className="px-4 py-2.5 text-left font-medium text-slate-800 whitespace-nowrap">{marketName(m.key)}</th>
-                      <td className="px-4 py-2.5">
-                        <div className="flex items-center gap-2">
-                          <div className="h-2 flex-1 rounded-full bg-slate-100 overflow-hidden" role="img" aria-label={`${pct(m.liveShare)} live`}>
-                            <div className={`h-full rounded-full ${m.liveShare >= 90 ? 'bg-emerald-500' : m.liveShare >= 60 ? 'bg-amber-400' : 'bg-rose-500'}`} style={{ width: `${m.liveShare}%` }} />
-                          </div>
-                          <span className="w-24 text-xs tabular-nums text-slate-700 whitespace-nowrap">{pct(m.liveShare)} · {num(m.live)}</span>
-                        </div>
-                      </td>
-                      <td className="px-4 py-2.5 text-right tabular-nums text-slate-700">{num(m.excluded)}</td>
-                      <td className={`px-4 py-2.5 text-right tabular-nums ${m.notSynced > m.total * 0.1 ? 'text-rose-700 font-medium' : 'text-slate-700'}`}>{num(m.notSynced)}</td>
-                      <td className="px-4 py-2.5 text-right tabular-nums text-slate-700">{num(m.errors)}</td>
-                      <td className="hidden md:table-cell px-4 py-2.5 text-xs text-slate-500 max-w-xs truncate" title={m.topError ?? undefined}>{m.topError ?? '—'}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-          <p className="px-4 sm:px-5 py-3 text-xs text-slate-500 border-t border-slate-100">A listing that is not live on a market cannot sell there. Excluded: kept off on purpose (a note such as -gotick, or a market setting). Not synced: Automatiq has not put it up.</p>
-        </section>
-
         <Fold id="sells" title="What sells?" hint="By kind of event, by how close to the event, by order size and by ticket type">
         {/* By category */}
-        <section id="kinds" aria-label="By category" className="bg-white rounded-2xl ring-1 ring-slate-200 shadow-sm overflow-hidden">
+        <section id="kinds" aria-label="By category" className="bg-white rounded-2xl ring-1 ring-slate-200/80 overflow-hidden">
           <div className="px-4 sm:px-5 pt-4 pb-3 flex flex-wrap items-baseline justify-between gap-2">
             <h2 className="text-sm font-semibold text-slate-900 flex items-center gap-1.5"><LayoutGrid className="w-4 h-4 text-slate-400" aria-hidden />Which kinds of events sell</h2>
             <p className="text-xs text-slate-500">What each kind brings in, and what one listing of it earns · {period.label}{market && ` · ${marketName(market)}`}. Click one to focus the page.</p>
@@ -654,12 +669,12 @@ async function Scorecard({ params }: { params: Params }) {
               <thead>
                 <tr className="text-left text-[11px] uppercase tracking-wide font-medium text-slate-500 bg-slate-50/70">
                   <th scope="col" title="The kind of event" className="px-4 py-2">Category</th>
-                  <th scope="col" title="Orders sold for this kind of event, divided by all orders sold in the period" className="hidden sm:table-cell px-4 py-2 w-1/4">Share of orders</th>
+                  <th scope="col" title="Orders sold for this kind of event, divided by the orders sold on events we list now. Orders on events that have finished or were stopped are not in this table." className="hidden sm:table-cell px-4 py-2 w-1/4">Share of orders</th>
                   <th scope="col" title="Orders sold" className="px-4 py-2 text-right">Orders sold</th>
                   <th scope="col" title="Active events of this kind with at least one order" className="px-4 py-2 text-right whitespace-nowrap">Events with an order</th>
                   <th scope="col" title="Revenue divided by the number of orders sold" className="hidden md:table-cell px-4 py-2 text-right whitespace-nowrap">Average order</th>
                   <th scope="col" title="Revenue in the period divided by the listings we carry for this kind. Higher means each listing earns more: add more of these." className="px-4 py-2 text-right whitespace-nowrap">Earned per listing</th>
-                  <th scope="col" title="Share of this kind's orders that we had to reject" className="hidden md:table-cell px-4 py-2 text-right whitespace-nowrap">Rejected</th>
+                  <th scope="col" title="Share of this kind's orders that we had to reject" className="hidden md:table-cell px-4 py-2 text-right whitespace-nowrap">NLA</th>
                   <th scope="col" title="Events listed 14 days or more without a single order" className="px-4 py-2 text-right whitespace-nowrap">Not selling 14+ days</th>
                 </tr>
               </thead>
@@ -703,7 +718,7 @@ async function Scorecard({ params }: { params: Params }) {
         </section>
 
         {/* When sales happen, against where the inventory sits */}
-        <section aria-label="When sales happen" className="bg-white rounded-2xl ring-1 ring-slate-200 shadow-sm overflow-hidden">
+        <section aria-label="When sales happen" className="bg-white rounded-2xl ring-1 ring-slate-200/80 overflow-hidden">
           <div className="px-4 sm:px-5 pt-4 pb-3 flex flex-wrap items-baseline justify-between gap-2">
             <h2 className="text-sm font-semibold text-slate-900">How close to the event do tickets sell?</h2>
             <p className="text-xs text-slate-500">How long before the event buyers buy, next to where our listings sit today · {period.label}{market && ` · ${marketName(market)}`}{category && ` · ${category}`}</p>
@@ -830,50 +845,58 @@ async function Scorecard({ params }: { params: Params }) {
         </Fold>
 
         {/* Orders read through the listing each one sold from; every order is on its own page */}
-        <GroupTitle id="orders" title="Which listings bring orders, and which fail?" hint="Each order traced back to the listing it sold from" />
+        <GroupTitle sub id="orders" title="Which listings bring orders, and which fail?" hint="Each order traced back to the listing it sold from" />
         <Suspense fallback={<div className="h-64 rounded-2xl ring-1 ring-slate-200 bg-slate-50 animate-pulse" />}>
           <OrdersListings from={period.from} to={period.to} market={market || undefined} periodKey={period.key} />
         </Suspense>
 
         <GroupTitle id="events" title="Which events?" hint={carried.events >= 20 ? `Half of the revenue comes from ${num(carried.half)} of the ${num(carried.events)} events that sold` : 'Which are ahead, which sell most, and which to drop'} />
-        {/* Speed: which events picked up or fell off against the week before */}
-        <div className="grid lg:grid-cols-2 gap-4">
-          {([['Selling better than usual', 'More orders this week than an event this close to its date usually gets. The price may have room to go up.', faster, 'text-emerald-700', 'No event is clearly ahead of the usual pace this week.'],
-            ['Selling worse than usual', 'Fewer orders this week than an event this close to its date usually gets. Check its price against the market.', slower, 'text-rose-700', 'No event is clearly behind the usual pace this week.']] as const).map(([title, sub, list, cls, none]) => (
-            <Card key={title} title={title} icon={<Activity className="w-4 h-4" />} subtitle={sub}>
-              {list.length === 0 ? <p className="text-sm text-slate-500">{none}</p> : (
-                <ol className="divide-y divide-slate-100 -my-1">
-                  {list.map((e) => {
-                    const r = rowOf.get(e.key);
-                    return (
-                      <li key={e.key} className="flex items-center justify-between gap-3 py-2">
-                        <span className="min-w-0">
-                          {r ? <Link href={`/dashboard/scorecard/${r.id}`} className="block truncate text-sm font-medium text-slate-800 hover:text-indigo-700">{r.name}</Link>
-                            : <span className="block truncate text-sm font-medium text-slate-800">{e.name || 'Event no longer listed'}</span>}
-                          <span className="block text-xs text-slate-500">{e.daysOut != null && <>{inDays(e.daysOut)} · </>}{num(e.now)} orders this week, about {num(Math.round(e.expected ?? 0))} expected · {num(e.before)} the week before{r ? '' : ' · not listed now'}</span>
-                        </span>
-                        <span className={`shrink-0 text-sm font-semibold tabular-nums ${cls}`} title="Orders this week against what was expected">{(e.ahead ?? 0) > 0 ? '+' : '−'}{num(Math.abs(Math.round(e.ahead ?? 0)))}</span>
-                      </li>
-                    );
-                  })}
-                </ol>
-              )}
-            </Card>
-          ))}
-        </div>
+
+        {/* Where more could be earned: each card is one thing to act on, and opens its list */}
+        <GroupTitle sub id="earn" title="What should we act on?" hint="Where there is more to earn. Each card opens its list." />
+        <section aria-label="Where there is more to earn">
+          <div className="grid grid-cols-2 lg:grid-cols-[repeat(auto-fit,minmax(15rem,1fr))] gap-3 sm:gap-4">
+            {!category && (
+              <Kpi icon={<CalendarClock className="w-4 h-4" />} tone="text-amber-700 bg-amber-50" label="Selling events we stopped" value={moneyShort(stoppedRevenue)} exact={money(stoppedRevenue)}
+                note={stoppedSelling.length
+                  ? `sold this period by ${evs(stoppedSelling)} that have not taken place yet and are not listed now`
+                  : 'every event that sold and has not taken place yet is listed'}
+                action={stoppedSelling.length ? 'Review them and switch the good ones back on' : undefined}
+                href="#every-event" />
+            )}
+            <Kpi icon={<CircleSlash className="w-4 h-4" />} tone="text-rose-600 bg-rose-50" label={`Not selling, within ${SOON_DAYS} days of the event`} value={num(deadSoon.length)}
+              note={`listed ${EXCLUDE_DAYS}+ days without one order, and the date is close${deadFar ? ` · ${num(deadFar)} more are further out, where quiet is normal` : ''}`}
+              action={deadSoon.length ? 'Reprice or remove them' : undefined} href={`${href({ view: 'exclude', sort: 'soonest', page: undefined })}#all-events`} />
+            {!category && bestKind && (
+              <Kpi icon={<LayoutGrid className="w-4 h-4" />} tone="text-violet-700 bg-violet-50" label="Earns most per listing" value={bestKind.key}
+                note={`${cents(bestKind.perListing)} a listing${biggestKind && biggestKind.key !== bestKind.key ? ` · ${biggestKind.key}, our biggest, earns ${cents(biggestKind.perListing)}` : ''}`}
+                action={`Add more ${bestKind.key} events`} href="#kinds" />
+            )}
+            {offMarkets.length > 0
+              ? <Kpi icon={<Store className="w-4 h-4" />} tone="text-amber-700 bg-amber-50" label="Marketplaces with none of our listings" value={offMarkets.length === 1 ? marketName(offMarkets[0].key) : `${offMarkets.length} marketplaces`}
+                  note={`${offMarkets.map((m) => marketName(m.key)).join(', ')}: nothing is on sale there, so nothing can sell there`}
+                  action="Check the connection in Automatiq" href="#listed" />
+              : leastLive && (leastLive.notSynced / leastLive.total >= 0.05
+              ? <Kpi icon={<Store className="w-4 h-4" />} tone="text-amber-700 bg-amber-50" label="Not on sale everywhere" value={marketName(leastLive.key)}
+                  note={`${num(leastLive.notSynced)} listings (${pct((leastLive.notSynced / leastLive.total) * 100)}) are not up there, so cannot sell there`}
+                  action="Check this connection in Automatiq" href="#listed" />
+              : <Kpi icon={<Store className="w-4 h-4" />} tone="text-emerald-600 bg-emerald-50" label="On sale everywhere" value="Yes"
+                  note="every marketplace has 95% or more of our listings up" href="#listed" />)}
+          </div>
+        </section>
 
         {/* Leaderboards */}
-        <div className={`grid ${mostFailed.length ? 'lg:grid-cols-3' : 'lg:grid-cols-2'} gap-4`}>
+        <div className={`grid ${mostFailed.length ? 'lg:grid-cols-3' : 'lg:grid-cols-2'} gap-4 [&>*]:min-w-0`}>
           <Board title="Best-selling events" subtitle={market ? `Each event's share of orders on ${marketName(market)}` : 'Each event\'s share of all our orders'} more={href({ view: 'sold', sort: undefined, page: undefined })}
             empty="No sales yet." rows={topSellers} barCls="bg-emerald-500"
             line={(r) => `${num(r.orders)} sales · ${money(r.avgSale)} avg${r.marketplaces[0] ? ` · mostly ${marketName(r.marketplaces[0].key)}` : ''}`}
             value={(r) => <span className="text-slate-900">{pct(share(r.orders))}</span>}
             bar={(r) => r.orders / (topSellers[0]?.orders || 1)} />
           {mostFailed.length > 0 && (
-            <Board title="Events with the most unfilled orders" subtitle="Orders we had to reject" more={href({ view: 'failed', sort: 'failed', page: undefined })}
-              empty="No failed sales." rows={mostFailed} barCls="bg-rose-500"
-              line={(r) => `${r.failed} of ${r.orders + r.failed} sales failed`}
-              value={(r) => <span className="text-rose-600">{Math.round(r.failRate)}%</span>}
+            <Board title="Events with the most NLA orders" subtitle="Orders we could not fill: the seats were gone" more={href({ view: 'failed', sort: 'failed', page: undefined })}
+              empty="No NLA orders." rows={mostFailed} barCls="bg-rose-500"
+              line={(r) => `${r.failed} of ${r.orders + r.failed} orders ended as NLA`}
+              value={(r) => <span className="text-rose-600">{r.failed} NLA</span>}
               bar={(r) => r.failed / (mostFailed[0]?.failed || 1)} />
           )}
           <Board title="Events to reprice or remove" subtitle={`No order in ${EXCLUDE_DAYS}+ days of listing, and the event is within ${SOON_DAYS} days`} more={href({ view: 'exclude', sort: 'soonest', page: undefined })}
@@ -887,6 +910,68 @@ async function Scorecard({ params }: { params: Params }) {
             value={(r) => <span className="text-rose-700 whitespace-nowrap">{inDays(r.daysOut ?? 0)}</span>}
             bar={(r) => 1 - Math.max(0, r.daysOut ?? 0) / SOON_DAYS} />
         </div>
+
+        {/* Where our listings are actually live */}
+        <section id="listed" aria-label="Where it is listed" className="bg-white rounded-2xl ring-1 ring-slate-200/80 overflow-hidden">
+          <div className="px-4 sm:px-5 pt-4 pb-3 flex flex-wrap items-baseline justify-between gap-2">
+            <h2 className="text-sm font-semibold text-slate-900">Are our listings on sale on every marketplace?</h2>
+            <p className="text-xs text-slate-500">
+              {data.listingStatus
+                ? (() => {
+                    // The rows count listings on events still active today; say that number, not the snapshot's whole total
+                    const counted = Math.max(0, ...listed9.map((m) => m.total));
+                    const left = data.listingStatus.listings - counted;
+                    const ageH = (Date.now() - new Date(data.listingStatus.at).getTime()) / 3_600_000;
+                    return (
+                      <>
+                        Of {num(counted)} listings on {category ? `${category} events` : 'events active today'}, how many are live on each market
+                        {!category && left > 0 && <> ({num(left)} more were on events since stopped)</>}
+                        {' · '}read {ageH < 1 ? 'under an hour ago' : ageH < 36 ? `${Math.round(ageH)} hour${Math.round(ageH) === 1 ? '' : 's'} ago` : day(new Date(data.listingStatus.at).toISOString())}
+                        {ageH > 36 && <span className="ml-1.5 font-medium text-amber-700">· {Math.floor(ageH / 24)} days old: the read has not succeeded since</span>}
+                      </>
+                    );
+                  })()
+                : 'Automatiq is read every few hours; the first reading appears about 20 minutes after deploying.'}
+            </p>
+          </div>
+          {listed9.length > 0 && (
+            <div className="overflow-x-auto">
+              <table className="min-w-full text-sm">
+                <caption className="sr-only">Per marketplace: listings live, excluded and not synced, and how many of the not synced carry an error</caption>
+                <thead>
+                  <tr className="text-left text-[11px] uppercase tracking-wide font-medium text-slate-500 bg-slate-50/70">
+                    <th scope="col" title="The marketplace" className="px-4 py-2">Market</th>
+                    <th scope="col" title="Listings on sale there right now" className="px-4 py-2 w-1/3">Live</th>
+                    <th scope="col" title="Kept off on purpose, by a note such as -gotick or a marketplace setting" className="px-4 py-2 text-right">Excluded</th>
+                    <th scope="col" title="Automatiq holds these but has not put them up there" className="px-4 py-2 text-right whitespace-nowrap">Not synced</th>
+                    <th scope="col" className="px-4 py-2 text-right whitespace-nowrap" title="Part of Not synced, not in addition to it">of which failing</th>
+                    <th scope="col" title="The reason Automatiq gives most often when a listing fails" className="hidden md:table-cell px-4 py-2">Commonest error</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {listed9.map((m) => (
+                    <tr key={m.key} className={market === m.key ? 'bg-violet-50/60' : 'hover:bg-slate-50/70'}>
+                      <th scope="row" className="px-4 py-2.5 text-left font-medium text-slate-800 whitespace-nowrap">{marketName(m.key)}</th>
+                      <td className="px-4 py-2.5">
+                        <div className="flex items-center gap-2">
+                          <div className="h-2 flex-1 rounded-full bg-slate-100 overflow-hidden" role="img" aria-label={`${pct(m.liveShare)} live`}>
+                            <div className={`h-full rounded-full ${m.liveShare >= 90 ? 'bg-emerald-500' : m.liveShare >= 60 ? 'bg-amber-400' : 'bg-rose-500'}`} style={{ width: `${m.liveShare}%` }} />
+                          </div>
+                          <span className="w-24 text-xs tabular-nums text-slate-700 whitespace-nowrap">{pct(m.liveShare)} · {num(m.live)}</span>
+                        </div>
+                      </td>
+                      <td className="px-4 py-2.5 text-right tabular-nums text-slate-700">{num(m.excluded)}</td>
+                      <td className={`px-4 py-2.5 text-right tabular-nums ${m.notSynced > m.total * 0.1 ? 'text-rose-700 font-medium' : 'text-slate-700'}`}>{num(m.notSynced)}</td>
+                      <td className="px-4 py-2.5 text-right tabular-nums text-slate-700">{num(m.errors)}</td>
+                      <td className="hidden md:table-cell px-4 py-2.5 text-xs text-slate-500 max-w-xs truncate" title={m.topError ?? undefined}>{m.topError ?? '—'}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+          <p className="px-4 sm:px-5 py-3 text-xs text-slate-500 border-t border-slate-100">A listing that is not live on a market cannot sell there. Excluded: kept off on purpose (a note such as -gotick, or a market setting). Not synced: Automatiq has not put it up.</p>
+        </section>
 
         {/* Every event */}
         <Fold id="every-event-fold" title="Every event that sold this period" hint="Including events that are over or stopped: the full record behind the totals">
@@ -925,11 +1010,11 @@ async function Scorecard({ params }: { params: Params }) {
             k.events++; k.sales += r.sales; k.revenue += r.revenue;
           }
           return (
-            <section id="every-event" aria-label="Every event that sold" className="bg-white rounded-2xl ring-1 ring-slate-200 shadow-sm overflow-hidden">
+            <section id="every-event" aria-label="Every event that sold" className="bg-white rounded-2xl ring-1 ring-slate-200/80 overflow-hidden">
               <div className="px-4 sm:px-5 pt-4 pb-3">
                 <p className="text-xs text-slate-500">
                   The true count for {period.label}: <b className="text-slate-700">{num(sum.sales)} orders sold</b> worth <b className="text-slate-700">{money(sum.revenue)}</b> on {num(rows.length)} events
-                  {sum.failed > 0 && <>, plus {num(sum.failed)} rejected</>}. An event stays in this list after its date has passed or we stopped listing it, so the month does not shrink.
+                  {sum.failed > 0 && <>, plus {num(sum.failed)} NLA</>}. An event stays in this list after its date has passed or we stopped listing it, so the month does not shrink.
                   {rows.length > SHOWN && ` Showing the ${SHOWN} with the most revenue.`}
                 </p>
                 <ul className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-600">
@@ -946,7 +1031,7 @@ async function Scorecard({ params }: { params: Params }) {
                       <th scope="col" title="Active now: we are listing it today. Event is over: its date has passed. Stopped: we stopped listing it before its date." className="px-4 py-2">Where it stands</th>
                       <th scope="col" title="When the event takes place, in the venue's local time" className="px-4 py-2 whitespace-nowrap">Event date</th>
                       <th scope="col" title="Orders in this period that went through" className="px-4 py-2 text-right whitespace-nowrap">Orders sold</th>
-                      <th scope="col" title="Orders in this period we had to refuse. Not counted in orders sold or in revenue." className="px-4 py-2 text-right">Rejected</th>
+                      <th scope="col" title="Orders in this period we had to refuse. Not counted in orders sold or in revenue." className="px-4 py-2 text-right">NLA</th>
                       <th scope="col" title="Money from the orders sold" className="px-4 py-2 text-right">Revenue</th>
                       <th scope="col" title="Date of the most recent order sold (US Eastern)" className="px-4 py-2 whitespace-nowrap">Last order</th>
                     </tr>
@@ -976,7 +1061,7 @@ async function Scorecard({ params }: { params: Params }) {
         })()}
         </Fold>
         <Fold id="all-events" open={listOpen} title="Every active event" hint={`All ${num(all.length)} events we list today, one row each: search, sort and filter`}>
-        <section aria-label="Every event" className="bg-white rounded-2xl ring-1 ring-slate-200 shadow-sm overflow-hidden">
+        <section aria-label="Every event" className="bg-white rounded-2xl ring-1 ring-slate-200/80 overflow-hidden">
           {/* Title, search, sort */}
           <div className="px-4 sm:px-5 pt-4 flex flex-wrap items-center gap-3">
             <div className="min-w-0 mr-auto">
@@ -1055,7 +1140,7 @@ async function Scorecard({ params }: { params: Params }) {
                   <SortTh label="Activated" by="listedLongest" sort={sort} href={href} className="hidden sm:table-cell" />
                   <SortTh label="Orders sold" by="sales" sort={sort} href={href} right />
                   <SortTh label="Average order" by="average" sort={sort} href={href} right className="hidden md:table-cell" />
-                  <SortTh label="Rejected" by="failed" sort={sort} href={href} right />
+                  <SortTh label="NLA" by="failed" sort={sort} href={href} right />
                   <th scope="col" className="px-4 py-2.5 whitespace-nowrap">Selling on</th>
                   <SortTh label="Last order" by="lastSale" sort={sort} href={href} className="hidden lg:table-cell" />
                 </tr>
@@ -1072,9 +1157,9 @@ async function Scorecard({ params }: { params: Params }) {
                         {r.status !== 'selling' && r.status !== 'new' && chanceById.has(r.id) && (() => {
                           const c = chanceById.get(r.id)!;
                           return (
-                            <span title="The learned forecast: the chance this event takes at least one order in the next 7 days, from how events like it (same kind, days to go, price and size) have been selling and from its own record."
-                              className={`shrink-0 text-[11px] font-medium px-1.5 py-0.5 rounded-md ${c >= 0.35 ? 'bg-emerald-50 text-emerald-700' : c < 0.05 ? 'bg-rose-50 text-rose-700' : 'bg-slate-100 text-slate-600'}`}>
-                              {c > 0.85 ? '85%+' : c < 0.01 ? 'under 1%' : `${Math.round(c * 100)}%`} to sell in 7 days
+                            <span title="From how events like it (same kind, days to go, price and size) have been selling, and from its own record. Checked against two past weeks: of the events marked higher odds, about 1 in 3 took an order in the next 7 days; of the rest, about 1 in 10. A rough guide, not an exact chance."
+                              className={`shrink-0 text-[11px] font-medium px-1.5 py-0.5 rounded-md ${c >= 0.35 ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-600'}`}>
+                              {c >= 0.35 ? 'Higher' : 'Lower'} odds of an order this week
                             </span>
                           );
                         })()}
@@ -1159,7 +1244,7 @@ async function Scorecard({ params }: { params: Params }) {
         <p className="text-xs text-slate-400 leading-relaxed">
           Orders come from Automatiq: this month and last are read live on each load, older months from the stored copy. Revenue, orders and rejections count every order; the health chart and the scored list cover only events we list today.
           &ldquo;Activated&rdquo; is when scraping was last switched on; for events started before this was recorded it is estimated from their oldest live listing, so a markup change can make it read later.
-          Events activated under {NEW_EVENT_DAYS} days ago are marked new and never counted as not selling. Rejected orders are left out of orders sold, revenue and averages.
+          Events activated under {NEW_EVENT_DAYS} days ago are marked new and never counted as not selling. NLA orders are left out of orders sold, revenue and averages.
           Days and months run on US Eastern time.
         </p>
       </div>
@@ -1170,9 +1255,9 @@ async function Scorecard({ params }: { params: Params }) {
 /** A group of sections that starts folded: detail a reader opens when they want it, one level below the page. */
 function Fold({ id, title, hint, open, children }: { id: string; title: string; hint: string; open?: boolean; children: React.ReactNode }) {
   return (
-    <details id={id} open={open} className="group/fold scroll-mt-32 border-t border-slate-200 pt-4">
+    <details id={id} open={open} className="group/fold scroll-mt-32 pt-4">
       <summary className="cursor-pointer select-none list-none [&::-webkit-details-marker]:hidden flex flex-wrap items-baseline gap-x-3 gap-y-0.5 rounded-lg focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500">
-        <h2 className="text-base font-semibold text-slate-900 flex items-center gap-1.5">
+        <h2 className="text-lg font-semibold tracking-tight text-slate-950 flex items-center gap-1.5">
           <ChevronDown className="w-4 h-4 text-slate-400 -rotate-90 transition-transform group-open/fold:rotate-0" aria-hidden />{title}
         </h2>
         <p className="text-sm text-slate-500">{hint}</p>
@@ -1185,18 +1270,18 @@ function Fold({ id, title, hint, open, children }: { id: string; title: string; 
 }
 
 /** A group of sections: its name and what it answers, so the page reads top to bottom without a guide. */
-function GroupTitle({ id, title, hint }: { id: string; title: string; hint: string }) {
+function GroupTitle({ id, title, hint, sub }: { id: string; title: string; hint: string; sub?: boolean }) {
   return (
-    <div id={id} className="scroll-mt-32 pt-4 border-t border-slate-200 flex flex-wrap items-baseline gap-x-3 gap-y-0.5">
-      <h2 className="text-base font-semibold text-slate-900">{title}</h2>
-      <p className="text-sm text-slate-500">{hint}</p>
+    <div id={id} className={`scroll-mt-32 ${sub ? 'pt-2' : 'pt-10'}`}>
+      <h2 className={sub ? 'text-base font-semibold text-slate-900' : 'text-2xl sm:text-3xl font-semibold tracking-tight text-slate-950'}>{title}</h2>
+      <p className="mt-1 text-sm text-slate-500 max-w-3xl">{hint}</p>
     </div>
   );
 }
 
 function Card({ title, subtitle, icon, className = '', children }: { title: string; subtitle?: string; icon?: React.ReactNode; className?: string; children: React.ReactNode }) {
   return (
-    <section aria-label={title} className={`bg-white rounded-2xl ring-1 ring-slate-200 shadow-sm p-4 sm:p-5 ${className}`}>
+    <section aria-label={title} className={`bg-white rounded-2xl ring-1 ring-slate-200/80 p-4 sm:p-5 ${className}`}>
       <div className="flex items-start justify-between gap-3 mb-4">
         <div>
           <h2 className="text-sm font-semibold text-slate-900 flex items-center gap-1.5">{icon && <span className="text-slate-400" aria-hidden>{icon}</span>}{title}</h2>
@@ -1210,7 +1295,7 @@ function Card({ title, subtitle, icon, className = '', children }: { title: stri
 
 const Empty = ({ children }: { children: React.ReactNode }) => <p className="py-6 text-sm text-slate-500 text-center">{children}</p>;
 
-function Kpi({ icon, label, value, exact, note, noteTitle, action, red, spark, delta = null, compare, points, lowerIsBetter, href }: {
+function Kpi({ icon, label, value, exact, note, noteTitle, action, red, spark, delta = null, compare, points, lowerIsBetter, href, hero }: {
   icon: React.ReactNode; label: string; value: string; note: string;
   /** The longer explanation behind the note, shown on hover. */
   noteTitle?: string;
@@ -1226,47 +1311,49 @@ function Kpi({ icon, label, value, exact, note, noteTitle, action, red, spark, d
   spark?: number[];
   lowerIsBetterSpark?: boolean;
   delta?: number | null; compare?: string | null; points?: boolean; lowerIsBetter?: boolean; href?: string;
+  /** One of the headline numbers in the dark band at the top of the page */
+  hero?: boolean;
 }) {
   const better = delta == null ? null : lowerIsBetter ? delta < 0 : delta > 0;
   const body = (
     <>
       <div className="flex items-center justify-between gap-2">
-        <p className="text-sm text-slate-500">{label}</p>
-        <span className={`w-8 h-8 rounded-lg flex items-center justify-center ${red ? 'text-rose-600 bg-rose-50' : 'text-slate-500 bg-slate-100'}`} aria-hidden>{icon}</span>
+        <p className={`text-sm ${hero ? 'text-slate-300' : 'text-slate-500'}`}>{label}</p>
+        {!hero && <span className={`w-8 h-8 rounded-lg flex items-center justify-center ${red ? 'text-rose-600 bg-rose-50' : 'text-slate-500 bg-slate-100'}`} aria-hidden>{icon}</span>}
       </div>
-      <p title={exact} className={`text-2xl sm:text-3xl font-semibold mt-2 tabular-nums tracking-tight ${red ? 'text-rose-700' : 'text-slate-900'}`}>{value}</p>
-      <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
+      <p title={exact} className={`font-semibold tabular-nums tracking-tight ${hero ? `text-4xl sm:text-5xl mt-3 ${red ? 'text-rose-300' : 'text-white'}` : `text-2xl sm:text-3xl mt-2 ${red ? 'text-rose-700' : 'text-slate-900'}`}`}>{value}</p>
+      <div className={`${hero ? 'mt-3' : 'mt-2'} flex flex-wrap items-center gap-x-2 gap-y-1 text-xs`}>
         {delta != null && Math.abs(delta) >= 0.05 && (
-          <span className={`inline-flex items-center gap-0.5 font-medium px-1.5 py-0.5 rounded-md ${better ? 'bg-emerald-50 text-emerald-700' : 'bg-rose-50 text-rose-700'}`}
+          <span className={`inline-flex items-center gap-0.5 font-medium px-1.5 py-0.5 rounded-md ${hero ? (better ? 'bg-emerald-400/15 text-emerald-300' : 'bg-rose-400/15 text-rose-300') : better ? 'bg-emerald-50 text-emerald-700' : 'bg-rose-50 text-rose-700'}`}
             title={compare ?? undefined}>
             {delta > 0 ? <ArrowUpRight className="w-3 h-3" aria-hidden /> : <ArrowDownRight className="w-3 h-3" aria-hidden />}
             {!points && delta >= 900 ? `${Math.round(delta / 100 + 1)}× more` : `${Math.abs(delta).toFixed(points ? 1 : 0)}${points ? ' pts' : '%'}`}
             <span className="sr-only"> {compare}</span>
           </span>
         )}
-        <span className="text-slate-500" title={noteTitle}>{note}</span>
+        <span className={hero ? 'text-slate-400' : 'text-slate-500'} title={noteTitle}>{note}</span>
       </div>
-      {delta != null && compare && <p className="text-[11px] text-slate-400 mt-1">{compare}</p>}
-      {spark && spark.length > 1 && <Spark values={spark} />}
+      {delta != null && compare && <p className={`text-[11px] mt-1 ${hero ? 'text-slate-500' : 'text-slate-400'}`}>{compare}</p>}
+      {spark && spark.length > 1 && <Spark values={spark} dark={hero} />}
       {action && <p className="mt-2 text-xs font-medium text-indigo-700 flex items-center gap-1"><ArrowRight className="w-3 h-3 shrink-0" aria-hidden />{action}</p>}
     </>
   );
-  const cls = 'bg-white rounded-2xl ring-1 ring-slate-200 shadow-sm p-4 block';
-  return href ? <Link href={href} className={`${cls} hover:ring-indigo-300 transition`}>{body}</Link> : <div className={cls}>{body}</div>;
+  const cls = hero ? 'bg-slate-950 p-5 sm:p-6 block' : 'bg-white rounded-2xl ring-1 ring-slate-200/80 p-4 block';
+  return href ? <Link href={href} className={`${cls} ${hero ? 'hover:bg-slate-900' : 'hover:ring-indigo-300'} transition`}>{body}</Link> : <div className={cls}>{body}</div>;
 }
 
 /** A six-month trend line, in grey: the change chip beside the number already says better or worse. */
-function Spark({ values }: { values: number[] }) {
+function Spark({ values, dark }: { values: number[]; dark?: boolean }) {
   const w = 120, h = 28, max = Math.max(...values), min = Math.min(...values), span = max - min || 1;
   const pts = values.map((v, i) => [(i / (values.length - 1)) * w, h - 3 - ((v - min) / span) * (h - 6)] as const);
   const [lx, ly] = pts[pts.length - 1];
   return (
     <div className="mt-3 flex items-center gap-2" title="Last 6 months; this month at today's pace">
       <svg width={w} height={h} viewBox={`0 0 ${w} ${h}`} aria-hidden className="overflow-visible">
-        <polyline points={pts.map(([x, y]) => `${x},${y}`).join(' ')} fill="none" stroke="#94a3b8" strokeWidth={1.75} strokeLinejoin="round" strokeLinecap="round" />
-        <circle cx={lx} cy={ly} r={2.5} fill="#475569" />
+        <polyline points={pts.map(([x, y]) => `${x},${y}`).join(' ')} fill="none" stroke={dark ? '#7c8db0' : '#94a3b8'} strokeWidth={1.75} strokeLinejoin="round" strokeLinecap="round" />
+        <circle cx={lx} cy={ly} r={2.5} fill={dark ? '#ffffff' : '#475569'} />
       </svg>
-      <span className="text-[11px] text-slate-400">6 months</span>
+      <span className={`text-[11px] hidden sm:inline ${dark ? 'text-slate-500' : 'text-slate-400'}`}>6 months</span>
     </div>
   );
 }
@@ -1300,7 +1387,7 @@ function MonthChart({ months, picked, href, now, sameDays }: {
     <div>
       <div className="flex flex-wrap items-center gap-x-5 gap-y-1 text-xs text-slate-600 mb-5">
         <span className="inline-flex items-center gap-1.5"><span className="w-3 h-3 rounded-sm bg-indigo-500" aria-hidden />Orders sold</span>
-        <span className="inline-flex items-center gap-1.5"><span className="w-3 h-3 rounded-sm bg-rose-400" aria-hidden />Rejected</span>
+        <span className="inline-flex items-center gap-1.5"><span className="w-3 h-3 rounded-sm bg-rose-400" aria-hidden />NLA</span>
         <span className="inline-flex items-center gap-1.5"><span className="w-3 h-3 rounded-sm bg-indigo-100 ring-1 ring-inset ring-indigo-300" aria-hidden />Expected by month end, at today&rsquo;s pace</span>
       </div>
 
@@ -1317,7 +1404,7 @@ function MonthChart({ months, picked, href, now, sameDays }: {
             const p = pace(m);
             return (
               <Link key={m.key} href={href(m.key)} aria-current={on ? 'page' : undefined}
-                aria-label={`${m.label}: ${good} orders sold, ${m.failed} rejected${p ? `, expected ${p} by month end` : ''}`}
+                aria-label={`${m.label}: ${good} orders sold, ${m.failed} NLA${p ? `, expected ${p} by month end` : ''}`}
                 title={`${m.label}\n${num(good)} sold · ${num(m.failed)} rejected${m.orders ? ` · ${money(m.avgSale)} average order` : ''}${p ? `\nExpected by month end: ${num(p)}` : ''}`}
                 className={`group relative h-full flex justify-center rounded-xl transition focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${on ? 'bg-indigo-50' : 'hover:bg-slate-50'}`}>
                 {p != null && p > good && (
@@ -1385,7 +1472,7 @@ function Board({ title, subtitle, more, download, empty, rows, line, value, bar,
   line: (r: ScoreRow) => string; value: (r: ScoreRow) => React.ReactNode; bar: (r: ScoreRow) => number; barCls: string;
 }) {
   return (
-    <section aria-label={title} className="bg-white rounded-2xl ring-1 ring-slate-200 shadow-sm flex flex-col">
+    <section aria-label={title} className="bg-white rounded-2xl ring-1 ring-slate-200/80 flex flex-col">
       <div className="px-4 pt-4 pb-2">
         <h2 className="text-sm font-semibold text-slate-900">{title}</h2>
         <p className="text-xs text-slate-500">{subtitle}</p>

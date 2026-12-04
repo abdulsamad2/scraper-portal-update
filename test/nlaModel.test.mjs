@@ -1,7 +1,7 @@
 // The learned NLA risk (lib/nlaModel). Run: npm test
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { featuresOf, learnRisk, riskOf, chanceOf, STARTING_MODEL, HIGH } from '../lib/nlaModel.ts';
+import { featuresOf, learnRisk, nlaSources, riskOf, chanceOf, STARTING_MODEL, HIGH } from '../lib/nlaModel.ts';
 
 const order = (i, over = {}) => ({ order_id: `o${i}`, status: 'delivered', order_date: new Date(Date.UTC(2026, 0, 1) + i * 3_600_000).toISOString(), occurs_at: '2026-06-01T00:00:00Z', quantity: 2, total: 120, marketplace: 'viagogo', from_csv: true, pos_event_id: `e${i}`, section: '101', row: 'A', custom_inventory_id: `inv${i}`, ...over });
 
@@ -59,4 +59,19 @@ test('a line still on sale is scored as the order it would become, without count
   assert.equal(f.get(other).row, 'first');
   assert.equal(riskOf(STARTING_MODEL, f.get(a)).level, 'medium');
   assert.equal(riskOf(STARTING_MODEL, f.get(other)).level, null);
+});
+
+test('where the NLAs came from is counted, each order in one cause', () => {
+  const o = (h, extra) => ({ status: 'delivered', order_date: new Date(Date.UTC(2026, 10, 1, h)), occurs_at: '2027-01-01', quantity: 2, total: 100, marketplace: 'viagogo', from_csv: true, pos_event_id: 'E', section: '1', row: String(h), ...extra });
+  const s = nlaSources([
+    o(1, { from_csv: false, status: 'rejected' }), o(2, { row: 'A' }), o(3, { row: 'A', status: 'rejected' }), o(4), o(5, { status: 'invoiced' }),
+    o(-900, { status: 'rejected' }), o(6, { marketplace: 'gametime', status: 'rejected' }),
+  ], Date.UTC(2026, 10, 1), 2);
+  assert.deepEqual([s.orders, s.nlas], [5, 3], 'open and older orders are left out');
+  assert.deepEqual(s.causes, { removed: { orders: 1, nlas: 1 }, row: { orders: 1, nlas: 1 }, none: { orders: 3, nlas: 1 } });
+  assert.deepEqual(s.removedOn, [{ market: 'viagogo', orders: 1 }]);
+  assert.deepEqual(s.weeks, [{ start: '2026-11-01', orders: 5, nlas: 3 }]);
+  assert.deepEqual(s.lead.filter((l) => l.orders), [{ key: 'Over 2 weeks', orders: 5, nlas: 3 }]);
+  assert.deepEqual(s.qty.filter((q) => q.orders), [{ key: '2 tickets', orders: 5, nlas: 3 }]);
+  assert.deepEqual(s.markets, [{ market: 'viagogo', orders: 4, nlas: 2 }], 'a marketplace with too few orders is not compared');
 });

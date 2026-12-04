@@ -1,5 +1,43 @@
 @import "tailwindcss";
 
+/* One accent for the whole portal: a cobalt blue. Indigo, violet and purple all resolve to it, so no screen
+   mixes purples and blues, and gradients between them become one calm colour. */
+@theme {
+  --color-indigo-50: #eef4ff;
+  --color-indigo-100: #dce7ff;
+  --color-indigo-200: #bcd0ff;
+  --color-indigo-300: #8eaeff;
+  --color-indigo-400: #5b84fa;
+  --color-indigo-500: #3562f0;
+  --color-indigo-600: #1f47db;
+  --color-indigo-700: #1a39b4;
+  --color-indigo-800: #1b338f;
+  --color-indigo-900: #1b2f72;
+  --color-indigo-950: #111c47;
+  --color-violet-50: #eef4ff;
+  --color-violet-100: #dce7ff;
+  --color-violet-200: #bcd0ff;
+  --color-violet-300: #8eaeff;
+  --color-violet-400: #5b84fa;
+  --color-violet-500: #3562f0;
+  --color-violet-600: #1f47db;
+  --color-violet-700: #1a39b4;
+  --color-violet-800: #1b338f;
+  --color-violet-900: #1b2f72;
+  --color-violet-950: #111c47;
+  --color-purple-50: #eef4ff;
+  --color-purple-100: #dce7ff;
+  --color-purple-200: #bcd0ff;
+  --color-purple-300: #8eaeff;
+  --color-purple-400: #5b84fa;
+  --color-purple-500: #3562f0;
+  --color-purple-600: #1f47db;
+  --color-purple-700: #1a39b4;
+  --color-purple-800: #1b338f;
+  --color-purple-900: #1b2f72;
+  --color-purple-950: #111c47;
+}
+
 /* Ensure no horizontal overflow anywhere */
 * {
   box-sizing: border-box;

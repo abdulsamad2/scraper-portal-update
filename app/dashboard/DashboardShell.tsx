@@ -60,7 +60,8 @@ export interface ShellUser { username: string; role: Role; access: string[]; two
 const DashboardShell = ({ children, initialMe, initialFlags }: { children: React.ReactNode; initialMe: ShellUser; initialFlags?: Partial<FeatureFlags> }) => {
   const pathname = usePathname();
   const router = useRouter();
-  const [isSidebarOpen, setIsSidebarOpen] = useState(true);
+  // Only matters under the lg width, where the menu is a drawer over the page: it starts closed so a phone shows the page, not the menu
+  const [isSidebarOpen, setIsSidebarOpen] = useState(false);
   const [isCollapsed, setIsCollapsed] = useState(false);
   const [flags, setFlags] = useState<FeatureFlags>({ ...DEFAULT_FLAGS, ...initialFlags });
   const [me, setMe] = useState<ShellUser>(initialMe);

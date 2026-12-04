@@ -3,7 +3,7 @@ import dbConnect from '@/lib/dbConnect';
 import { INVENTORY_COLLECTIONS } from '@/lib/orderOrigin';
 import { Order } from '@/models/orderModel';
 import { cached } from '@/lib/serverCache';
-import { featuresOf, learnRisk, riskOf, STARTING_MODEL, type Risk, type RiskModel, type RiskOrder } from '@/lib/nlaModel';
+import { featuresOf, learnRisk, nlaSources, riskOf, STARTING_MODEL, type Risk, type RiskModel, type RiskOrder } from '@/lib/nlaModel';
 
 /**
  * The learned NLA risk (lib/nlaModel) for open orders, from this database's own orders.
@@ -28,6 +28,9 @@ export const riskModel = (): Promise<RiskModel> => cached('nla-risk-model', 3_60
   // The year is read only when 90 days are too few to learn from, and then only once an hour
   return learnRisk(await history()) ?? learnRisk(await read(LONG_DAYS)) ?? STARTING_MODEL;
 });
+
+/** Where the last 12 weeks of NLAs came from. Null when it cannot be read: a page must load without it. */
+export const nlaSourcesNow = () => cached('nla-sources', 600_000, async () => nlaSources(await history(), Date.now() - 84 * 86_400_000)).catch((e) => { console.error('[nlaRisk]', e); return null; });
 
 const OPEN = ['invoiced', 'pending', 'problem'];
 

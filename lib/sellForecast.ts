@@ -2,7 +2,7 @@ import mongoose from 'mongoose';
 import dbConnect from '@/lib/dbConnect';
 import { cached } from '@/lib/serverCache';
 import { eventIndex } from '@/lib/eventIndex';
-import { learnSelling, forecastEvents, checkSelling, type EventDay, type Forecast, type CheckGroup } from '@/lib/sellModel';
+import { learnSelling, forecastEvents, checkSelling, sellThrough, type EventDay, type Forecast, type CheckGroup } from '@/lib/sellModel';
 
 /**
  * The learned selling forecast (lib/sellModel) for the events on sale now, from this database's own daily
@@ -21,6 +21,8 @@ export interface SellingOutlook {
   /** How the method did on its newest week, or null when there is too little before it */
   check: CheckGroup[] | null;
   eventDays: number; orders: number; since: string;
+  /** Where the listings sat and where the orders came from over the days on record */
+  earn: ReturnType<typeof sellThrough>;
   /** The last finished day on record: the 7-day forecast covers the seven days after it */
   from: string;
 }
@@ -69,7 +71,7 @@ export function sellingOutlook(): Promise<SellingOutlook | null> {
         const markup = { standard: base + (Number(e.standardMarkupAdjustment) || 0), resale: base + resaleAdj, broker: base + (Number(e.brokerMarkupAdjustment) || resaleAdj) };
         if (f && l) events.push({ ...f, id: String(e._id), mappingId, name: String(e.Event_Name ?? ''), kind: String(e.eventType || 'Other'), eventAt: e.Event_DateTime ? new Date(e.Event_DateTime).toISOString() : null, listings: l.listings, markup });
       }
-      return { events, check: checkSelling(rows, today), eventDays: model.eventDays, orders: model.orders, since: first, from: today };
+      return { events, check: checkSelling(rows, today), earn: sellThrough(rows), eventDays: model.eventDays, orders: model.orders, since: first, from: today };
     }
   }).catch((e) => { console.error('[sellForecast]', e); return null; });
 }

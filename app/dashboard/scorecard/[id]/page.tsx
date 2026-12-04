@@ -78,7 +78,7 @@ export default async function ScorecardEventPage({ params }: { params: Promise<{
             </p>
             <p className="text-xs text-slate-500 mt-1">
               Active since {date(row.addedAt)}{row.daysActive != null && ` (${row.daysActive} day${row.daysActive === 1 ? '' : 's'})`}
-              {row.markup != null && ` · ${row.markup}% markup`}. Orders before that date cannot exist for this event.
+              {row.markups && (row.markups.standard === row.markups.resale && row.markups.resale === row.markups.broker ? ` · ${row.markups.standard}% markup` : ` · markup: standard ${row.markups.standard}%, resale ${row.markups.resale}%, broker resale ${row.markups.broker}%`)}. Orders before that date cannot exist for this event.
               {row.isNew && <span className="ml-1 font-medium text-sky-700">New: activated under a week ago, too early to judge.</span>}
             </p>
           </div>

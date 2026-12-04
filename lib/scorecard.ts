@@ -13,7 +13,7 @@
 /** No limit: every sale since the event was listed. */
 export const ALL_TIME = { from: -Infinity, to: Infinity };
 
-/** "Selling now" means a sale within this many days. */
+/** "Sold in the last 30 days" on the page: a sale within this many days. */
 export const RECENT_DAYS = 30;
 /** An event added this recently has not had a fair chance to sell yet. */
 export const NEW_EVENT_DAYS = 7;
@@ -38,6 +38,7 @@ export interface ScoreEvent {
   Event_DateTime?: string | Date | null;
   eventType?: string | null;
   priceIncreasePercentage?: number | null;
+  standardMarkupAdjustment?: number | null; resaleMarkupAdjustment?: number | null; brokerMarkupAdjustment?: number | null;
   createdAt?: string | Date | null;
   /** When scraping was last switched on. Older events lack it and fall back to createdAt. */
   scrapingStartedAt?: string | Date | null;
@@ -74,6 +75,8 @@ export interface ScoreRow {
   /** Whole days until the event; negative once it has passed. */
   daysOut: number | null;
   markup: number | null;
+  /** What each kind of ticket ships at, as the CSV applies it: the base plus that kind's adjustment (broker takes the resale one when it has none) */
+  markups: { standard: number; resale: number; broker: number } | null;
   /** When scraping was switched on (or, for events from before that was recorded, when it was added). */
   addedAt: string | null;
   /** Whole days since then. */
@@ -171,6 +174,7 @@ export function scoreEvents(
       date: Number.isFinite(eventAt) ? new Date(eventAt).toISOString() : null,
       daysOut: Number.isFinite(eventAt) ? Math.floor((eventAt - now) / DAY) : null,
       markup: e.priceIncreasePercentage ?? null,
+      markups: e.priceIncreasePercentage == null ? null : { standard: e.priceIncreasePercentage + (e.standardMarkupAdjustment || 0), resale: e.priceIncreasePercentage + (e.resaleMarkupAdjustment || 0), broker: e.priceIncreasePercentage + (e.brokerMarkupAdjustment || e.resaleMarkupAdjustment || 0) },
       addedAt: addedAt ? new Date(addedAt).toISOString() : null,
       daysActive: addedAt ? Math.max(0, Math.floor((now - addedAt) / DAY)) : null,
       isNew,

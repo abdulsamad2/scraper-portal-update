@@ -125,7 +125,7 @@ async function loadBase(): Promise<Base> {
   const [events, byEvent, bySection, orders, lastSynced, stopped, byTags, byQty, snapshots, listingStatus, purchases] = await Promise.all([
     Event.find(
       { Skip_Scraping: false, mapping_id: { $exists: true, $ne: null } },
-      { mapping_id: 1, Event_Name: 1, Venue: 1, Event_DateTime: 1, eventType: 1, priceIncreasePercentage: 1, createdAt: 1, scrapingStartedAt: 1 },
+      { mapping_id: 1, Event_Name: 1, Venue: 1, Event_DateTime: 1, eventType: 1, priceIncreasePercentage: 1, standardMarkupAdjustment: 1, resaleMarkupAdjustment: 1, brokerMarkupAdjustment: 1, createdAt: 1, scrapingStartedAt: 1 },
     ).lean(),
     // first: the oldest live listing. Stopping an event deletes its listings, so the current run began no later than this
     ConsecutiveGroup.aggregate([{ $group: { _id: '$mapping_id', n: { $sum: 1 }, first: { $min: '$createdAt' } } }]).allowDiskUse(true),

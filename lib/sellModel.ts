@@ -49,6 +49,35 @@ const sizeLevel = (n: number) => (n < 50 ? 'under50' : n < 200 ? '50-200' : n < 
 const priceLevel = (p: number) => (p < 75 ? 'under75' : p < 150 ? '75-150' : p < 300 ? '150-300' : '300+');
 const featuresOf = (d: Pick<EventDay, 'daysOut' | 'kind' | 'listings' | 'avgPrice'>) => ({ days: daysLevel(d.daysOut), kind: d.kind || 'Other', price: priceLevel(d.avgPrice), size: sizeLevel(d.listings) });
 
+export interface Segment { key: string; listingDays: number; orders: number; events: number }
+const BANDS = ['0-1', '1-3', '3-7', '7-14', '14-30', '30-60', '60+'];
+/**
+ * Where the listings sat and where the orders came from, over the days on record: by kind of event and by days to
+ * the event. Counted, not modelled. Kinds with the most orders per listing first; days nearest the event first.
+ */
+export function sellThrough(rows: EventDay[]): { kinds: Segment[]; days: Segment[]; listingDays: number; orders: number; daily: Array<{ date: string; listed: number; selling: number }> } {
+  const tally = (key: (r: EventDay) => string) => {
+    const m = new Map<string, Segment & { ids: Set<string> }>();
+    for (const r of rows) {
+      if (!(r.listings > 0) || r.daysOut < -0.5) continue;
+      const k = key(r), g = m.get(k) ?? m.set(k, { key: k, listingDays: 0, orders: 0, events: 0, ids: new Set() }).get(k)!;
+      g.listingDays += r.listings; g.orders += r.orders; g.ids.add(r.id);
+    }
+    return [...m.values()].map(({ ids, ...g }) => ({ ...g, events: ids.size }));
+  };
+  const kinds = tally((r) => r.kind || 'Other').sort((a, b) => b.orders / b.listingDays - a.orders / a.listingDays);
+  const days = tally((r) => daysLevel(r.daysOut)).sort((a, b) => BANDS.indexOf(a.key) - BANDS.indexOf(b.key));
+  // Day by day: how many events were on sale, and how many of them took an order
+  const byDate = new Map<string, { date: string; listed: number; selling: number }>();
+  for (const r of rows) {
+    if (!(r.listings > 0) || r.daysOut < -0.5) continue;
+    const d = byDate.get(r.date) ?? byDate.set(r.date, { date: r.date, listed: 0, selling: 0 }).get(r.date)!;
+    d.listed++; if (r.orders > 0) d.selling++;
+  }
+  const daily = [...byDate.values()].sort((a, b) => (a.date < b.date ? -1 : 1));
+  return { kinds, days, listingDays: days.reduce((n, g) => n + g.listingDays, 0), orders: days.reduce((n, g) => n + g.orders, 0), daily };
+}
+
 /** Under this much there is nothing to learn from yet */
 export const MIN_EVENT_DAYS = 2000, MIN_ORDERS = 40;
 /** How strongly an event's own record is pulled toward events like it: worth one expected order. Of 0.3, 1 and 3, 1 forecast the following week best on both accounts. */

@@ -1,7 +1,7 @@
 // The learned selling forecast (lib/sellModel). Run: npm test
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { learnSelling, expectedPerDay, forecastEvents, checkSelling } from '../lib/sellModel.ts';
+import { learnSelling, expectedPerDay, forecastEvents, checkSelling, sellThrough } from '../lib/sellModel.ts';
 
 // 300 events over 14 days. Close-in events sell 10× as fast per listing as far-out ones; event e0 sells nothing, e1 five times its kind.
 const date = (i) => new Date(Date.UTC(2026, 10, 1 + i)).toISOString().slice(0, 10);
@@ -42,4 +42,13 @@ test('it checks itself on its newest week', () => {
   assert.equal(groups.reduce((n, g) => n + g.events, 0), 300);
   assert.ok(groups[0].actual / groups[0].events > groups[3].actual / groups[3].events, 'the ones it rated highest did sell more');
   assert.equal(checkSelling(rows.filter((r) => r.date < date(6)), date(5)), null, 'too few days to hold a week back');
+});
+
+test('where listings sat and where orders came from is counted by kind and by days to the event', () => {
+  const r = (id, daysOut, kind, listings, orders) => ({ id, date: '2026-12-01', daysOut, kind, listings, avgPrice: 100, orders });
+  const s = sellThrough([r('a', 2, 'NFL', 100, 4), r('a', 1.5, 'NFL', 100, 2), r('b', 40, 'NBA', 800, 1), r('c', 40, 'NBA', 0, 9), r('d', -3, 'NBA', 50, 9)]);
+  assert.deepEqual(s.kinds, [{ key: 'NFL', listingDays: 200, orders: 6, events: 1 }, { key: 'NBA', listingDays: 800, orders: 1, events: 1 }]);
+  assert.deepEqual(s.days.map((d) => d.key), ['1-3', '30-60']);
+  assert.deepEqual([s.listingDays, s.orders], [1000, 7]);
+  assert.deepEqual(s.daily, [{ date: '2026-12-01', listed: 3, selling: 3 }]);
 });
